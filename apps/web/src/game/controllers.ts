@@ -1,17 +1,19 @@
 // Who drives each side of the court. The game loop only sees this interface,
-// so a human, a rule bot or (from M2) an ONNX model are interchangeable.
+// so a human, a rule bot or a trained model are interchangeable.
 import {
   IN_JUMP,
   IN_LEFT,
   IN_RIGHT,
   IN_SPIKE,
+  PHASE_PAUSE,
   actionToInput,
   botInput,
   mirrorInput,
   observe,
   type GameState,
 } from "@game-cat/volley-core";
-import type { InferenceSession } from "onnxruntime-web";
+
+import type { QNetwork } from "./models";
 
 export interface PlayerController {
   readonly kind: "human" | "bot" | "model";
@@ -51,7 +53,10 @@ export class KeyboardController implements PlayerController {
 
   private onBlur = () => this.held.clear();
 
-  constructor(private target: Window = window) {
+  private readonly target: Window;
+
+  constructor(target: Window = window) {
+    this.target = target;
     target.addEventListener("keydown", this.onDown);
     target.addEventListener("keyup", this.onUp);
     target.addEventListener("blur", this.onBlur);
@@ -73,7 +78,11 @@ export class KeyboardController implements PlayerController {
 
 export class RuleBotController implements PlayerController {
   readonly kind = "bot";
-  constructor(private level: number) {}
+  private readonly level: number;
+
+  constructor(level: number) {
+    this.level = level;
+  }
 
   next(state: GameState, side: number): number {
     return botInput(state, side, this.level);
@@ -83,55 +92,42 @@ export class RuleBotController implements PlayerController {
 }
 
 /**
- * A trained Q-network running in the browser (onnxruntime-web).
- * Like the training env, it decides every `frameSkip` frames from the mirrored
- * observation. Inference is async, so the chosen action applies from the next
- * frame on (a ~1 frame delay, much shorter than a decision interval).
+ * A trained Q-network (see models.ts). Exactly like the training env it decides
+ * every `frameSkip` frames from the mirrored observation, restarting the cycle
+ * at each serve; the forward pass is synchronous, so a decision applies on the
+ * same frame it is made.
  * Difficulty knobs (docs/design.md 4-2): `reactionDelay` frames of stale
  * observations and softmax `temperature` over Q-values (0 = greedy).
  */
-export class OnnxAgentController implements PlayerController {
+export class ModelAgentController implements PlayerController {
   readonly kind = "model";
+  private readonly net: QNetwork;
+  private readonly opts: { frameSkip: number; temperature: number; reactionDelay: number };
   private action = 0;
   private counter = 0;
-  private pending = false;
   private history: number[][] = [];
-  private disposed = false;
 
-  constructor(
-    private session: InferenceSession,
-    private ort: typeof import("onnxruntime-web/wasm"),
-    private opts: { frameSkip: number; temperature: number; reactionDelay: number },
-  ) {}
+  constructor(net: QNetwork, opts: { frameSkip: number; temperature: number; reactionDelay: number }) {
+    this.net = net;
+    this.opts = opts;
+  }
 
   next(state: GameState, side: number): number {
     this.history.push(observe(state, side));
     if (this.history.length > this.opts.reactionDelay + 1) this.history.shift();
-    if (this.counter % this.opts.frameSkip === 0 && !this.pending) {
-      this.decide(this.history[0]);
+    if (state.phase === PHASE_PAUSE) {
+      // Inputs are ignored between points; the training env skips these frames.
+      this.counter = 0;
+      return 0;
+    }
+    if (this.counter % this.opts.frameSkip === 0) {
+      this.action = chooseAction(this.net.forward(this.history[0]), this.opts.temperature);
     }
     this.counter += 1;
     return mirrorInput(actionToInput(this.action), side);
   }
 
-  private decide(obs: number[]): void {
-    this.pending = true;
-    const input = new this.ort.Tensor("float32", Float32Array.from(obs), [1, obs.length]);
-    this.session
-      .run({ obs: input })
-      .then((out) => {
-        if (this.disposed) return;
-        this.action = chooseAction(out.q.data as Float32Array, this.opts.temperature);
-      })
-      .catch((err) => console.error("[OnnxAgentController] inference failed", err))
-      .finally(() => {
-        this.pending = false;
-      });
-  }
-
-  dispose(): void {
-    this.disposed = true;
-  }
+  dispose(): void {}
 }
 
 export function chooseAction(q: ArrayLike<number>, temperature: number): number {

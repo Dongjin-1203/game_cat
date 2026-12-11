@@ -251,6 +251,7 @@ def main() -> None:
             name="onnx",
             registered_model_name=REGISTERED_MODEL if args.register else None,
             input_example=np.zeros((1, venv.observation_space.shape[0]), dtype=np.float32),
+            save_as_external_data=False,
         )
         print(f"run {run.info.run_id}: best elo {callback.best_elo:.0f} at step {callback.best_metrics.get('best/step')}")
 

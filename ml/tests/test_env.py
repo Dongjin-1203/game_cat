@@ -6,7 +6,7 @@ from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE
 
 from volley_ml.env import VolleyEnv
 from volley_ml.evaluate import MatchResult, elo_from_results, play_points
-from volley_ml.export import export_onnx
+from volley_ml.export import deploy_to_web, export_onnx
 from volley_ml.opponents import OpponentPool, QNetOpponent, RuleBotOpponent, make_bots
 
 
@@ -117,3 +117,33 @@ def test_onnx_export_matches_torch(tmp_path):
     net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 64), torch.nn.ReLU(), torch.nn.Linear(64, 9))
     path = export_onnx(net, tmp_path / "m.onnx")
     assert path.exists() and path.stat().st_size > 0
+
+
+def test_deploy_writes_verified_mlp(tmp_path):
+    import json
+
+    import numpy as np
+
+    net = torch.nn.Sequential(
+        torch.nn.Linear(OBS_SIZE, 32), torch.nn.ReLU(), torch.nn.Linear(32, 16), torch.nn.ReLU(), torch.nn.Linear(16, 9)
+    )
+    onnx_path = export_onnx(net, tmp_path / "m.onnx")
+    web = tmp_path / "web"
+    out = deploy_to_web(onnx_path, "t1", "Test", "easy", 1000.0, "test", web_dir=web)
+    entry = json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]
+    assert entry["layers"] == [[OBS_SIZE, 32], [32, 16], [16, 9]]
+    # Re-run the forward pass from the binary layout the browser reads.
+    data = np.fromfile(out, dtype="<f4")
+    x = np.random.default_rng(1).normal(size=(8, OBS_SIZE)).astype(np.float32)
+    h, off = x, 0
+    for i, (n_in, n_out) in enumerate(entry["layers"]):
+        w = data[off : off + n_in * n_out].reshape(n_out, n_in)
+        off += n_in * n_out
+        b = data[off : off + n_out]
+        off += n_out
+        h = h @ w.T + b
+        if i < len(entry["layers"]) - 1:
+            h = np.maximum(h, 0)
+    assert off == data.size
+    with torch.no_grad():
+        np.testing.assert_allclose(h, net(torch.from_numpy(x)).numpy(), atol=1e-5)

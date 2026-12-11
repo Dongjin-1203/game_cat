@@ -19,8 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-import { KeyboardController, OnnxAgentController, RuleBotController, type PlayerController } from "./controllers";
-import { fetchManifest, loadOrt, loadSession, type Difficulty, type ModelEntry } from "./models";
+import { KeyboardController, ModelAgentController, RuleBotController, type PlayerController } from "./controllers";
+import { fetchManifest, loadNetwork, type Difficulty, type ModelEntry } from "./models";
 import { VIEW_H, VIEW_W, render } from "./renderer";
 
 const STEP_MS = 1000 / 60;
@@ -49,8 +49,8 @@ const DIFFICULTY_BADGE: Record<Difficulty, "positive" | "cautionary" | "negative
 
 async function makeOpponentController(o: Opponent): Promise<PlayerController> {
   if (o.kind === "bot") return new RuleBotController(o.level);
-  const [ort, session] = await Promise.all([loadOrt(), loadSession(o.entry)]);
-  return new OnnxAgentController(session, ort, {
+  const net = await loadNetwork(o.entry);
+  return new ModelAgentController(net, {
     frameSkip: o.entry.frameSkip,
     temperature: o.entry.temperature,
     reactionDelay: o.entry.reactionDelay,
@@ -239,7 +239,11 @@ export function VolleyGame() {
                       <button
                         key={o.id}
                         type="button"
-                        onClick={() => setOpponent(o)}
+                        onClick={() => {
+                          setOpponent(o);
+                          // Fetch the weights while the player finishes setup.
+                          if (o.kind === "model") loadNetwork(o.entry).catch(() => {});
+                        }}
                         className={cn(
                           "flex min-h-12 items-center justify-between gap-3 rounded-md border px-4 py-2 text-left text-label-1 transition-colors",
                           o.id === opponent.id

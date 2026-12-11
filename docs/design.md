@@ -18,7 +18,7 @@ game_cat은 사용자가 웹 게임에서 **직접 학습시킨 AI 모델들과 
 ```
 [Browser: Next.js]
   ├─ Canvas 렌더러 + TS 게임 코어(결정론적 물리)
-  ├─ AI 추론: onnxruntime-web (브라우저에서 실행, 60fps 지연 없음)
+  ├─ AI 추론: 브라우저에서 MLP 직접 계산 (ONNX에서 추출한 가중치, 동기 실행으로 학습 환경과 프레임 단위 일치)
   └─ 경기 종료 시 리플레이(seed + 프레임별 입력) 업로드
         │ REST
 [API: FastAPI (Python)]
@@ -43,7 +43,7 @@ game_cat은 사용자가 웹 게임에서 **직접 학습시킨 AI 모델들과 
 | 백엔드 | **FastAPI (Python)** | MLflow, 학습 코드, Python 게임 코어(리플레이 검증)와 같은 언어 |
 | 게임 코어 | **TS(웹) + Python(학습, 검증) 이중 구현** + 골든 리플레이 테스트로 일치 검증 | 게임이 하나라서 Rust 도입 비용이 더 큼. 게임이 늘어나면 Rust 단일 코어 전환을 검토 |
 | 결정론 | 고정 타임스텝, **정수(고정소수점) 물리** | JS와 Python의 부동소수 차이로 리플레이가 어긋나는 것 방지 |
-| AI 추론 위치 | 브라우저(onnxruntime-web) | 실시간 60fps, 서버 추론 비용 0. 모델이 작음(MLP) |
+| AI 추론 위치 | 브라우저, TS로 MLP 직접 계산 | 실시간 60fps, 서버 추론 비용 0. 모델이 작음(MLP 18→256→256→9). ONNX가 기준이고, 배포 때 가중치를 추출해 onnxruntime 결과와 일치하는지 검증. onnxruntime-web(WASM 14MB)은 추론이 비동기라 1프레임 늦게 적용되는데, 그것만으로 강한 봇 상대 득점률이 0.90 → 0.82로 떨어져서 쓰지 않음. 합성곱 등 큰 모델이 필요해지면 다시 검토 |
 | 모델 관리 | MLflow Registry: 모델명 `volley-agent`, alias `easy`/`normal`/`hard`/`champion` | "여러 모델 배포"를 alias로 표현. 모델마다 리더보드 Elo 부여 |
 | DB | PostgreSQL (SQLAlchemy + Alembic) | 계정, 매치, Elo |
 | 스토리지 | **GCS** (로컬은 `fake-gcs-server` 에뮬레이터) | 리플레이, ONNX, MLflow 아티팩트 공용. 코드는 처음부터 GCS 클라이언트만 사용 |

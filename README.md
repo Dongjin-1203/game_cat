@@ -29,4 +29,5 @@ uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # 
 # 학습한 모델을 웹 상대 목록에 올리기 (apps/web/public/models/)
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 uv run --group dev pytest
+cd ../apps/web && npm run check-model -- dqn-v1   # 웹 컨트롤러로 강한 봇과 대전해 Python 평가와 비교
 ```
