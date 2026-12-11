@@ -3,7 +3,7 @@
 import * as C from "./constants.ts";
 import type { GameState, Player } from "./core.ts";
 
-export const OBS_SIZE = 18;
+export const OBS_SIZE = 20;
 
 function mx(x: number, side: number): number {
   return side === 0 ? x : C.COURT_W - x;
@@ -38,6 +38,9 @@ export function observe(state: GameState, side: number): number[] {
     ...playerObs(opp, side),
     state.score[side] / C.WIN_SCORE,
     state.score[1 - side] / C.WIN_SCORE,
+    // Touches used in the current possession (a 4th one is a fault).
+    state.touchSide === side ? state.touchCount / C.MAX_TOUCHES : 0,
+    state.touchSide === 1 - side ? state.touchCount / C.MAX_TOUCHES : 0,
   ];
 }
 

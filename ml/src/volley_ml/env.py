@@ -1,6 +1,6 @@
 """Gymnasium environment: the agent plays one side of Volley Cat against an opponent.
 
-- Observation: volley_core.observe() from the agent's side (18 floats, mirrored
+- Observation: volley_core.observe() from the agent's side (20 floats, mirrored
   so the agent always sees itself on the left).
 - Action: 9 discrete actions {stay, left, right} x {none, jump, spike}, in the
   mirrored view; mapped back with mirror_input().

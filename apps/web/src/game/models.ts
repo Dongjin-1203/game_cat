@@ -3,6 +3,7 @@
 // weights were extracted from its ONNX export and verified against onnxruntime
 // at deploy time. Evaluating it here keeps decisions synchronous and frame-exact,
 // like the training env, with no WASM runtime to download.
+import { NUM_ACTIONS, OBS_SIZE, RULES_VERSION } from "@game-cat/volley-core";
 
 export type Difficulty = "easy" | "normal" | "hard" | "champion";
 
@@ -30,7 +31,14 @@ export async function fetchManifest(): Promise<ModelEntry[]> {
     const res = await fetch(MANIFEST_URL, { cache: "no-store" });
     if (!res.ok) return [];
     const data = (await res.json()) as { models?: ModelEntry[] };
-    return (data.models ?? []).filter((m) => Array.isArray(m.layers));
+    // Skip models trained for a different observation layout or rule set.
+    return (data.models ?? []).filter(
+      (m) =>
+        Array.isArray(m.layers) &&
+        m.obsSize === OBS_SIZE &&
+        m.numActions === NUM_ACTIONS &&
+        m.rulesVersion === RULES_VERSION,
+    );
   } catch {
     return [];
   }

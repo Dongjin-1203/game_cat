@@ -8,7 +8,7 @@ from __future__ import annotations
 from . import constants as C
 from .core import GameState, Player
 
-OBS_SIZE = 18
+OBS_SIZE = 20
 NUM_ACTIONS = 9
 
 
@@ -42,6 +42,9 @@ def observe(state: GameState, side: int) -> list[float]:
         *_player_obs(state.players[1 - side], side),
         state.score[side] / C.WIN_SCORE,
         state.score[1 - side] / C.WIN_SCORE,
+        # Touches used in the current possession (a 4th one is a fault).
+        state.touch_count / C.MAX_TOUCHES if state.touch_side == side else 0,
+        state.touch_count / C.MAX_TOUCHES if state.touch_side == 1 - side else 0,
     ]
 
 

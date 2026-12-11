@@ -12,6 +12,7 @@ import {
   IN_LEFT,
   IN_RIGHT,
   IN_SPIKE,
+  MAX_TOUCHES,
   OBS_SIZE,
   PHASE_PLAYING,
   PS_AIR,
@@ -152,7 +153,19 @@ describe("observation", () => {
     m.players = [{ ...s.players[1], x: COURT_W - s.players[1].x }, { ...s.players[0], x: COURT_W - s.players[0].x }];
     m.ball = { ...s.ball, x: COURT_W - s.ball.x, vx: -s.ball.vx };
     m.score = [s.score[1], s.score[0]];
+    m.touchSide = s.touchSide === -1 ? -1 : 1 - s.touchSide;
     expect(observe(m, 0)).toEqual(observe(s, 1));
+  });
+
+  it("reports touches used in the current possession for each side", () => {
+    const s = init(3);
+    s.touchSide = 1;
+    s.touchCount = 2;
+    const n = OBS_SIZE;
+    expect(observe(s, 1).slice(n - 2)).toEqual([2 / MAX_TOUCHES, 0]);
+    expect(observe(s, 0).slice(n - 2)).toEqual([0, 2 / MAX_TOUCHES]);
+    s.touchSide = -1;
+    expect(observe(s, 0).slice(n - 2)).toEqual([0, 0]);
   });
 
   it("mirrorInput swaps left/right only for side 1", () => {

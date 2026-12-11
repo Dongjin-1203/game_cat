@@ -1,6 +1,6 @@
 """ONNX export of the Q-network, and local "deploy" of a model to the web app.
 
-- export_onnx(): SB3 DQN q_net -> ONNX (input "obs" [N,18] float32, output "q" [N,9]),
+- export_onnx(): SB3 DQN q_net -> ONNX (input "obs" [N,20] float32, output "q" [N,9]),
   checked against PyTorch with onnxruntime.
 - `volley-export`: pulls an ONNX model from MLflow (a run artifact or a registry
   URI such as models:/volley-agent@champion), extracts its MLP weights into
