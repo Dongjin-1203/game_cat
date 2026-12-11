@@ -26,8 +26,10 @@ uv run volley-train --opponent weak --steps 400000 --run-name stage1-weak     # 
 uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip --register
 uv run volley-train --opponent pool --steps 2000000 --init-from runs:/<run_id>/sb3/best.zip --register  # 2단계: 상대 풀
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # http://localhost:5000
-# 학습한 모델을 웹 상대 목록에 올리기 (apps/web/public/models/)
+# 난이도 4단계 보정 후 웹 상대 목록에 배포 (apps/web/public/models/)
+uv run volley-calibrate --model stage1=runs:/<run_id>/onnx --model stage2=models:/volley-agent/<version> --deploy
+# 모델 하나만 올릴 때
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 uv run --group dev pytest
-cd ../apps/web && npm run check-model -- dqn-v1   # 웹 컨트롤러로 강한 봇과 대전해 Python 평가와 비교
+cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트롤러로 강한 봇과 대전해 Python 결과와 비교
 ```

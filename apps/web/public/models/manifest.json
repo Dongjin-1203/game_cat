@@ -1,13 +1,13 @@
 {
   "models": [
     {
-      "id": "dqn-stage1",
-      "name": "훈련생 고양이",
-      "difficulty": "normal",
-      "file": "/models/dqn-stage1.bin",
+      "id": "volley-easy",
+      "name": "아기 고양이",
+      "difficulty": "easy",
+      "file": "/models/volley-easy.bin",
       "layers": [
         [
-          18,
+          20,
           256
         ],
         [
@@ -19,23 +19,23 @@
           9
         ]
       ],
-      "elo": 1493,
+      "elo": 916,
       "rulesVersion": 2,
-      "obsSize": 18,
+      "obsSize": 20,
       "numActions": 9,
       "frameSkip": 4,
-      "temperature": 0.0,
-      "reactionDelay": 0,
-      "source": "runs:/b48354cbcb0f4689b4a87de6c2e9a204/onnx"
+      "temperature": 0.05,
+      "reactionDelay": 4,
+      "source": "models:/volley-agent/3"
     },
     {
-      "id": "dqn-stage2",
-      "name": "베테랑 고양이",
-      "difficulty": "hard",
-      "file": "/models/dqn-stage2.bin",
+      "id": "volley-normal",
+      "name": "훈련생 고양이",
+      "difficulty": "normal",
+      "file": "/models/volley-normal.bin",
       "layers": [
         [
-          18,
+          20,
           256
         ],
         [
@@ -47,14 +47,70 @@
           9
         ]
       ],
-      "elo": 1595,
+      "elo": 1096,
       "rulesVersion": 2,
-      "obsSize": 18,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 6,
+      "source": "runs:/8ddbafdbfff54d7c8b5fb13e39420c95/onnx"
+    },
+    {
+      "id": "volley-hard",
+      "name": "베테랑 고양이",
+      "difficulty": "hard",
+      "file": "/models/volley-hard.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1249,
+      "rulesVersion": 2,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 4,
+      "source": "runs:/8ddbafdbfff54d7c8b5fb13e39420c95/onnx"
+    },
+    {
+      "id": "volley-champion",
+      "name": "챔피언 고양이",
+      "difficulty": "champion",
+      "file": "/models/volley-champion.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1692,
+      "rulesVersion": 2,
+      "obsSize": 20,
       "numActions": 9,
       "frameSkip": 4,
       "temperature": 0.0,
       "reactionDelay": 0,
-      "source": "models:/volley-agent/2"
+      "source": "models:/volley-agent/3"
     }
   ]
 }
