@@ -1,6 +1,17 @@
 // Who drives each side of the court. The game loop only sees this interface,
 // so a human, a rule bot or (from M2) an ONNX model are interchangeable.
-import { IN_JUMP, IN_LEFT, IN_RIGHT, IN_SPIKE, botInput, type GameState } from "@game-cat/volley-core";
+import {
+  IN_JUMP,
+  IN_LEFT,
+  IN_RIGHT,
+  IN_SPIKE,
+  actionToInput,
+  botInput,
+  mirrorInput,
+  observe,
+  type GameState,
+} from "@game-cat/volley-core";
+import type { InferenceSession } from "onnxruntime-web";
 
 export interface PlayerController {
   readonly kind: "human" | "bot" | "model";
@@ -69,4 +80,74 @@ export class RuleBotController implements PlayerController {
   }
 
   dispose(): void {}
+}
+
+/**
+ * A trained Q-network running in the browser (onnxruntime-web).
+ * Like the training env, it decides every `frameSkip` frames from the mirrored
+ * observation. Inference is async, so the chosen action applies from the next
+ * frame on (a ~1 frame delay, much shorter than a decision interval).
+ * Difficulty knobs (docs/design.md 4-2): `reactionDelay` frames of stale
+ * observations and softmax `temperature` over Q-values (0 = greedy).
+ */
+export class OnnxAgentController implements PlayerController {
+  readonly kind = "model";
+  private action = 0;
+  private counter = 0;
+  private pending = false;
+  private history: number[][] = [];
+  private disposed = false;
+
+  constructor(
+    private session: InferenceSession,
+    private ort: typeof import("onnxruntime-web/wasm"),
+    private opts: { frameSkip: number; temperature: number; reactionDelay: number },
+  ) {}
+
+  next(state: GameState, side: number): number {
+    this.history.push(observe(state, side));
+    if (this.history.length > this.opts.reactionDelay + 1) this.history.shift();
+    if (this.counter % this.opts.frameSkip === 0 && !this.pending) {
+      this.decide(this.history[0]);
+    }
+    this.counter += 1;
+    return mirrorInput(actionToInput(this.action), side);
+  }
+
+  private decide(obs: number[]): void {
+    this.pending = true;
+    const input = new this.ort.Tensor("float32", Float32Array.from(obs), [1, obs.length]);
+    this.session
+      .run({ obs: input })
+      .then((out) => {
+        if (this.disposed) return;
+        this.action = chooseAction(out.q.data as Float32Array, this.opts.temperature);
+      })
+      .catch((err) => console.error("[OnnxAgentController] inference failed", err))
+      .finally(() => {
+        this.pending = false;
+      });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+}
+
+export function chooseAction(q: ArrayLike<number>, temperature: number): number {
+  let best = 0;
+  for (let i = 1; i < q.length; i++) if (q[i] > q[best]) best = i;
+  if (temperature <= 0) return best;
+  let sum = 0;
+  const p = Array.from(q, (v) => {
+    const e = Math.exp((v - q[best]) / temperature);
+    sum += e;
+    return e;
+  });
+  let r = Math.random() * sum;
+  for (let i = 0; i < p.length; i++) {
+    r -= p[i];
+    if (r <= 0) return i;
+  }
+  return best;
 }

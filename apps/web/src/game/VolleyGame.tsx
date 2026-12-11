@@ -19,7 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-import { KeyboardController, RuleBotController, type PlayerController } from "./controllers";
+import { KeyboardController, OnnxAgentController, RuleBotController, type PlayerController } from "./controllers";
+import { fetchManifest, loadOrt, loadSession, type Difficulty, type ModelEntry } from "./models";
 import { VIEW_H, VIEW_W, render } from "./renderer";
 
 const STEP_MS = 1000 / 60;
@@ -27,21 +28,34 @@ const STEP_MS = 1000 / 60;
 const PREVIEW_STATE = init(0);
 const MAX_CATCH_UP_MS = 250;
 
-type Screen = "setup" | "playing" | "paused" | "over";
+type Screen = "setup" | "loading" | "playing" | "paused" | "over";
 
-interface Opponent {
-  id: string;
-  name: string;
-  level: number;
-  badge: "positive" | "cautionary";
-  badgeLabel: string;
-}
+type Opponent =
+  | { kind: "bot"; id: string; name: string; level: number; difficulty: Difficulty }
+  | { kind: "model"; id: string; name: string; difficulty: Difficulty; entry: ModelEntry };
 
-// Rule bots for M1. Trained models from the manifest join this list in M2.
-const OPPONENTS: Opponent[] = [
-  { id: "bot-weak", name: "기본 봇", level: BOT_WEAK, badge: "positive", badgeLabel: "easy" },
-  { id: "bot-strong", name: "기본 봇 강화형", level: BOT_STRONG, badge: "cautionary", badgeLabel: "normal" },
+// Rule bots are always available (they are also the Elo anchors).
+const BOT_OPPONENTS: Opponent[] = [
+  { kind: "bot", id: "bot-weak", name: "기본 봇", level: BOT_WEAK, difficulty: "easy" },
+  { kind: "bot", id: "bot-strong", name: "기본 봇 강화형", level: BOT_STRONG, difficulty: "normal" },
 ];
+
+const DIFFICULTY_BADGE: Record<Difficulty, "positive" | "cautionary" | "negative" | "default"> = {
+  easy: "positive",
+  normal: "cautionary",
+  hard: "negative",
+  champion: "default",
+};
+
+async function makeOpponentController(o: Opponent): Promise<PlayerController> {
+  if (o.kind === "bot") return new RuleBotController(o.level);
+  const [ort, session] = await Promise.all([loadOrt(), loadSession(o.entry)]);
+  return new OnnxAgentController(session, ort, {
+    frameSkip: o.entry.frameSkip,
+    temperature: o.entry.temperature,
+    reactionDelay: o.entry.reactionDelay,
+  });
+}
 
 interface Match {
   state: GameState;
@@ -56,7 +70,9 @@ export function VolleyGame() {
   const matchRef = useRef<Match | null>(null);
   const [screen, setScreen] = useState<Screen>("setup");
   const [humanSide, setHumanSide] = useState(0);
-  const [opponent, setOpponent] = useState(OPPONENTS[0]);
+  const [opponents, setOpponents] = useState<Opponent[]>(BOT_OPPONENTS);
+  const [opponent, setOpponent] = useState<Opponent>(BOT_OPPONENTS[0]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [score, setScore] = useState<[number, number]>([0, 0]);
   const [winnerSide, setWinnerSide] = useState(-1);
 
@@ -75,14 +91,43 @@ export function VolleyGame() {
     render(ctx, matchRef.current?.state ?? PREVIEW_STATE, { humanSide });
   }, [humanSide]);
 
-  const start = useCallback(() => {
+  // Trained models published by the ML pipeline join the opponent list.
+  useEffect(() => {
+    let cancelled = false;
+    fetchManifest().then((models) => {
+      if (cancelled) return;
+      const modelOpponents: Opponent[] = models.map((m) => ({
+        kind: "model",
+        id: m.id,
+        name: m.name,
+        difficulty: m.difficulty,
+        entry: m,
+      }));
+      setOpponents([...BOT_OPPONENTS, ...modelOpponents]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const start = useCallback(async () => {
     disposeMatch();
+    setLoadError(null);
+    setScreen("loading");
+    let ai: PlayerController;
+    try {
+      ai = await makeOpponentController(opponent);
+    } catch (err) {
+      console.error(err);
+      setLoadError("AI 모델을 불러오지 못했습니다. 다른 상대를 선택해 주세요.");
+      setScreen("setup");
+      return;
+    }
     const human = new KeyboardController();
-    const bot = new RuleBotController(opponent.level);
     const seed = (Math.random() * 0x100000000) >>> 0;
     matchRef.current = {
       state: init(seed),
-      controllers: humanSide === 0 ? [human, bot] : [bot, human],
+      controllers: humanSide === 0 ? [human, ai] : [ai, human],
       frames: [],
       seed,
     };
@@ -190,29 +235,41 @@ export function VolleyGame() {
                 </Field>
                 <Field label="상대">
                   <div className="flex flex-col gap-2">
-                    {OPPONENTS.map((o) => (
+                    {opponents.map((o) => (
                       <button
                         key={o.id}
                         type="button"
                         onClick={() => setOpponent(o)}
                         className={cn(
-                          "flex h-12 items-center justify-between rounded-md border px-4 text-left text-label-1 transition-colors",
+                          "flex min-h-12 items-center justify-between gap-3 rounded-md border px-4 py-2 text-left text-label-1 transition-colors",
                           o.id === opponent.id
                             ? "border-primary bg-primary-subtle"
                             : "border-border bg-background hover:bg-accent",
                         )}
                       >
-                        {o.name}
-                        <Badge variant={o.badge}>{o.badgeLabel}</Badge>
+                        <span className="flex flex-col">
+                          {o.name}
+                          <span className="text-caption-1 text-muted-foreground">
+                            {o.kind === "bot" ? "규칙 기반 봇" : `학습 모델${o.entry.elo != null ? ` · Elo ${o.entry.elo}` : ""}`}
+                          </span>
+                        </span>
+                        <Badge variant={DIFFICULTY_BADGE[o.difficulty]}>{o.difficulty}</Badge>
                       </button>
                     ))}
                   </div>
                 </Field>
+                {loadError && <p className="text-caption-1 text-negative">{loadError}</p>}
                 <Button size="lg" onClick={start}>
                   대전 시작
                 </Button>
               </CardContent>
             </Card>
+          </Overlay>
+        )}
+
+        {screen === "loading" && (
+          <Overlay>
+            <p className="text-label-1 text-muted-foreground">AI 모델 불러오는 중…</p>
           </Overlay>
         )}
 
