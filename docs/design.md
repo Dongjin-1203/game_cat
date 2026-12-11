@@ -90,7 +90,15 @@ infra/terraform/       # GCP (배포 단계에서)
 - `step(state, inputP1, inputP2) -> State` (입력: left/right/jump/spike 비트마스크, 1프레임 = 1/60s)
 - `observe(state, player) -> float[]` (AI 관측 벡터: 공 위치·속도, 양 선수 위치·속도, 점수. 좌우 대칭 정규화)
 - `isTerminal(state)`, `score(state)`
-- 리플레이 포맷: `{version, seed, inputs: Uint8[] (프레임별 P1|P2 입력)}` → 경기당 수 KB
+- 리플레이 포맷: `{version, rulesVersion, seed, inputs: base64(프레임별 1바이트, 하위 4비트=P1, 상위 4비트=P2)}` → 경기당 수 KB
+
+### 3-1. 게임 규칙 (M1 구현 기준, `RULES_VERSION = 1`)
+- 단위: 정수 centi-pixel (1px = 100), 60fps 고정 스텝. 코트 800×400px, 네트 높이 100px
+- 선수: 좌우 이동, 점프, 다이브(땅에서 스파이크 + 방향키), 스파이크(공중에서 스파이크 키, 방향키로 각도 3종)
+- 득점: 공이 상대 코트 바닥에 닿으면 득점, 득점한 쪽이 다음 서브. 15점 선승
+- **터치 제한**: 같은 선수가 연속 4번째로 공을 건드리면 반칙(상대 득점). 머리 위 저글링으로 랠리가 끝나지 않는 문제를 막고, 학습 AI의 같은 악용도 차단
+- 규칙 봇: `weak`(공 위치만 따라감, 스파이크 없음)와 `strong`(낙하 지점 예측, 네트 근처 공격, 네트를 넘는지 시뮬레이션 후 스파이크). 강한 봇이 약한 봇을 양쪽 어느 진영에서든 이김
+- 상수와 규칙은 `packages/game-core-ts/src/constants.ts`와 `game_core_py/src/volley_core/constants.py`가 같아야 하고, `shared/golden-replays/`로 검증한다. 규칙을 바꾸면 `npm run golden`으로 픽스처를 다시 만들고 `RULES_VERSION`을 올린다
 
 ## 4. 데이터 및 학습 흐름
 1. 유저가 AI와 경기 → 리플레이 업로드 → API가 Python 코어로 재시뮬레이션해서 결과 검증 → 매치, Elo 저장
@@ -222,7 +230,7 @@ Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바�
 - 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트만 primary 계열 블루와 맞춘다.
 
 ## 6. 구현 순서 (마일스톤)
-1. **M1 게임 코어**: TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
+1. **M1 게임 코어** (완료): TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
 2. **M2 학습**: Gymnasium env, DQN (규칙 봇 상대 → 상대 풀 self-play), MLflow 추적, ONNX export → 브라우저에서 AI 대전
 3. **M3 서비스**: FastAPI + Postgres, 게스트 ID 및 구글 OAuth, 리플레이 업로드 및 검증, 전적, Elo 리더보드
 4. **M4 자동화**: 평가 잡 → Registry alias → 자동 배포 + manifest, docker compose 통합
