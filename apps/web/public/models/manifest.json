@@ -27,6 +27,34 @@
       "temperature": 0.0,
       "reactionDelay": 0,
       "source": "runs:/b48354cbcb0f4689b4a87de6c2e9a204/onnx"
+    },
+    {
+      "id": "dqn-stage2",
+      "name": "베테랑 고양이",
+      "difficulty": "hard",
+      "file": "/models/dqn-stage2.bin",
+      "layers": [
+        [
+          18,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1595,
+      "rulesVersion": 2,
+      "obsSize": 18,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 0,
+      "source": "models:/volley-agent/2"
     }
   ]
 }
