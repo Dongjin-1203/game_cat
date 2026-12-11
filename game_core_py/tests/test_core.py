@@ -51,3 +51,37 @@ def test_bot_levels_are_ordered():
     while not is_terminal(s) and s.frame < 30000:
         step(s, bot_input(s, 0, BOT_STRONG), bot_input(s, 1, BOT_WEAK))
     assert winner(s) == 0
+
+
+def _playing(seed: int = 1):
+    s = init(seed)
+    while s.phase != C.PHASE_PLAYING:
+        step(s, 0, 0)
+    return s
+
+
+def test_hit_and_ground_same_frame_is_not_a_point():
+    from volley_core import Ball
+
+    s = _playing()
+    s.ball = Ball(s.players[0].x + 4000, 36300, 0, 2155)
+    ev = step(s, 0, 0)
+    assert ev & C.EV_HIT
+    assert not ev & C.EV_SCORE
+    assert s.score == [0, 0]
+    assert s.ball.vy < 0
+
+
+def test_ball_falling_on_player_during_cooldown_is_hit():
+    from volley_core import Ball
+
+    s = _playing()
+    s.players[0].hit_cooldown = 10
+    s.ball = Ball(s.players[0].x + 1000, 33000, 0, 900)
+    events = 0
+    for _ in range(30):
+        if s.score[1]:
+            break
+        events |= step(s, 0, 0)
+    assert events & C.EV_HIT
+    assert s.score == [0, 0]

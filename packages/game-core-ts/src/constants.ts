@@ -2,7 +2,7 @@
 // All values are integers in "centi-pixels" (1 px = 100 units) and frames (60 fps).
 // Keep this file identical in meaning to game_core_py/src/volley_core/constants.py.
 
-export const RULES_VERSION = 1;
+export const RULES_VERSION = 2;
 
 export const SCALE = 100;
 

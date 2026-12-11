@@ -189,13 +189,40 @@ export function stepBallFree(b: Ball): number {
   return events;
 }
 
+/** Exact integer square root (floor), same as Python math.isqrt. */
+export function isqrt(n: number): number {
+  let r = Math.floor(Math.sqrt(n));
+  while (r * r > n) r -= 1;
+  while ((r + 1) * (r + 1) <= n) r += 1;
+  return r;
+}
+
+/** Moves the ball to the edge of the player's hit circle and keeps it above the ground. */
+function pushOut(b: Ball, p: Player, dx: number, dy: number): void {
+  let dist = isqrt(dx * dx + dy * dy);
+  if (dist === 0) {
+    dx = 0;
+    dy = -1;
+    dist = 1;
+  }
+  b.x = clamp(p.x + div(dx * C.HIT_DIST, dist), C.BALL_R, C.COURT_W - C.BALL_R);
+  b.y = p.y + div(dy * C.HIT_DIST, dist);
+  if (b.y + C.BALL_R >= C.GROUND_Y) b.y = C.GROUND_Y - C.BALL_R - 1;
+}
+
 function collidePlayer(b: Ball, p: Player, side: number, input: number): number {
-  if (p.hitCooldown > 0) return 0;
   const dx = b.x - p.x;
   const dy = b.y - p.y;
   if (dx * dx + dy * dy > C.HIT_DIST * C.HIT_DIST) return 0;
+  if (p.hitCooldown > 0) {
+    // The cooldown stops a ball that was just hit from being hit again, but a
+    // ball coming down onto the player must not pass through it.
+    const approaching = dx * b.vx + dy * (b.vy - p.vy) < 0;
+    if (!(approaching && dy < 0)) return 0;
+  }
 
   p.hitCooldown = C.HIT_COOLDOWN;
+  pushOut(b, p, dx, dy);
   const fwd = side === 0 ? 1 : -1;
   if (p.state === C.PS_AIR && input & C.IN_SPIKE) {
     const fwdHeld = input & (side === 0 ? C.IN_RIGHT : C.IN_LEFT);

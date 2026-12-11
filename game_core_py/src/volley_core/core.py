@@ -6,6 +6,8 @@ so both implementations produce identical states (see tests/test_golden.py).
 
 from __future__ import annotations
 
+import math
+
 from . import constants as C
 
 MASK32 = 0xFFFFFFFF
@@ -208,15 +210,30 @@ def step_ball_free(b: Ball) -> int:
     return events
 
 
+def _push_out(b: Ball, p: Player, dx: int, dy: int) -> None:
+    """Moves the ball to the edge of the player's hit circle, above the ground."""
+    dist = math.isqrt(dx * dx + dy * dy)
+    if dist == 0:
+        dx, dy, dist = 0, -1, 1
+    b.x = _clamp(p.x + div(dx * C.HIT_DIST, dist), C.BALL_R, C.COURT_W - C.BALL_R)
+    b.y = p.y + div(dy * C.HIT_DIST, dist)
+    if b.y + C.BALL_R >= C.GROUND_Y:
+        b.y = C.GROUND_Y - C.BALL_R - 1
+
+
 def _collide_player(b: Ball, p: Player, side: int, inp: int) -> int:
-    if p.hit_cooldown > 0:
-        return 0
     dx = b.x - p.x
     dy = b.y - p.y
     if dx * dx + dy * dy > C.HIT_DIST * C.HIT_DIST:
         return 0
+    if p.hit_cooldown > 0:
+        # A ball coming down onto the player must not pass through it.
+        approaching = dx * b.vx + dy * (b.vy - p.vy) < 0
+        if not (approaching and dy < 0):
+            return 0
 
     p.hit_cooldown = C.HIT_COOLDOWN
+    _push_out(b, p, dx, dy)
     fwd = 1 if side == 0 else -1
     if p.state == C.PS_AIR and inp & C.IN_SPIKE:
         fwd_held = inp & (C.IN_RIGHT if side == 0 else C.IN_LEFT)

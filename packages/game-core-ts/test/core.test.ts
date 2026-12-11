@@ -6,6 +6,8 @@ import {
   BOT_STRONG,
   BOT_WEAK,
   COURT_W,
+  EV_HIT,
+  EV_SCORE,
   IN_JUMP,
   IN_LEFT,
   IN_RIGHT,
@@ -22,6 +24,7 @@ import {
   encodeInputs,
   hashState,
   init,
+  isqrt,
   isTerminal,
   makeReplay,
   mirrorInput,
@@ -79,6 +82,46 @@ describe("core", () => {
     for (let i = 0; i < 200; i++) step(s, IN_RIGHT, IN_LEFT);
     expect(s.players[0].x).toBeLessThan(COURT_W / 2);
     expect(s.players[1].x).toBeGreaterThan(COURT_W / 2);
+  });
+
+  // Regression: a ball touching the player must never count as landing.
+  it("does not score when the ball hits the player in the same frame it crosses the ground line", () => {
+    const s = init(1);
+    playUntilPlaying(s);
+    s.ball = { x: s.players[0].x + 4000, y: 36300, vx: 0, vy: 2155 };
+    const ev = step(s, 0, 0);
+    expect(ev & EV_HIT).toBeTruthy();
+    expect(ev & EV_SCORE).toBeFalsy();
+    expect(s.score).toEqual([0, 0]);
+    expect(s.ball.vy).toBeLessThan(0);
+  });
+
+  it("a ball falling onto the player during hit cooldown is still hit, not passed through", () => {
+    const s = init(1);
+    playUntilPlaying(s);
+    s.players[0].hitCooldown = 10;
+    s.ball = { x: s.players[0].x + 1000, y: 33000, vx: 0, vy: 900 };
+    let events = 0;
+    for (let i = 0; i < 30 && s.score[1] === 0; i++) events |= step(s, 0, 0);
+    expect(events & EV_HIT).toBeTruthy();
+    expect(s.score).toEqual([0, 0]);
+  });
+
+  it("a ball just hit upward is not hit again during cooldown", () => {
+    const s = init(1);
+    playUntilPlaying(s);
+    s.ball = { x: s.players[0].x, y: s.players[0].y - 5000, vx: 0, vy: 300 };
+    let hits = 0;
+    for (let i = 0; i < 12; i++) if (step(s, 0, 0) & EV_HIT) hits++;
+    expect(hits).toBe(1);
+    expect(s.touchCount).toBe(1);
+  });
+
+  it("isqrt is exact", () => {
+    for (const n of [0, 1, 2, 3, 4, 15, 16, 17, 27040000, 27039999, 2 ** 40, 2 ** 40 - 1]) {
+      const r = isqrt(n);
+      expect(r * r <= n && (r + 1) * (r + 1) > n).toBe(true);
+    }
   });
 
   it("strong bot beats weak bot from either side", () => {

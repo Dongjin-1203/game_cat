@@ -3,7 +3,7 @@
 Mirror of packages/game-core-ts/src/constants.ts. Keep both in sync.
 """
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 SCALE = 100
 
