@@ -1,0 +1,235 @@
+# game_cat 설계안 (MVP)
+
+## Context
+game_cat은 사용자가 웹 게임에서 **직접 학습시킨 AI 모델들과 대결**하는 서비스다. 레포는 현재 비어 있다(README/LICENSE만 있음).
+지금까지 정해진 내용:
+- AI 상대: 직접 학습한 모델 여러 개를 배포 (난이도·세대별 상대)
+- 유저 플레이 데이터 수집 → 모델 학습 파이프라인 구축
+- **MLflow**를 실험 추적, 모델 레지스트리, 자동 배포의 중심으로 사용
+- MVP 범위: 게스트 플레이 + 구글 로그인 회원의 전적, 리더보드
+- 첫 게임: "피카츄 배구" 같은 **1:1 실시간 배구** 장르
+
+> ⚠️ 저작권 및 상표: 원작의 이름, 캐릭터, 그림, 사운드는 쓰지 않는다. 메커니즘(1:1 네트 배구, 점프, 스파이크, 슬라이딩)만 참고해서 **오리지널 게임**으로 만든다. 이 게임의 가칭은 `Volley Cat`이다(고양이 캐릭터, 프로젝트명과 맞춤).
+
+---
+
+## 1. 전체 아키텍처
+
+```
+[Browser: Next.js]
+  ├─ Canvas 렌더러 + TS 게임 코어(결정론적 물리)
+  ├─ AI 추론: onnxruntime-web (브라우저에서 실행, 60fps 지연 없음)
+  └─ 경기 종료 시 리플레이(seed + 프레임별 입력) 업로드
+        │ REST
+[API: FastAPI (Python)]
+  ├─ 인증(계정), 매치 기록, 리더보드(Elo)
+  ├─ 리플레이 검증: Python 게임 코어로 재시뮬레이션해서 결과 위변조 차단
+  └─ /models/manifest: 현재 배포된 AI 상대 목록과 ONNX URL
+        │
+[PostgreSQL]   [GCS: 리플레이, ONNX, MLflow 아티팩트]
+        │
+[ML 파이프라인 (Python)]
+  ├─ Gymnasium 환경 (Python 게임 코어 래핑)
+  ├─ 학습: DQN (상대 풀 방식 self-play) + 이후 유저 리플레이 기반 행동 복제(BC)
+  ├─ MLflow Tracking: 파라미터, 지표, 체크포인트
+  ├─ 평가 잡: 기준 봇 및 기존 챔피언과 대전해서 Elo 산출
+  └─ MLflow Model Registry: 통과하면 alias 부여 → 배포 잡이 ONNX를 export하고 manifest 갱신
+```
+
+### 핵심 설계 결정
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 프런트 | Next.js + TypeScript + Tailwind CSS + shadcn/ui, 게임은 Canvas 2D (UI 기준은 5-1) | 실시간 게임 렌더링, 웹 서비스 페이지(로그인, 리더보드)를 한 앱에 |
+| 백엔드 | **FastAPI (Python)** | MLflow, 학습 코드, Python 게임 코어(리플레이 검증)와 같은 언어 |
+| 게임 코어 | **TS(웹) + Python(학습, 검증) 이중 구현** + 골든 리플레이 테스트로 일치 검증 | 게임이 하나라서 Rust 도입 비용이 더 큼. 게임이 늘어나면 Rust 단일 코어 전환을 검토 |
+| 결정론 | 고정 타임스텝, **정수(고정소수점) 물리** | JS와 Python의 부동소수 차이로 리플레이가 어긋나는 것 방지 |
+| AI 추론 위치 | 브라우저(onnxruntime-web) | 실시간 60fps, 서버 추론 비용 0. 모델이 작음(MLP) |
+| 모델 관리 | MLflow Registry: 모델명 `volley-agent`, alias `easy`/`normal`/`hard`/`champion` | "여러 모델 배포"를 alias로 표현. 모델마다 리더보드 Elo 부여 |
+| DB | PostgreSQL (SQLAlchemy + Alembic) | 계정, 매치, Elo |
+| 스토리지 | **GCS** (로컬은 `fake-gcs-server` 에뮬레이터) | 리플레이, ONNX, MLflow 아티팩트 공용. 코드는 처음부터 GCS 클라이언트만 사용 |
+| 로컬 실행 | docker compose (postgres, fake-gcs, mlflow, api, web) | 원커맨드 개발 환경, GCP 구성과 1:1 대응 |
+| 파이프라인 오케스트레이션 | MVP는 Cloud Run Jobs + Cloud Scheduler (로컬은 CLI). 이후 Vertex AI Pipelines 검토 | 초기 복잡도 최소화 |
+
+### GCP 배포 구성 (추후)
+| 구성요소 | GCP 서비스 | 로컬 대응 |
+|---|---|---|
+| 웹 (Next.js) | Cloud Run | `web` 컨테이너 |
+| API (FastAPI) | Cloud Run | `api` 컨테이너 |
+| DB | Cloud SQL for PostgreSQL | `postgres` |
+| 리플레이, ONNX, 아티팩트 | GCS (ONNX는 Cloud CDN 경유 서빙) | `fake-gcs-server` |
+| MLflow 서버 | Cloud Run (backend store=Cloud SQL, artifact=`gs://`) + IAP로 내부 접근만 허용 | `mlflow` 컨테이너 |
+| 학습 | Vertex AI Custom Job (DQN MLP는 CPU로 충분, 필요할 때 GPU) | 로컬 Python |
+| 평가, 배포 잡 | Cloud Run Jobs + Cloud Scheduler | CLI |
+| 비밀값 (OAuth 클라이언트, JWT 키) | Secret Manager | `.env` |
+| CI/CD | GitHub Actions → Workload Identity Federation → Artifact Registry → Cloud Run | - |
+| 인프라 정의 | Terraform (`infra/terraform/`), 배포 단계에서 작성 | - |
+
+- 구글 OAuth 클라이언트도 같은 GCP 프로젝트에서 관리
+- 컨테이너는 모두 12-factor(환경변수 설정)로 만들어서 로컬 compose와 Cloud Run에서 같은 이미지 사용
+
+## 2. 레포 구조 (모노레포)
+```
+apps/
+  web/                 # Next.js (게임 화면, 로그인, 리더보드)
+  api/                 # FastAPI
+packages/
+  game-core-ts/        # Volley Cat 물리/규칙 (TS)
+game_core_py/          # 같은 규칙의 Python 구현 + Gymnasium env
+ml/
+  train/               # DQN (상대 풀 self-play), BC
+  evaluate/            # 대전 평가 + Elo
+  deploy/              # Registry alias → ONNX export → GCS + manifest
+shared/
+  golden-replays/      # TS/Python 일치 검증용 리플레이 픽스처
+infra/docker-compose.yml
+infra/terraform/       # GCP (배포 단계에서)
+```
+
+## 3. 게임 코어 인터페이스 (양 언어 공통 규약)
+- `init(seed) -> State`
+- `step(state, inputP1, inputP2) -> State` (입력: left/right/jump/spike 비트마스크, 1프레임 = 1/60s)
+- `observe(state, player) -> float[]` (AI 관측 벡터: 공 위치·속도, 양 선수 위치·속도, 점수. 좌우 대칭 정규화)
+- `isTerminal(state)`, `score(state)`
+- 리플레이 포맷: `{version, seed, inputs: Uint8[] (프레임별 P1|P2 입력)}` → 경기당 수 KB
+
+## 4. 데이터 및 학습 흐름
+1. 유저가 AI와 경기 → 리플레이 업로드 → API가 Python 코어로 재시뮬레이션해서 결과 검증 → 매치, Elo 저장
+2. 리플레이는 GCS에 쌓이고, 학습 시 (관측, 행동) 쌍으로 변환 (가입 시 데이터 활용 동의 받음)
+3. 학습: 초기에는 **DQN**으로 시작 (아래 4-1 참고) → 데이터가 쌓이면 BC로 "사람다운" 모델 추가. PPO는 같은 env와 평가 잡으로 나중에 비교 실험
+4. 평가 잡이 후보 모델을 기준 봇(규칙 기반) 및 현 챔피언과 N경기 → MLflow에 Elo 기록
+5. 기준을 통과하면 Registry alias 갱신 → 배포 잡이 ONNX export, GCS 업로드, manifest 갱신 → 웹이 다음 로드 때 새 모델 사용
+
+### 4-1. DQN 학습 설계
+- **행동 공간(이산)**: {정지, 좌, 우} × {없음, 점프, 스파이크/다이브} = 9개 행동. 게임 입력 비트마스크로 매핑
+- **결정 주기**: frame-skip 4 (60fps 기준 15Hz로 행동 결정, 같은 입력 4프레임 유지)
+- **관측**: `observe()` 정규화 벡터 + 직전 프레임 차분(속도). 좌우 대칭 정규화로 어느 쪽에 서든 같은 모델 사용
+- **보상**: 득점 +1, 실점 −1 (희소). 학습 초기에만 "공을 받아 넘김" 같은 보조 보상을 작게 주고 점차 0으로 줄임
+- **비정상성 대응 (DQN의 약점 보완)**: 상대를 고정된 **상대 풀**에서 샘플링
+  - 1단계: 규칙 기반 봇 상대로만 학습
+  - 2단계: 일정 스텝마다 현재 Q-네트워크를 얼려서 상대 풀에 추가 (과거 자신 + 규칙 봇 혼합)
+  - 상대 풀을 바꾸는 시점에는 리플레이 버퍼를 일부 비워서 오래된 경험의 비중을 줄임
+- **구현**: Stable-Baselines3 DQN (Double DQN, target network) + 벡터화 env, MLflow로 하이퍼파라미터, 승률, Elo, 체크포인트 기록. 필요하면 Dueling, PER 같은 확장은 실험으로 비교
+- **배포**: Q-네트워크(MLP)를 ONNX로 export → 브라우저에서 Q값 계산 → 난이도별 선택 규칙 적용
+
+### 4-2. 난이도 기준
+원칙: 난이도는 **학습 스텝 수가 아니라 측정된 실력(Elo)**으로 정의한다. 처음에는 봇끼리 대전해서 정하고, 출시 후에는 실제 사람 상대 승률로 보정한다.
+
+1. **기준점(앵커) 고정**: 규칙 기반 봇 2종을 고정 Elo로 둔다. `RuleBot-weak`=800, `RuleBot-strong`=1200. 모든 모델 Elo를 이 척도로 측정해서 학습 세대가 바뀌어도 비교 가능
+2. **난이도 손잡이 3가지** (한 모델에 조합해서 적용, 재학습 없이 조정 가능):
+   - 체크포인트 선택: 학습 초기, 중기, 후기 모델
+   - 반응 지연: 관측을 N프레임 늦게 받음 (0~12프레임). 사람이 보기에 "느린 상대"로 자연스럽게 느껴짐
+   - 행동 노이즈: Q값 softmax 온도 / ε. 너무 높으면 "멍청하게 랜덤"해 보이므로 지연을 우선 사용
+3. **보정 잡** (MLflow run으로 기록): 후보 (체크포인트 × 지연 × 온도) 조합마다 앵커 및 기존 모델과 200경기 → Elo 산출 → 아래 목표 구간 중심에 가장 가까운 조합을 해당 alias에 배정
+   | alias | 목표 Elo (봇 기준) | 출시 후 목표: 일반 유저 승률 |
+   |---|---|---|
+   | `easy` | 900 ± 100 | 유저가 약 80% 이김 |
+   | `normal` | 1300 ± 100 | 약 50% |
+   | `hard` | 1700 ± 100 | 약 20% |
+   | `champion` | 최고 Elo (지연 0, argmax) | 상위 유저 도전용 |
+4. **챔피언 교체 조건**: 새 후보가 현 챔피언 상대로 400경기에서 승률 55% 이상일 때만 교체 (우연한 교체 방지)
+5. **출시 후 보정**: 모델별 "사람 상대 승률"을 집계해서 목표 범위(예: `normal` 40~60%)를 벗어나면 지연과 온도만 조정해 재배포. 이 파라미터는 MLflow 모델 버전 태그와 manifest에 저장하므로 재학습이 필요 없음
+6. 봇 기준 Elo와 사람 기준 체감은 다를 수 있으므로 표의 Elo 값은 초기 추정치. 실제 데이터로 조정
+
+## 5. 서비스 기능 (MVP)
+- 대전 방식: 한 화면(코트)에서 **한쪽은 사람, 한쪽은 AI**. 사람끼리 하는 로컬 2인 모드나 온라인 PvP는 없음. 사람이 왼쪽/오른쪽 중 어디에 설지 고를 수 있고, AI는 관측을 좌우 대칭으로 정규화하므로 어느 쪽이든 같은 모델 사용
+- 플레이어 측 입력은 `PlayerController` 인터페이스로 추상화: `KeyboardController`(사람), `OnnxAgentController`(학습 모델), `RuleBotController`(기준 봇). 학습 및 평가 때는 AI 대 AI로 같은 인터페이스 재사용
+- 계정 정책: **게스트 + 선택 가입**
+  - 게스트: 가입 없이 바로 플레이. 브라우저(localStorage)에 익명 `guest_id` 발급, 리플레이는 익명으로 수집 (첫 화면에 데이터 수집 안내)
+  - 회원: **구글 OAuth** 로그인 (API에서 Google ID 토큰 검증 → 자체 JWT 발급). 전적 저장, Elo, 리더보드 등록은 회원만
+  - 가입 시 해당 `guest_id`의 경기 기록을 계정으로 이전
+  - DB: `users`(google_sub, 닉네임) / `guests`(guest_id, linked_user_id) / `matches`(player_ref, model_version, 결과, replay_key)
+- 상대 선택 화면: manifest의 모델 목록(이름, 난이도, Elo)
+- 전적: 내 경기 목록, 리플레이 재생
+- 리더보드: 유저 Elo와 AI 모델 Elo를 같은 척도로 표시
+
+## 5-1. UI 디자인 가이드
+참고 디자인: Figma "My-Front-Design" (`tq7jtmtNqN50pvj9hqhteY`)의 Foundation, Components, Templates 페이지.
+이 디자인 시스템은 토큰 이름이 **shadcn/ui CSS 변수와 같다**. 그래서 웹은 **Tailwind CSS + shadcn/ui**로 만들고, 아래 토큰을 `globals.css`의 CSS 변수로 그대로 옮긴다. 컴포넌트는 시맨틱 토큰만 쓰고 hex 값을 직접 쓰지 않는다.
+
+### 색상 (시맨틱 토큰, 라이트/다크)
+| 토큰 | Light | Dark |
+|---|---|---|
+| `--background` | #ffffff | #0a0a0a |
+| `--foreground` | #0a0a0a | #fafafa |
+| `--card` / `--popover` | #ffffff | #171717 |
+| `--card-foreground` / `--popover-foreground` | #0a0a0a | #fafafa |
+| `--primary` | #2563eb | #3b82f6 |
+| `--primary-foreground` | #ffffff | #ffffff |
+| `--primary-subtle` | #dbeafe | #172554 |
+| `--primary-muted` | #60a5fa | #1e40af |
+| `--secondary` / `--muted` / `--accent` | #f5f5f5 | #262626 |
+| `--secondary-foreground` / `--accent-foreground` | #171717 | #fafafa |
+| `--muted-foreground` | #737373 | #a3a3a3 |
+| `--destructive` | #dc2626 | #ef4444 |
+| `--destructive-foreground` | #ffffff | #ffffff |
+| `--border` | #e5e5e5 | #262626 |
+| `--input` | #e5e5e5 | #404040 |
+| `--ring` | #3b82f6 | #60a5fa |
+| `--status-positive` / `-subtle` | #16a34a / #f0fdf4 | #22c55e / #052e16 |
+| `--status-cautionary` / `-subtle` | #d97706 / #fffbeb | #fbbf24 / #451a03 |
+| `--status-negative` / `-subtle` | #dc2626 / #fef2f2 | #ef4444 / #450a0a |
+
+라이트/다크 모드를 모두 지원한다 (`class="dark"` 전환, 기본값은 시스템 설정).
+
+### 타이포그래피
+- 폰트: **Inter**, 한글은 **Pretendard**로 fallback (`font-family: Inter, Pretendard, sans-serif`)
+- 자간(letter-spacing)은 Figma 값을 % 단위로 해석해서 em으로 변환한다 (예: −2.36% → `-0.0236em`)
+
+| 스타일 | 크기/행간 | 굵기 | 자간 |
+|---|---|---|---|
+| Display/1, 2, 3 | 56/72, 40/52, 36/48 | Bold 700 | −3.19%, −2.82%, −2.7% |
+| Title/1, 2, 3 | 32/44, 28/38, 24/32 | Bold 700 | −2.53%, −2.36%, −2.3% |
+| Heading/1, 2 | 22/30, 20/28 | SemiBold 600 | −1.94%, −1.2% |
+| Headline/1, 2 | 18/26, 17/24 | SemiBold 600 | −0.2%, 0 |
+| Body/1 Normal, Reading | 16/24, 16/26 | Regular 400 | 0.57% |
+| Body/2 Normal, Reading | 15/22, 15/24 | Regular 400 | 0.96% |
+| Label/1 Normal, Reading | 14/20, 14/22 | Medium 500 | 1.45% |
+| Label/2 | 13/18 | Medium 500 | 1.94% |
+| Caption/1, 2 | 12/16, 11/14 | Regular 400 | 2.52%, 3.11% |
+
+### 간격, 모서리, 그림자
+- 간격: 4px 기본 단위 (`--spacing`=4px). 사용 값: 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64
+- 모서리: `--radius-xs` 4, `sm` 6, `md` 8 (버튼, 입력), `lg` 12 (카드), `xl` 16, `full` 9999 (배지, 아바타)
+- 그림자(Elevation):
+  - XSmall `0 1px 2px #0000000F`
+  - Small `0 0 1px #00000014, 0 1px 4px #00000014` (카드)
+  - Medium `0 0 1px #00000014, 0 4px 12px #0000001A`
+  - Large `0 0 2px #00000014, 0 8px 24px #0000001F` (팝오버)
+  - XLarge `0 0 4px #00000014, 0 16px 40px #00000029` (모달)
+
+### 컴포넌트 (shadcn/ui로 구현, Figma 변형과 1:1 대응)
+- Button: Primary, Secondary, Outline, Ghost, Destructive × sm(32), md(40), lg(48) × Default, Disabled
+- Input: Default, Focus(ring), Error, Disabled. 라벨과 도움말 포함 높이 88
+- Badge: Default, Secondary, Outline, Positive, Cautionary, Negative (높이 20, radius full)
+- Checkbox, Switch, Avatar(sm 32, md 40, lg 56), Card
+
+### 화면 매핑 (Templates → game_cat)
+Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바일 앱(375) 레이아웃을 그대로 따른다.
+
+| Template 요소 | game_cat 화면 |
+|---|---|
+| 사이드바 (로고 + 내비게이션) | 메뉴: 홈, 플레이, 전적, 리더보드, AI 모델, 설정 |
+| 상단바 (브레드크럼, 검색, 알림, 아바타) | 브레드크럼, 유저 검색, 로그인 버튼 또는 아바타 (게스트는 "구글로 로그인" Primary 버튼) |
+| 인사말 + 우측 버튼 ("새 프로젝트") | "안녕하세요, {닉네임}님" + **"빠른 대전"** Primary 버튼 |
+| 지표 카드 4개 (값 + 증감 배지) | 내 Elo(증감), 전적(승/패), 승률, 최근 연승 |
+| 주간 막대 차트 | 최근 12주 경기 수 또는 Elo 추이 |
+| 최근 활동 리스트 | 최근 경기 (상대 모델, 점수, 시간) |
+| 프로젝트 테이블 (이름, 담당자, 상태 배지, 진행률 바, 날짜) | **AI 모델 / 리더보드 테이블**: 모델명, 난이도 배지(easy=Positive, normal=Cautionary, hard=Negative, champion=Default), Elo, 유저 상대 승률 바, 배포일 |
+| 모바일 홈 (요약 카드 + 탭 필터 + 리스트) | 모바일 홈: 이번 주 전적 요약 카드, 난이도 탭, 상대 모델 리스트 |
+| 모바일 상세 (헤더 이미지 + 정보 + 하단 버튼) | 모델 상세: 소개, 난이도, Elo, 하단 **"대전 시작"** Primary 버튼 |
+
+- 게임 플레이 화면은 대시보드 레이아웃 밖의 전체 화면(Canvas)이다. 점수판, 일시정지 메뉴 같은 오버레이 UI는 같은 토큰(card, primary, radius-lg)을 쓴다.
+- 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트만 primary 계열 블루와 맞춘다.
+
+## 6. 구현 순서 (마일스톤)
+1. **M1 게임 코어**: TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
+2. **M2 학습**: Gymnasium env, DQN (규칙 봇 상대 → 상대 풀 self-play), MLflow 추적, ONNX export → 브라우저에서 AI 대전
+3. **M3 서비스**: FastAPI + Postgres, 게스트 ID 및 구글 OAuth, 리플레이 업로드 및 검증, 전적, Elo 리더보드
+4. **M4 자동화**: 평가 잡 → Registry alias → 자동 배포 + manifest, docker compose 통합
+5. **M5 데이터 루프**: 유저 리플레이 → BC 학습 → 다중 모델 배포
+6. **M6 GCP 배포**: Terraform, Cloud Run, Cloud SQL, GCS, Vertex AI, GitHub Actions CI/CD
+
+## 검증 방법
+- 골든 리플레이 테스트: 같은 리플레이를 TS(vitest)와 Python(pytest)에서 돌려 프레임별 상태 해시가 같은지 CI에서 확인
+- 학습 확인: MLflow UI에서 에피소드 보상, Q값, 규칙 봇 상대 승률 상승 확인. 규칙 봇 상대 승률이 80% 이상이면 2단계(상대 풀)로 진행
+- E2E: `docker compose up` → 게스트로 한 판 → 구글 로그인 후 게스트 기록이 이전됐는지 확인 → AI와 한 판 → 전적과 리더보드 반영 → 배포 잡 실행 후 새 모델이 상대 목록에 나타나는지 확인
