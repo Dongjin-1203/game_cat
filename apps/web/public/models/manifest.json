@@ -1,0 +1,32 @@
+{
+  "models": [
+    {
+      "id": "dqn-stage1",
+      "name": "훈련생 고양이",
+      "difficulty": "normal",
+      "file": "/models/dqn-stage1.bin",
+      "layers": [
+        [
+          18,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1493,
+      "rulesVersion": 2,
+      "obsSize": 18,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 0,
+      "source": "runs:/b48354cbcb0f4689b4a87de6c2e9a204/onnx"
+    }
+  ]
+}
