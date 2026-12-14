@@ -51,14 +51,16 @@ uvx ruff@0.17.7 check game_core_py ml              # ruff (설정: ruff.toml)
 npm run golden                                     # 골든 리플레이 재생성
 ```
 
-웹 앱 단독 `tsc --noEmit`은 Next가 만드는 타입(`LayoutProps` 등)이 필요해 `next build` 또는 `next dev`를 한 번 돌린 뒤에만 통과한다. 웹 타입 검사는 `npm run build -w @game-cat/web`로 한다.
+웹 앱 단독 `tsc --noEmit`은 Next가 만드는 타입(`LayoutProps` 등)이 필요하다. 빌드 없이 빠르게 보려면 `cd apps/web && npx next typegen && npx tsc --noEmit`으로 타입을 먼저 생성한다(`next build`나 `next dev`도 같은 타입을 만든다). 완료 전 웹 검증은 아래 절차대로 `npm run build -w @game-cat/web`로 한다.
 
 학습·평가·배포 명령(`volley-train`, `volley-calibrate`, `volley-export`, `check-model`)은 README의 "학습 (ml/)" 절을 따른다. 시간이 오래 걸리고 MLflow 산출물을 만들므로 검증 절차에는 넣지 않는다.
 
 ## 코딩 규칙 (기존 코드 기준)
 - 게임 규칙은 두 구현이 같아야 한다. `packages/game-core-ts/src/`와 `game_core_py/src/volley_core/`를 함께 바꾸고, 상수는 `constants.ts`와 `constants.py`를 맞춘다. 규칙을 바꾸면 `npm run golden`으로 픽스처를 다시 만들고 `RULES_VERSION`을 올린다.
 - 게임 코어는 정수 연산만 쓴다(1px = 100 단위). 부동소수점이나 비결정적 연산(시간, 난수 전역 상태)을 넣지 않는다.
-- TS: ESM, `strict`, 상대 import에 `.ts` 확장자를 붙인다(`verbatimModuleSyntax`, `allowImportingTsExtensions`). 웹 UI는 shadcn/ui 컴포넌트(`apps/web/src/components/ui/`)와 `docs/design.md` 5-1절 디자인 토큰을 쓴다.
+- TS 공통: ESM, `strict`.
+- TS 코어(`packages/game-core-ts`)만: 상대 import에 `.ts` 확장자를 붙인다(코어 `tsconfig.json`의 `verbatimModuleSyntax`, `allowImportingTsExtensions`). 웹(`apps/web`)은 기존 코드처럼 확장자 없이 import한다(예: `./models`).
+- 웹 UI는 shadcn/ui 컴포넌트(`apps/web/src/components/ui/`)와 `docs/design.md` 5-1절 디자인 토큰을 쓴다.
 - Next.js 16은 학습 데이터와 API가 다를 수 있다. 웹 코드를 고치기 전에 `apps/web/AGENTS.md`를 읽는다(Next가 관리하는 파일이므로 직접 고치지 않는다).
 - Python: 3.12 문법, `from __future__ import annotations`, 타입 힌트, 모듈 맨 위 docstring. 패키지는 `src/` 레이아웃이고 테스트는 각 프로젝트의 `tests/`에 둔다.
 - 커밋 메시지는 Conventional Commits 형식이다(`feat(core): ...`, `fix(web): ...`, `docs: ...`). 범위는 `core`, `web`, `ml`처럼 영역 이름을 쓴다.
