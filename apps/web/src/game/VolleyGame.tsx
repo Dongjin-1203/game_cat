@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  BOT_STRONG,
-  BOT_WEAK,
   EV_SCORE,
   PHASE_OVER,
   WIN_SCORE,
@@ -16,10 +14,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-import { KeyboardController, ModelAgentController, RuleBotController, type PlayerController } from "./controllers";
+import { KeyboardController, ModelAgentController, type PlayerController } from "./controllers";
 import { fetchManifest, loadNetwork, type Difficulty, type ModelEntry } from "./models";
 import { VIEW_H, VIEW_W, render } from "./renderer";
 
@@ -30,15 +28,9 @@ const MAX_CATCH_UP_MS = 250;
 
 type Screen = "setup" | "loading" | "playing" | "paused" | "over";
 
-type Opponent =
-  | { kind: "bot"; id: string; name: string; level: number; difficulty: Difficulty }
-  | { kind: "model"; id: string; name: string; difficulty: Difficulty; entry: ModelEntry };
-
-// Rule bots are always available (they are also the Elo anchors).
-const BOT_OPPONENTS: Opponent[] = [
-  { kind: "bot", id: "bot-weak", name: "기본 봇", level: BOT_WEAK, difficulty: "easy" },
-  { kind: "bot", id: "bot-strong", name: "기본 봇 강화형", level: BOT_STRONG, difficulty: "normal" },
-];
+// Opponents are the trained models in the manifest. The rule bots stay in the
+// core as Elo anchors for training and evaluation, not as opponents.
+type Opponent = ModelEntry;
 
 const DIFFICULTY_BADGE: Record<Difficulty, "positive" | "cautionary" | "negative" | "default"> = {
   easy: "positive",
@@ -47,13 +39,21 @@ const DIFFICULTY_BADGE: Record<Difficulty, "positive" | "cautionary" | "negative
   champion: "default",
 };
 
+const DIFFICULTY_LABEL: Record<Difficulty, string> = {
+  easy: "쉬움",
+  normal: "보통",
+  hard: "어려움",
+  champion: "최강",
+};
+
+const DIFFICULTY_ORDER: Difficulty[] = ["easy", "normal", "hard", "champion"];
+
 async function makeOpponentController(o: Opponent): Promise<PlayerController> {
-  if (o.kind === "bot") return new RuleBotController(o.level);
-  const net = await loadNetwork(o.entry);
+  const net = await loadNetwork(o);
   return new ModelAgentController(net, {
-    frameSkip: o.entry.frameSkip,
-    temperature: o.entry.temperature,
-    reactionDelay: o.entry.reactionDelay,
+    frameSkip: o.frameSkip,
+    temperature: o.temperature,
+    reactionDelay: o.reactionDelay,
   });
 }
 
@@ -70,8 +70,8 @@ export function VolleyGame() {
   const matchRef = useRef<Match | null>(null);
   const [screen, setScreen] = useState<Screen>("setup");
   const [humanSide, setHumanSide] = useState(0);
-  const [opponents, setOpponents] = useState<Opponent[]>(BOT_OPPONENTS);
-  const [opponent, setOpponent] = useState<Opponent>(BOT_OPPONENTS[0]);
+  const [opponents, setOpponents] = useState<Opponent[] | null>(null);
+  const [opponent, setOpponent] = useState<Opponent | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [score, setScore] = useState<[number, number]>([0, 0]);
   const [winnerSide, setWinnerSide] = useState(-1);
@@ -91,19 +91,16 @@ export function VolleyGame() {
     render(ctx, matchRef.current?.state ?? PREVIEW_STATE, { humanSide });
   }, [humanSide]);
 
-  // Trained models published by the ML pipeline join the opponent list.
+  // Trained models published by the ML pipeline, easiest first.
   useEffect(() => {
     let cancelled = false;
     fetchManifest().then((models) => {
       if (cancelled) return;
-      const modelOpponents: Opponent[] = models.map((m) => ({
-        kind: "model",
-        id: m.id,
-        name: m.name,
-        difficulty: m.difficulty,
-        entry: m,
-      }));
-      setOpponents([...BOT_OPPONENTS, ...modelOpponents]);
+      const sorted = [...models].sort(
+        (a, b) => DIFFICULTY_ORDER.indexOf(a.difficulty) - DIFFICULTY_ORDER.indexOf(b.difficulty),
+      );
+      setOpponents(sorted);
+      setOpponent(sorted[0] ?? null);
     });
     return () => {
       cancelled = true;
@@ -111,6 +108,7 @@ export function VolleyGame() {
   }, []);
 
   const start = useCallback(async () => {
+    if (!opponent) return;
     disposeMatch();
     setLoadError(null);
     setScreen("loading");
@@ -198,7 +196,7 @@ export function VolleyGame() {
   useEffect(() => disposeMatch, [disposeMatch]);
 
   const won = winnerSide === humanSide;
-  const sideLabel = (side: number) => (side === humanSide ? "나" : opponent.name);
+  const sideLabel = (side: number) => (side === humanSide ? "나" : (opponent?.name ?? "AI"));
 
   return (
     <div className="flex w-full flex-col gap-4">
@@ -218,13 +216,14 @@ export function VolleyGame() {
         {screen === "setup" && (
           <Overlay>
             <Card className="w-full max-w-md">
-              <CardHeader>
+              <CardHeader className="p-4 pb-0">
                 <CardTitle>대전 설정</CardTitle>
-                <CardDescription>코트 한쪽은 내가, 반대쪽은 AI가 맡습니다.</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-col gap-5">
-                <Field label="내 위치">
+              <CardContent className="flex flex-col gap-3 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-label-2 text-muted-foreground">내 위치</span>
                   <Segmented
+                    className="w-40"
                     options={[
                       { value: 0, label: "왼쪽" },
                       { value: 1, label: "오른쪽" },
@@ -232,38 +231,42 @@ export function VolleyGame() {
                     value={humanSide}
                     onChange={setHumanSide}
                   />
-                </Field>
+                </div>
                 <Field label="상대">
-                  <div className="flex flex-col gap-2">
-                    {opponents.map((o) => (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => {
-                          setOpponent(o);
-                          // Fetch the weights while the player finishes setup.
-                          if (o.kind === "model") loadNetwork(o.entry).catch(() => {});
-                        }}
-                        className={cn(
-                          "flex min-h-12 items-center justify-between gap-3 rounded-md border px-4 py-2 text-left text-label-1 transition-colors",
-                          o.id === opponent.id
-                            ? "border-primary bg-primary-subtle"
-                            : "border-border bg-background hover:bg-accent",
-                        )}
-                      >
-                        <span className="flex flex-col">
-                          {o.name}
-                          <span className="text-caption-1 text-muted-foreground">
-                            {o.kind === "bot" ? "규칙 기반 봇" : `학습 모델${o.entry.elo != null ? ` · Elo ${o.entry.elo}` : ""}`}
+                  {opponents === null ? (
+                    <p className="text-caption-1 text-muted-foreground">AI 목록 불러오는 중…</p>
+                  ) : opponents.length === 0 ? (
+                    <p className="text-caption-1 text-negative">배포된 AI 모델이 없습니다.</p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {opponents.map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() => {
+                            setOpponent(o);
+                            // Fetch the weights while the player finishes setup.
+                            loadNetwork(o).catch(() => {});
+                          }}
+                          className={cn(
+                            "flex flex-col gap-1 rounded-md border px-3 py-2 text-left transition-colors",
+                            o.id === opponent?.id
+                              ? "border-primary bg-primary-subtle"
+                              : "border-border bg-background hover:bg-accent",
+                          )}
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate text-label-1">{o.name}</span>
+                            <Badge variant={DIFFICULTY_BADGE[o.difficulty]}>{DIFFICULTY_LABEL[o.difficulty]}</Badge>
                           </span>
-                        </span>
-                        <Badge variant={DIFFICULTY_BADGE[o.difficulty]}>{o.difficulty}</Badge>
-                      </button>
-                    ))}
-                  </div>
+                          {o.elo != null && <span className="text-caption-1 text-muted-foreground">Elo {o.elo}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </Field>
                 {loadError && <p className="text-caption-1 text-negative">{loadError}</p>}
-                <Button size="lg" onClick={start}>
+                <Button onClick={start} disabled={!opponent}>
                   대전 시작
                 </Button>
               </CardContent>
@@ -329,7 +332,11 @@ export function VolleyGame() {
 }
 
 function Overlay({ children }: { children: ReactNode }) {
-  return <div className="absolute inset-0 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">{children}</div>;
+  return (
+    <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-background/60 p-3 backdrop-blur-sm">
+      {children}
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -345,13 +352,15 @@ function Segmented<T extends string | number>({
   options,
   value,
   onChange,
+  className,
 }: {
   options: { value: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
+  className?: string;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1">
+    <div className={cn("grid grid-cols-2 gap-1 rounded-md bg-muted p-1", className)}>
       {options.map((o) => (
         <button
           key={o.value}
