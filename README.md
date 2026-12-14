@@ -1,6 +1,8 @@
 # game_cat
 웹기반 고전 게임 대결 플랫폼
 
+에이전트와 기여자 작업 기준(명령, 규칙, 검증 절차)은 [AGENTS.md](AGENTS.md)를 본다.
+
 ## 구조
 - `packages/game-core-ts` — Volley Cat 규칙 (TypeScript, 웹용)
 - `game_core_py` — 같은 규칙의 Python 구현 (학습, 리플레이 검증용)

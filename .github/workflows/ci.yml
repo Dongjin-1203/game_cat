@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Node (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Lint web
+        run: npm run lint -w @game-cat/web
+      - name: Typecheck game core
+        run: npm run typecheck -w @game-cat/volley-core
+      - name: Test game core (vitest)
+        run: npm test
+      - name: Build web (includes type check)
+        run: npm run build -w @game-cat/web
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  python:
+    name: Python (ruff, game core tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Ruff
+        run: uvx ruff@0.17.7 check game_core_py ml
+      - name: Test game core + golden parity (pytest)
+        working-directory: game_core_py
+        run: uv run --locked --group dev pytest
+      # ml/ tests are skipped in CI: its Linux lock pulls CUDA torch and nvidia
+      # wheels (several GB). Run `cd ml && uv run --group dev pytest` locally.
