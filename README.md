@@ -26,6 +26,8 @@ uv sync --group dev
 uv run volley-train --opponent weak --steps 400000 --run-name stage1-weak     # 1단계: 약한 봇 (나머지는 기본값)
 uv run volley-train --opponent pool --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip \
   --touch-reward 0 --eps-start 0.2 --eps-end 0.03 --eps-frac 0.1 --eval-points 100 --register  # 2단계: 상대 풀
+# 주의: 배포한 1단계 모델은 40만 스텝 체크포인트다. 지금 Elo 계산으로는 30만 스텝과 동점(1515)이라
+# 같은 득점 기록이 나오면 best.zip에는 30만 스텝이 남는다 (개발 일지 4-3)
 # 실행 예시: 약한 봇 + 강한 봇 상대로 이어서 학습 (일지의 실험에는 쓰지 않음)
 uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # http://localhost:5000
