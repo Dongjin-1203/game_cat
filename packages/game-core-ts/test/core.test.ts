@@ -204,6 +204,8 @@ describe("golden fixtures", () => {
   // If a rule change is intended, regenerate with `npm run golden` and commit the fixtures.
   const files = readdirSync(goldenDir).filter((f) => f.endsWith(".json"));
   it("exist", () => expect(files.length).toBeGreaterThan(0));
+  // -0 and 0 are the same input to a model, but JSON stores both as 0.
+  const obs = (s: GameState, side: number) => observe(s, side).map((v) => v + 0);
   for (const file of files) {
     it(`reproduces ${file}`, () => {
       const g = JSON.parse(readFileSync(join(goldenDir, file), "utf8"));
@@ -212,12 +214,19 @@ describe("golden fixtures", () => {
       } else {
         const s = init(g.seed);
         const cps: [number, number][] = [];
+        // Both sides' observations: state hashes alone do not cover what the models see.
+        const expectedObs: [number, number[], number[]][] = g.observations;
+        expect(expectedObs.length).toBeGreaterThan(0);
+        const obsFrames = new Set(expectedObs.map(([frame]) => frame));
+        const observations: [number, number[], number[]][] = [];
         while (!isTerminal(s) && s.frame < g.maxFrames) {
           step(s, botInput(s, 0, g.levels[0]), botInput(s, 1, g.levels[1]));
           if (s.frame % g.checkpointEvery === 0) cps.push([s.frame, hashState(s)]);
+          if (obsFrames.has(s.frame)) observations.push([s.frame, obs(s, 0), obs(s, 1)]);
         }
         cps.push([s.frame, hashState(s)]);
         expect(cps).toEqual(g.checkpoints);
+        expect(observations).toEqual(expectedObs);
       }
     });
   }
