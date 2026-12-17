@@ -42,8 +42,8 @@ from .env import FRAME_SKIP
 from .evaluate import MatchResult, elo_from_results
 from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp
 
-# Targets on the per-point bot scale. One playtest put the developer near 1125
-# (1 point of 16 vs a 1595 model). Within a first-to-15 match a ~55 Elo
+# Targets on the per-point bot scale. One playtest put the developer near 1155
+# (1 point of 16 vs a 1625 model). Within a first-to-15 match a ~55 Elo
 # per-point edge already wins ~80% of matches, so tiers are spaced wider than
 # that to stay distinct for players of different skill. Revisit with real
 # human results once matches are recorded (M3).

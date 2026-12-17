@@ -3,6 +3,7 @@ import pytest
 import torch
 from gymnasium.utils.env_checker import check_env
 from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE
+from volley_core import constants as C
 
 from volley_ml.env import VolleyEnv
 from volley_ml.evaluate import MatchResult, elo_from_results, play_points
@@ -81,12 +82,90 @@ def test_strong_bot_policy_scores_better_than_idle():
     assert won > lost
 
 
+def collide_with_ball(side: int, touch_count: int, score: list[int], agent_side: int = 0):
+    """One env step in which the player on `side` hits the ball after `touch_count` own touches."""
+    env = VolleyEnv(lambda _rng: RuleBotOpponent(BOT_WEAK), agent_side=agent_side, touch_reward=0.05)
+    env.reset(seed=1)
+    s = env.state
+    s.score = list(score)
+    s.touch_side, s.touch_count = side, touch_count
+    p = s.players[side]
+    s.ball.x, s.ball.y, s.ball.vx, s.ball.vy = p.x, p.y - 5000, 0, 300
+    _, reward, terminated, _, info = env.step(0)
+    return reward, terminated, info
+
+
+@pytest.mark.parametrize("agent_side", [0, 1])
+@pytest.mark.parametrize("faulter_is_agent", [True, False])
+def test_fourth_touch_reward_does_not_depend_on_game_end(agent_side, faulter_is_agent):
+    faulter = agent_side if faulter_is_agent else 1 - agent_side
+    expected = -1.0 if faulter_is_agent else 1.0
+    for scorer_points, ends_game in ((0, False), (C.WIN_SCORE - 1, True)):
+        score = [0, 0]
+        score[1 - faulter] = scorer_points
+        reward, terminated, info = collide_with_ball(faulter, C.MAX_TOUCHES, score, agent_side)
+        assert terminated is ends_game
+        assert info["point"] == expected
+        assert reward == expected
+
+
+def test_legal_touch_still_earns_the_bonus():
+    for agent_side in (0, 1):
+        reward, _, info = collide_with_ball(agent_side, C.MAX_TOUCHES - 1, [0, 0], agent_side)
+        assert (reward, info["point"]) == (pytest.approx(0.05), 0)
+        reward, _, _ = collide_with_ball(1 - agent_side, C.MAX_TOUCHES - 1, [0, 0], agent_side)
+        assert reward == 0
+
+
 def test_elo_from_results():
     even = [MatchResult("bot-weak", 50, 50)]
     assert elo_from_results(even) == pytest.approx(800)
-    # 91% vs weak (800) and 50% vs strong (1200) both point to ~1150 (anchors 800 / 1100).
+    # 91% vs weak (800) alone gives ~1200 and 50% vs strong (1100) gives 1100: the fit is in between.
     stronger = [MatchResult("bot-weak", 91, 9), MatchResult("bot-strong", 50, 50)]
-    assert 1050 < elo_from_results(stronger) < 1250
+    assert 1100 < elo_from_results(stronger) < 1200
+
+
+def elo_of(weak_won: int, strong_won: int, n: int = 100) -> float:
+    return elo_from_results([
+        MatchResult("bot-weak", weak_won, n - weak_won),
+        MatchResult("bot-strong", strong_won, n - strong_won),
+    ])
+
+
+def test_elo_rises_when_both_anchor_scores_improve():
+    """Regression: the information-weighted mean gave 998 -> 952 here."""
+    assert elo_of(99, 26) > elo_of(91, 25)
+
+
+@pytest.mark.parametrize("n_weak, n_strong", [(20, 20), (12, 30)])
+def test_elo_never_drops_with_more_points(n_weak, n_strong):
+    def elo(w, s):
+        return elo_from_results([
+            MatchResult("bot-weak", w, n_weak - w), MatchResult("bot-strong", s, n_strong - s),
+        ])
+
+    for w in range(n_weak + 1):
+        for s in range(n_strong + 1):
+            here = elo(w, s)
+            assert np.isfinite(here)
+            if w < n_weak:
+                assert elo(w + 1, s) >= here
+            if s < n_strong:
+                assert elo(w, s + 1) >= here
+
+
+def test_elo_recovers_the_true_rating():
+    for true in (700.0, 950.0, 1250.0, 1600.0):
+        results = []
+        for name, anchor in (("bot-weak", 800.0), ("bot-strong", 1100.0)):
+            won = round(100_000 / (1 + 10 ** ((anchor - true) / 400)))
+            results.append(MatchResult(name, won, 100_000 - won))
+        assert elo_from_results(results) == pytest.approx(true, abs=1)
+
+
+def test_elo_without_anchor_results_is_nan():
+    assert np.isnan(elo_from_results([]))
+    assert np.isnan(elo_from_results([MatchResult("bot-weak", 0, 0), MatchResult("self@0", 5, 5)]))
 
 
 def test_play_points_counts_rallies():

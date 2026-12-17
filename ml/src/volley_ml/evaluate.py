@@ -69,17 +69,33 @@ def play_points(
 
 
 def elo_from_results(results: list[MatchResult], anchors: dict[str, float] = ANCHOR_ELO) -> float:
-    """Combines per-anchor estimates R_a + 400*log10(p/(1-p)), weighted by information."""
-    num = den = 0.0
-    for r in results:
-        if r.opponent not in anchors or r.points == 0:
-            continue
-        p = min(max(r.share, 0.01), 0.99)
-        estimate = anchors[r.opponent] + 400 * math.log10(p / (1 - p))
-        weight = r.points * p * (1 - p)
-        num += estimate * weight
-        den += weight
-    return num / den if den else float("nan")
+    """Joint maximum-likelihood Elo over all anchors.
+
+    Finds the rating R whose expected total points match the points actually won:
+    sum_a n_a / (1 + 10^((R_a - R) / 400)) = sum_a won_a. The left side increases
+    with R, so for fixed rally counts winning more points never lowers the rating.
+    The total is kept half a point away from a shutout, where R would be infinite.
+    """
+    used = [r for r in results if r.opponent in anchors and r.points > 0]
+    if not used:
+        return float("nan")
+    total = sum(r.points for r in used)
+    won = min(max(sum(r.points_won for r in used), 0.5), total - 0.5)
+
+    def expected(elo: float) -> float:
+        return sum(r.points / (1 + 10 ** ((anchors[r.opponent] - elo) / 400)) for r in used)
+
+    # The answer lies between the ratings the overall share implies at each anchor.
+    offset = 400 * math.log10(won / (total - won))
+    lo = min(anchors[r.opponent] for r in used) + offset
+    hi = max(anchors[r.opponent] for r in used) + offset
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if expected(mid) < won:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
 
 
 def evaluate_policy(policy: Policy, n_points: int = 60, seed: int = 12345) -> dict[str, float]:

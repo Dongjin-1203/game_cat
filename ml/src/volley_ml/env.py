@@ -6,7 +6,8 @@
   mirrored view; mapped back with mirror_input().
 - One decision every `frame_skip` frames (60 fps / 4 = 15 Hz).
 - Reward: +1 per point won, -1 per point lost, plus a small optional bonus for
-  touching the ball (annealed to 0 by the training script).
+  touching the ball (annealed to 0 by the training script). A 4th-touch fault
+  earns no touch bonus, so it costs -1 whether or not it ends the game.
 - Episode: one full game (first to 15). Truncated after `max_decisions` because
   evenly matched bots can rally for a very long time.
 """
@@ -109,7 +110,10 @@ class VolleyEnv(gym.Env):
             inputs = (agent_input, opp_input) if me == 0 else (opp_input, agent_input)
             before = (s.score[0], s.score[1])
             events = step(s, inputs[0], inputs[1])
-            if events & C.EV_HIT and s.players[me].hit_cooldown == C.HIT_COOLDOWN:
+            # A fault's touch is excluded by the event flag, not by the cooldown: the
+            # rally reset clears cooldowns, but only when the point does not end the game.
+            legal_hit = events & C.EV_HIT and not events & C.EV_FAULT
+            if legal_hit and s.players[me].hit_cooldown == C.HIT_COOLDOWN:
                 reward += self.touch_reward
             if events & C.EV_SCORE:
                 point = 1 if s.score[me] > before[me] else -1
