@@ -50,6 +50,7 @@ cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트�
 ```bash
 cd ml
 uv sync --group dev --group notebooks
-uv run --group notebooks jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb   # 전체 재실행
+uv run --group notebooks jupyter nbconvert --to notebook --execute --output-dir /tmp/pg-rerun notebooks/*.ipynb   # 전체 재실행
 ```
+다시 실행한 결과는 임시 폴더에 쓴다. 커밋된 노트북의 출력은 본문 표와 맞춰 둔 값이라 `--inplace`로 덮어쓰지 않는다. 노트북 하나에 CPU로 4~7분 걸린다.
 PPO를 학습 파이프라인에 넣는 계획은 `docs/ppo-integration-plan.md`에 있다.
