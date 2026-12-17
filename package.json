@@ -1,0 +1,13 @@
+{
+  "name": "game-cat",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "golden": "npm run golden -w @game-cat/volley-core",
+    "dev": "npm run dev -w @game-cat/web"
+  }
+}

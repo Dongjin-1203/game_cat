@@ -1,0 +1,192 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens from the Figma design system "My-Front-Design" (Foundation page).
+ * Names match shadcn/ui CSS variables. Components use these tokens only.
+ * See docs/design.md section 5-1.
+ */
+
+:root {
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --primary-subtle: #dbeafe;
+  --primary-muted: #60a5fa;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #3b82f6;
+  --status-positive: #16a34a;
+  --status-positive-subtle: #f0fdf4;
+  --status-cautionary: #d97706;
+  --status-cautionary-subtle: #fffbeb;
+  --status-negative: #dc2626;
+  --status-negative-subtle: #fef2f2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #fafafa;
+    --card: #171717;
+    --card-foreground: #fafafa;
+    --popover: #171717;
+    --popover-foreground: #fafafa;
+    --primary: #3b82f6;
+    --primary-foreground: #ffffff;
+    --primary-subtle: #172554;
+    --primary-muted: #1e40af;
+    --secondary: #262626;
+    --secondary-foreground: #fafafa;
+    --muted: #262626;
+    --muted-foreground: #a3a3a3;
+    --accent: #262626;
+    --accent-foreground: #fafafa;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
+    --border: #262626;
+    --input: #404040;
+    --ring: #60a5fa;
+    --status-positive: #22c55e;
+    --status-positive-subtle: #052e16;
+    --status-cautionary: #fbbf24;
+    --status-cautionary-subtle: #451a03;
+    --status-negative: #ef4444;
+    --status-negative-subtle: #450a0a;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-primary-muted: var(--primary-muted);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-positive: var(--status-positive);
+  --color-positive-subtle: var(--status-positive-subtle);
+  --color-cautionary: var(--status-cautionary);
+  --color-cautionary-subtle: var(--status-cautionary-subtle);
+  --color-negative: var(--status-negative);
+  --color-negative-subtle: var(--status-negative-subtle);
+
+  --font-sans: var(--font-inter), var(--font-pretendard), ui-sans-serif, system-ui, sans-serif;
+}
+
+@theme {
+  --spacing: 4px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --shadow-xs: 0 1px 2px #0000000f;
+  --shadow-sm: 0 0 1px #00000014, 0 1px 4px #00000014;
+  --shadow-md: 0 0 1px #00000014, 0 4px 12px #0000001a;
+  --shadow-lg: 0 0 2px #00000014, 0 8px 24px #0000001f;
+  --shadow-xl: 0 0 4px #00000014, 0 16px 40px #00000029;
+
+  /* Typography (Figma letter-spacing is in %, converted to em) */
+  --text-display-1: 56px;
+  --text-display-1--line-height: 72px;
+  --text-display-1--letter-spacing: -0.0319em;
+  --text-display-1--font-weight: 700;
+  --text-display-2: 40px;
+  --text-display-2--line-height: 52px;
+  --text-display-2--letter-spacing: -0.0282em;
+  --text-display-2--font-weight: 700;
+  --text-display-3: 36px;
+  --text-display-3--line-height: 48px;
+  --text-display-3--letter-spacing: -0.027em;
+  --text-display-3--font-weight: 700;
+  --text-title-1: 32px;
+  --text-title-1--line-height: 44px;
+  --text-title-1--letter-spacing: -0.0253em;
+  --text-title-1--font-weight: 700;
+  --text-title-2: 28px;
+  --text-title-2--line-height: 38px;
+  --text-title-2--letter-spacing: -0.0236em;
+  --text-title-2--font-weight: 700;
+  --text-title-3: 24px;
+  --text-title-3--line-height: 32px;
+  --text-title-3--letter-spacing: -0.023em;
+  --text-title-3--font-weight: 700;
+  --text-heading-1: 22px;
+  --text-heading-1--line-height: 30px;
+  --text-heading-1--letter-spacing: -0.0194em;
+  --text-heading-1--font-weight: 600;
+  --text-heading-2: 20px;
+  --text-heading-2--line-height: 28px;
+  --text-heading-2--letter-spacing: -0.012em;
+  --text-heading-2--font-weight: 600;
+  --text-headline-1: 18px;
+  --text-headline-1--line-height: 26px;
+  --text-headline-1--letter-spacing: -0.002em;
+  --text-headline-1--font-weight: 600;
+  --text-headline-2: 17px;
+  --text-headline-2--line-height: 24px;
+  --text-headline-2--font-weight: 600;
+  --text-body-1: 16px;
+  --text-body-1--line-height: 24px;
+  --text-body-1--letter-spacing: 0.0057em;
+  --text-body-2: 15px;
+  --text-body-2--line-height: 22px;
+  --text-body-2--letter-spacing: 0.0096em;
+  --text-label-1: 14px;
+  --text-label-1--line-height: 20px;
+  --text-label-1--letter-spacing: 0.0145em;
+  --text-label-1--font-weight: 500;
+  --text-label-2: 13px;
+  --text-label-2--line-height: 18px;
+  --text-label-2--letter-spacing: 0.0194em;
+  --text-label-2--font-weight: 500;
+  --text-caption-1: 12px;
+  --text-caption-1--line-height: 16px;
+  --text-caption-1--letter-spacing: 0.0252em;
+  --text-caption-2: 11px;
+  --text-caption-2--line-height: 14px;
+  --text-caption-2--letter-spacing: 0.0311em;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}

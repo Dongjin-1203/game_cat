@@ -1,0 +1,116 @@
+{
+  "models": [
+    {
+      "id": "volley-easy",
+      "name": "아기 고양이",
+      "difficulty": "easy",
+      "file": "/models/volley-easy.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 919,
+      "rulesVersion": 2,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.05,
+      "reactionDelay": 4,
+      "source": "models:/volley-agent/3"
+    },
+    {
+      "id": "volley-normal",
+      "name": "훈련생 고양이",
+      "difficulty": "normal",
+      "file": "/models/volley-normal.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1085,
+      "rulesVersion": 2,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 6,
+      "source": "runs:/8ddbafdbfff54d7c8b5fb13e39420c95/onnx"
+    },
+    {
+      "id": "volley-hard",
+      "name": "베테랑 고양이",
+      "difficulty": "hard",
+      "file": "/models/volley-hard.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1258,
+      "rulesVersion": 2,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 4,
+      "source": "runs:/8ddbafdbfff54d7c8b5fb13e39420c95/onnx"
+    },
+    {
+      "id": "volley-champion",
+      "name": "챔피언 고양이",
+      "difficulty": "champion",
+      "file": "/models/volley-champion.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1746,
+      "rulesVersion": 2,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 0,
+      "source": "models:/volley-agent/3"
+    }
+  ]
+}
