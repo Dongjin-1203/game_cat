@@ -17,6 +17,8 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Only for ml/notebooks (study material); nothing in src/ needs these.
+notebooks = ["ipykernel>=6", "matplotlib>=3.9", "nbconvert>=7"]
 
 [project.scripts]
 volley-train = "volley_ml.train:main"
