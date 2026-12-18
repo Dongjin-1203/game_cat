@@ -32,11 +32,12 @@ def free_port() -> int:
 
 @contextmanager
 def loopback_server(status: int = 200, need_auth: bool = False, tls: ssl.SSLContext | None = None,
-                    api_drops: bool = False):
+                    api_drops: bool = False, paths: list[str] | None = None):
     """A loopback HTTP(S) server answering every GET with `status`.
 
     With need_auth it answers 401 unless the request carries USER:PASSWORD as Basic auth.
     With api_drops it answers /health with 200 and closes the connection on any other path.
+    Request paths are appended to `paths` when given.
     Yields (port, list of the Authorization headers it received).
     """
     seen: list[str | None] = []
@@ -46,6 +47,8 @@ def loopback_server(status: int = 200, need_auth: bool = False, tls: ssl.SSLCont
         def do_GET(self):
             auth = self.headers.get("Authorization")
             seen.append(auth)
+            if paths is not None:
+                paths.append(self.path)
             if api_drops:
                 if self.path.split("?")[0] != "/health":
                     self.close_connection = True
@@ -107,7 +110,14 @@ def self_signed_cert(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def no_tracking_env(monkeypatch):
+def no_tracking_env(monkeypatch, tmp_path):
+    # MLflow also reads Basic credentials from ~/.mlflow/credentials: use an empty home.
+    home = tmp_path / "home"
+    home.mkdir()
+    for var in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(var, str(home))
+    monkeypatch.delenv("HOMEDRIVE", raising=False)
+    monkeypatch.delenv("HOMEPATH", raising=False)
     for var in ("MLFLOW_TRACKING_URI", "MLFLOW_TRACKING_SERVER_CERT_PATH", "MLFLOW_TRACKING_INSECURE_TLS",
                 "MLFLOW_TRACKING_USERNAME", "MLFLOW_TRACKING_PASSWORD", "MLFLOW_TRACKING_TOKEN"):
         monkeypatch.delenv(var, raising=False)
@@ -125,13 +135,15 @@ def test_env_var_overrides_the_default(monkeypatch):
 def test_down_server_raises_with_start_hint(monkeypatch, tmp_path):
     uri = f"http://127.0.0.1:{free_port()}"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
-    monkeypatch.chdir(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
     with pytest.raises(tracking.TrackingServerUnavailable) as err:
         tracking.setup_mlflow("test")
     assert uri in str(err.value)
     assert "docker compose up -d" in str(err.value)
     # Nothing was logged to a local fallback store.
-    assert list(tmp_path.iterdir()) == []
+    assert list(work.iterdir()) == []
 
 
 @pytest.mark.parametrize("status", [200, 401, 403, 404])
@@ -152,11 +164,15 @@ def test_gateway_errors_raise_with_start_hint(status):
 
 
 SECRET_URIS = [
-    # Review cases: Basic credentials in the userinfo, a token in the query string.
+    # Review cases: Basic credentials in the userinfo, a token in the query string,
+    # and the same with an upper- or mixed-case scheme (MLflow treats schemes case-insensitively).
     "http://{user}:{password}@127.0.0.1:{port}",
     "http://127.0.0.1:{port}?token={password}",
     "http://127.0.0.1:{port}/?access_token={password}",
     "http://127.0.0.1:{port}#{password}",
+    "HTTP://{user}:{password}@127.0.0.1:{port}",
+    "hTtP://127.0.0.1:{port}?token={password}",
+    "HTTPS://127.0.0.1:{port}#{password}",
 ]
 
 
@@ -191,6 +207,39 @@ def test_uri_with_secrets_is_rejected_before_any_request(template, monkeypatch, 
     assert err.value.__cause__ is None
     out = capsys.readouterr()
     assert PASSWORD not in out.out + out.err + caplog.text
+
+
+@pytest.mark.parametrize("scheme", ["http", "HTTP", "hTtP"])
+def test_scheme_case_does_not_skip_the_pre_check(scheme, monkeypatch):
+    """Review case: HTTP://... must go through /health first, like http://..."""
+    paths: list[str] = []
+    with loopback_server(api_drops=True, paths=paths) as (port, _):
+        uri = f"{scheme}://127.0.0.1:{port}"
+        tracking.check_server(uri)
+        assert paths == ["/health"]
+    with pytest.raises(tracking.TrackingServerUnavailable):
+        tracking.check_server(f"{scheme}://127.0.0.1:{free_port()}")
+
+
+@pytest.mark.parametrize("uri", ["ftp://127.0.0.1:5000", "postgresql://db/mlflow", "databricks", "mlruns",
+                                 "C:/mlflow/mlruns", "file:///tmp/mlruns"])
+def test_unsupported_schemes_are_rejected(uri, monkeypatch):
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    before = mlflow.get_tracking_uri()
+    with pytest.raises(ValueError) as err:
+        tracking.setup_mlflow("test")
+    assert type(err.value).__name__ == "UnsupportedTrackingUri"
+    assert mlflow.get_tracking_uri() == before
+
+
+def test_unparsable_uri_is_a_config_error_without_its_input():
+    with pytest.raises(ValueError) as err:
+        tracking.check_server(f"http://[{PASSWORD}]:17017")
+    assert type(err.value).__name__ == "UnsupportedTrackingUri"
+    assert PASSWORD not in str(err.value)
+    assert err.value.__cause__ is None and err.value.__suppress_context__
 
 
 def test_basic_auth_comes_from_mlflow_env_vars(monkeypatch):
