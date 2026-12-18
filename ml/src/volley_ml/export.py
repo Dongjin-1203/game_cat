@@ -1,12 +1,16 @@
 """ONNX export of the score network, and local "deploy" of a model to the web app.
 
 - export_onnx(): policies.score_net(model) (DQN Q-values or PPO logits) -> ONNX
-  (input "obs" [N,20] float32, output "q" [N,9]), checked against PyTorch with onnxruntime.
+  (input "obs" [N,20] float32, output "scores" [N,9]), checked against PyTorch with onnxruntime.
 - `volley-export`: pulls an ONNX model from MLflow (a run artifact or a registry
   URI such as models:/volley-agent@champion), extracts its MLP weights into
   apps/web/public/models/<id>.bin (verified against onnxruntime) and updates
   manifest.json, which the web app reads to list AI opponents. The browser runs
   the MLP synchronously in TS. In M4 this becomes an automated job writing to GCS.
+
+The manifest records each model's `algo` (dqn or ppo): the same temperature
+means different things for Q-values and logits. volley-export takes it from
+--algo or from the training run's MLflow tag `algo`, and refuses to guess.
 """
 
 from __future__ import annotations
@@ -21,18 +25,19 @@ from volley_core import NUM_ACTIONS, OBS_SIZE
 from volley_core import constants as C
 
 from .env import FRAME_SKIP
+from .policies import ALGOS, check_algo
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_MODELS_DIR = REPO_ROOT / "apps" / "web" / "public" / "models"
 
 
-class _QNetWrapper(torch.nn.Module):
-    def __init__(self, q_net: torch.nn.Module) -> None:
+class _ScoreNetWrapper(torch.nn.Module):
+    def __init__(self, net: torch.nn.Module) -> None:
         super().__init__()
-        self.q_net = q_net
+        self.net = net
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        return self.q_net(obs)
+        return self.net(obs)
 
 
 def export_onnx(net: torch.nn.Module, path: Path) -> Path:
@@ -40,14 +45,14 @@ def export_onnx(net: torch.nn.Module, path: Path) -> Path:
     import onnxruntime as ort
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    module = _QNetWrapper(net).cpu().eval()
+    module = _ScoreNetWrapper(net).cpu().eval()
     dummy = torch.zeros(1, OBS_SIZE, dtype=torch.float32)
     torch.onnx.export(
         module,
         (dummy,),
         str(path),
         input_names=["obs"],
-        output_names=["q"],
+        output_names=["scores"],
         dynamic_shapes=({0: torch.export.Dim("batch")},),
         dynamo=True,
         external_data=False,
@@ -58,7 +63,7 @@ def export_onnx(net: torch.nn.Module, path: Path) -> Path:
     with torch.no_grad():
         expected = module(torch.from_numpy(sample)).numpy()
     session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-    actual = session.run(["q"], {"obs": sample})[0]
+    actual = session.run(["scores"], {"obs": sample})[0]
     if actual.shape != (64, NUM_ACTIONS) or not np.allclose(actual, expected, atol=1e-4):
         raise RuntimeError("ONNX output does not match PyTorch")
     if not (actual.argmax(1) == expected.argmax(1)).all():
@@ -67,10 +72,12 @@ def export_onnx(net: torch.nn.Module, path: Path) -> Path:
 
 
 def onnx_to_mlp(model) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Reads the (W, b) layers of a Gemm/Relu chain exported from the Q-network.
+    """Reads the (W, b) layers of a Gemm/Relu chain exported from the score network.
 
     The browser evaluates this MLP itself: synchronous and exact, without a
     14 MB WASM runtime. Anything other than the expected chain is rejected.
+    A Gemm without a bias input (the exporter drops an all-zero bias, as in an
+    untrained SB3 PPO) gets a zero bias.
     """
     from onnx import helper, numpy_helper
 
@@ -82,7 +89,9 @@ def onnx_to_mlp(model) -> list[tuple[np.ndarray, np.ndarray]]:
             attrs = {a.name: helper.get_attribute_value(a) for a in node.attribute}
             if attrs.get("transA", 0) != 0 or attrs.get("transB", 0) != 1 or attrs.get("alpha", 1.0) != 1.0 or attrs.get("beta", 1.0) != 1.0:
                 raise ValueError(f"unsupported Gemm attributes: {attrs}")
-            w, b = inits[node.input[1]], inits[node.input[2]]
+            w = inits[node.input[1]]
+            has_bias = len(node.input) > 2 and node.input[2]
+            b = inits[node.input[2]] if has_bias else np.zeros(w.shape[0], dtype=np.float32)
             layers.append((w.astype(np.float32), b.astype(np.float32)))
             is_last = i == len(nodes) - 1
             if not is_last and nodes[i + 1].op_type != "Relu":
@@ -110,8 +119,13 @@ def deploy_to_web(
     web_dir: Path = WEB_MODELS_DIR,
     temperature: float = 0.0,
     reaction_delay: int = 0,
+    *,
+    algo: str,
 ) -> Path:
     """Writes the model's weights for the web app and upserts its manifest entry.
+
+    `algo` (dqn or ppo) says what the scores are (Q-values or logits); the web
+    app treats an entry without it as dqn.
 
     The ONNX file is the source of truth: weights are read from it and the
     extracted MLP must match onnxruntime's output before anything is written.
@@ -119,6 +133,7 @@ def deploy_to_web(
     import onnx
     import onnxruntime as ort
 
+    check_algo(algo)
     # MLflow may store weights as external data next to the .onnx file.
     model = onnx.load(str(onnx_path), load_external_data=True)
     onnx.checker.check_model(model)
@@ -147,6 +162,7 @@ def deploy_to_web(
         "id": model_id,
         "name": name,
         "difficulty": difficulty,
+        "algo": algo,
         "file": f"/models/{model_id}.bin",
         # [in, out] per layer; ReLU between layers, none after the last
         "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
@@ -165,7 +181,40 @@ def deploy_to_web(
     return target
 
 
-def main() -> None:
+# Values the training run's `algo` tag has had. Runs before PPO tagged Double DQN as "double-dqn".
+TAG_ALGO = {"dqn": "dqn", "double-dqn": "dqn", "ppo": "ppo"}
+
+
+def resolve_algo(arg: str | None, tag: str | None) -> str:
+    """The algorithm to record: --algo, checked against the run's tag. Fails when
+    they disagree, when the tag is unknown, or when neither is there."""
+    from_tag = None
+    if tag is not None:
+        if tag not in TAG_ALGO:
+            raise ValueError(f"unknown algo tag {tag!r} on the training run")
+        from_tag = TAG_ALGO[tag]
+    if arg is not None and from_tag is not None and arg != from_tag:
+        raise ValueError(f"--algo {arg} disagrees with the training run's algo tag {tag!r}")
+    algo = arg or from_tag
+    if algo is None:
+        raise ValueError("no algo: the training run has no algo tag; pass --algo dqn or --algo ppo")
+    return algo
+
+
+def run_algo_tag(model_uri: str) -> str | None:
+    """The `algo` tag of the MLflow run that produced `model_uri`, if it can be found."""
+    import mlflow
+
+    try:
+        info = mlflow.models.get_model_info(model_uri)
+    except Exception:  # noqa: BLE001 - a URI without model metadata has no run to read
+        return None
+    if not info.run_id:
+        return None
+    return mlflow.get_run(info.run_id).data.tags.get("algo")
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Publish an ONNX model from MLflow to the web app")
     parser.add_argument("model_uri", help="e.g. models:/volley-agent@champion or runs:/<run_id>/onnx")
     parser.add_argument("--id", required=True, help="model id used in the web app, e.g. dqn-v1")
@@ -174,14 +223,21 @@ def main() -> None:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--reaction-delay", type=int, default=0)
     parser.add_argument("--elo", type=float, help="override the Elo shown in the web app (e.g. a re-evaluation)")
+    parser.add_argument(
+        "--algo", choices=ALGOS, help="dqn or ppo. Default: the training run's algo tag (it must agree if both are given)"
+    )
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     import mlflow
 
     from .tracking import setup_mlflow
 
     setup_mlflow()
+    try:
+        algo = resolve_algo(args.algo, run_algo_tag(args.model_uri))
+    except ValueError as e:
+        parser.error(str(e))
     local = Path(mlflow.artifacts.download_artifacts(args.model_uri))
     onnx_file = local if local.is_file() else next(local.rglob("*.onnx"))
 
@@ -203,8 +259,9 @@ def main() -> None:
         args.web_dir,
         args.temperature,
         args.reaction_delay,
+        algo=algo,
     )
-    print(f"deployed {args.model_uri} -> {target}")
+    print(f"deployed {args.model_uri} ({algo}) -> {target}")
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ from volley_core import constants as C
 
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
-from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp
+from .export import TAG_ALGO, WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp, run_algo_tag
 from .policies import choose_action
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
@@ -299,8 +299,10 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
         f.unlink(missing_ok=True)
     for tier, t in chosen.items():
         model_id, display = TIER_WEB[tier]
+        # The temperature grid is for Q-values: calibration handles DQN models only
+        # until it gets per-algorithm grids (docs/ppo-integration-plan.md 4); main() refuses PPO runs.
         deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], web_dir,
-                      t.temperature, t.reaction_delay)
+                      t.temperature, t.reaction_delay, algo="dqn")
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -364,6 +366,10 @@ def main() -> None:
     sources = dict(m.split("=", 1) for m in args.model)
     onnx_files, models = {}, {}
     for name, uri in sources.items():
+        tag = run_algo_tag(uri)
+        if tag is not None and TAG_ALGO.get(tag) != "dqn":
+            parser.error(f"--model {name}: a {tag} run. The temperature grid is for DQN Q-values; "
+                         "PPO calibration is not implemented yet (docs/ppo-integration-plan.md 4)")
         onnx_files[name], model = _load_onnx(uri)
         models[name] = onnx_to_mlp(model)
 

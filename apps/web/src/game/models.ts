@@ -1,16 +1,22 @@
 // Trained AI opponents published by the ML pipeline (ml/src/volley_ml/export.py).
-// manifest.json lists them. Each model is the DQN's Q-network, an MLP whose
-// weights were extracted from its ONNX export and verified against onnxruntime
-// at deploy time. Evaluating it here keeps decisions synchronous and frame-exact,
+// manifest.json lists them. Each model is a score network, an MLP mapping an
+// observation to one score per action: the Q-values of a DQN or the policy
+// logits of a PPO actor (`algo`). Its weights were extracted from its ONNX
+// export and verified against onnxruntime at deploy time. Evaluating it here keeps decisions synchronous and frame-exact,
 // like the training env, with no WASM runtime to download.
 import { NUM_ACTIONS, OBS_SIZE, RULES_VERSION } from "@game-cat/volley-core";
 
 export type Difficulty = "easy" | "normal" | "hard" | "champion";
 
+/** What the scores are: Q-values (dqn) or policy logits (ppo). Both pick actions the same way. */
+export type Algo = "dqn" | "ppo";
+
 export interface ModelEntry {
   id: string;
   name: string;
   difficulty: Difficulty;
+  /** Missing in manifests written before PPO: read as "dqn". */
+  algo?: Algo;
   file: string;
   /** [in, out] per layer; ReLU between layers, none after the last. */
   layers: [number, number][];
@@ -19,6 +25,7 @@ export interface ModelEntry {
   obsSize: number;
   numActions: number;
   frameSkip: number;
+  /** softmax(scores / temperature); 0 = argmax. For ppo, 1 is the trained policy. */
   temperature: number;
   reactionDelay: number;
   source: string;
@@ -52,7 +59,7 @@ interface Layer {
   b: Float32Array;
 }
 
-export class QNetwork {
+export class ScoreNetwork {
   private readonly layers: Layer[];
   private readonly bufA: Float32Array;
   private readonly bufB: Float32Array;
@@ -64,7 +71,7 @@ export class QNetwork {
     this.bufB = new Float32Array(width);
   }
 
-  static fromBuffer(buf: ArrayBuffer, shape: [number, number][]): QNetwork {
+  static fromBuffer(buf: ArrayBuffer, shape: [number, number][]): ScoreNetwork {
     const data = new Float32Array(buf); // little-endian file; all browser platforms are little-endian
     const layers: Layer[] = [];
     let off = 0;
@@ -76,10 +83,10 @@ export class QNetwork {
       layers.push({ nIn, nOut, w, b });
     }
     if (off !== data.length) throw new Error(`weights size ${data.length} does not match layers (${off})`);
-    return new QNetwork(layers);
+    return new ScoreNetwork(layers);
   }
 
-  /** Q-values for one observation (the returned array is reused between calls). */
+  /** Action scores for one observation (the returned array is reused between calls). */
   forward(obs: ArrayLike<number>): Float32Array {
     let x = this.bufA;
     let y = this.bufB;
@@ -99,9 +106,9 @@ export class QNetwork {
   }
 }
 
-const networks = new Map<string, Promise<QNetwork>>();
+const networks = new Map<string, Promise<ScoreNetwork>>();
 
-export function loadNetwork(entry: ModelEntry): Promise<QNetwork> {
+export function loadNetwork(entry: ModelEntry): Promise<ScoreNetwork> {
   let p = networks.get(entry.file);
   if (!p) {
     p = fetch(entry.file)
@@ -109,7 +116,7 @@ export function loadNetwork(entry: ModelEntry): Promise<QNetwork> {
         if (!res.ok) throw new Error(`failed to load ${entry.file}: ${res.status}`);
         return res.arrayBuffer();
       })
-      .then((buf) => QNetwork.fromBuffer(buf, entry.layers));
+      .then((buf) => ScoreNetwork.fromBuffer(buf, entry.layers));
     p.catch(() => networks.delete(entry.file));
     networks.set(entry.file, p);
   }

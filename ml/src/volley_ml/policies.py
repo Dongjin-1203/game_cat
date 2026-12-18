@@ -46,6 +46,16 @@ def score_net(model: Any) -> torch.nn.Module:
     raise TypeError(f"no score network for {type(model).__name__}")
 
 
+def check_relu(model: Any) -> None:
+    """The web MLP (export.onnx_to_mlp, models.ts) is Linear layers with ReLU in
+    between. SB3's PPO defaults to Tanh, so a PPO actor must be built with
+    activation_fn=nn.ReLU; anything else is refused before training on it."""
+    leaves = [m for m in score_net(model).modules() if not list(m.children())]
+    bad = sorted({type(m).__name__ for m in leaves if not isinstance(m, (torch.nn.Linear, torch.nn.ReLU, torch.nn.Flatten))})
+    if bad:
+        raise ValueError(f"score network uses {', '.join(bad)}: only ReLU MLPs can be exported to the web app")
+
+
 def load_model(path: str | Path, algo: str, **kwargs: Any) -> Any:
     """Loads an SB3 checkpoint saved by volley-train."""
     if check_algo(algo) == "dqn":

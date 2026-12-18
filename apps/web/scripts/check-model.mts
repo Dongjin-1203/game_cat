@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { BOT_STRONG, botInput, init, isTerminal, step } from "@game-cat/volley-core";
 
 import { ModelAgentController } from "../src/game/controllers.ts";
-import { QNetwork, type ModelEntry } from "../src/game/models.ts";
+import { ScoreNetwork, type ModelEntry } from "../src/game/models.ts";
 
 const args = process.argv.slice(2);
 const knobs = args.includes("--knobs");
@@ -20,7 +20,7 @@ const manifest = JSON.parse(readFileSync(join(modelsDir, "manifest.json"), "utf-
 const entry = manifest.models.find((m) => m.id === id);
 if (!entry) throw new Error(`model ${id} not in manifest`);
 const buf = readFileSync(join(modelsDir, entry.file.replace(/^\/models\//, "")));
-const net = QNetwork.fromBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), entry.layers);
+const net = ScoreNetwork.fromBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), entry.layers);
 
 const target = Number(pointsArg ?? 200);
 let aiPts = 0;
