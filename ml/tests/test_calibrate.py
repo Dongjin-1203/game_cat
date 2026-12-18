@@ -9,6 +9,7 @@ from volley_core import OBS_SIZE, init, step
 from volley_core import constants as C
 
 from volley_ml.calibrate import Trial, WebAgent, calibrate, choose_action, pick, play_vs_bot
+from volley_ml.export import champion_guard
 
 
 def random_layers(seed=0, hidden=16):
@@ -137,7 +138,7 @@ def test_deploy_from_a_stage_uri_points_the_aliases_at_its_numeric_version(mlflo
     fake_measurements(monkeypatch)
     web = old_web_dir(mlflow_tmp)
     cal.main(["--model", f"candidate=models:/{REGISTERED_MODEL}/Production", "--points", "2",
-              "--deploy", "--web-dir", str(web)])
+              "--deploy", "--web-dir", str(web), "--first-champion"])
     client = mlflow.MlflowClient()
     for tier in TIERS:
         assert client.get_model_version_by_alias(REGISTERED_MODEL, tier).version == version
@@ -161,7 +162,7 @@ def test_deploy_settles_the_versions_before_touching_the_web_dir(mlflow_tmp, mon
     monkeypatch.setattr(cal, "_registry_version", no_version)
     with pytest.raises(RuntimeError, match="registry down"):
         cal.main(["--model", f"candidate=models:/{REGISTERED_MODEL}/Production", "--points", "2",
-                  "--deploy", "--web-dir", str(web)])
+                  "--deploy", "--web-dir", str(web), "--first-champion"])
     assert sorted(f.name for f in web.iterdir()) == ["manifest.json", "old.bin"]
 
 
@@ -184,7 +185,8 @@ def test_deploy_tiers_keeps_the_old_set_if_a_later_tier_fails(mlflow_tmp, monkey
     monkeypatch.setattr(cal, "deploy_to_web", fail_third)
     chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
     with pytest.raises(ValueError, match="onnxruntime"):
-        cal.deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {"m": onnx_path}, web)
+        cal.deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {"m": onnx_path}, web,
+                         champion_permit=champion_guard(web, first=True))
     assert sorted(f.name for f in web.iterdir()) == ["manifest.json", "old.bin"]
     assert (web / "old.bin").read_bytes() == b"old"
     assert not list(web.parent.glob(f".{web.name}-staging-*"))
@@ -242,7 +244,7 @@ def test_a_failed_move_puts_the_old_set_back(tmp_path, monkeypatch, fail_at):
     chosen, sources, onnx_files = tier_inputs(tmp_path)
     failing_replace(monkeypatch, {fail_at})
     with pytest.raises(PermissionError, match="simulated lock"):
-        cal.deploy_tiers(chosen, sources, onnx_files, web)
+        cal.deploy_tiers(chosen, sources, onnx_files, web, champion_permit=champion_guard(web, first=True))
     assert_old_set(web)
 
 
@@ -254,7 +256,7 @@ def test_a_failed_restore_names_the_backup(tmp_path, monkeypatch):
     # The 5th move (2nd new file) fails, then the first move back from the backup fails too.
     failing_replace(monkeypatch, {len(OLD_SET) + 2, len(OLD_SET) + 3})
     with pytest.raises(RuntimeError, match="by hand") as e:
-        cal.deploy_tiers(chosen, sources, onnx_files, web)
+        cal.deploy_tiers(chosen, sources, onnx_files, web, champion_permit=champion_guard(web, first=True))
     (backup,) = [p for p in tmp_path.iterdir() if p.name.startswith(".web-backup-")]
     assert str(backup) in str(e.value)
     assert {f.name: f.read_bytes() for f in backup.iterdir()} == OLD_SET
@@ -268,7 +270,7 @@ def test_a_manifest_held_open_on_windows_keeps_the_old_set(tmp_path):
     chosen, sources, onnx_files = tier_inputs(tmp_path)
     with open(web / "manifest.json", "rb"):  # Python opens without FILE_SHARE_DELETE
         with pytest.raises(PermissionError):
-            cal.deploy_tiers(chosen, sources, onnx_files, web)
+            cal.deploy_tiers(chosen, sources, onnx_files, web, champion_permit=champion_guard(web, first=True))
     assert_old_set(web)
 
 
@@ -291,7 +293,7 @@ def deploy_run_artifact(mlflow_tmp, monkeypatch, uri):
     # A fresh web dir each time: with a champion already there, --deploy would keep
     # it and its alias (champion replacement needs a won match, test_compare.py).
     web = Path(tempfile.mkdtemp(dir=mlflow_tmp)) / "web"
-    cal.main(["--model", f"candidate={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    cal.main(["--model", f"candidate={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--first-champion"])
     client = mlflow.MlflowClient()
     (version,) = {client.get_model_version_by_alias("volley-agent", t).version for t in TIERS}
     return client.get_model_version("volley-agent", version)

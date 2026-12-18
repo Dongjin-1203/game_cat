@@ -62,13 +62,17 @@ from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
 from .export import (
     WEB_MODELS_DIR,
+    ChampionGuardError,
+    ChampionPermit,
     ModelSource,
+    champion_guard,
     deploy_to_web,
     layers_sha256,
     mlp_forward,
     onnx_to_mlp,
-    read_web_model,
+    read_champion,
     resolve_model_source,
+    web_file,
 )
 from .policies import choose_action, temperature_label
 
@@ -385,20 +389,25 @@ def check_valid(chosen: dict[str, Trial]) -> None:
 
 
 def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
-                 web_dir: Path, keep_champion: bool = False) -> None:
+                 web_dir: Path, *, champion_permit: ChampionPermit) -> None:
     """Replaces the web app's model set with the chosen tiers, all or nothing.
-    With `keep_champion` the current champion (its .bin and manifest entry) is
-    carried over unchanged and `chosen` must not hold a champion tier.
+    `champion_permit` (export.champion_guard() on `web_dir`) covers the champion
+    either way: a champion tier in `chosen` replaces the permitted incumbent (or
+    is the first one); without one the current champion (its file and manifest
+    entry) is carried over unchanged, and the permit must name it.
     Refuses before touching anything if a tier's verification is invalid; every
     tier is converted and checked in a staging folder before an old file moves,
-    and a failed move puts the old set back (_swap_in)."""
+    the guard is passed again just before, and a failed move puts the old set
+    back (_swap_in)."""
     check_valid(chosen)
-    champion_id = TIER_WEB["champion"][0]
-    kept_entry = None
-    if keep_champion:
-        if "champion" in chosen:
-            raise ValueError("keep_champion with a new champion tier")
-        _, kept_entry = read_web_model(champion_id, web_dir)
+    if champion_permit.web_dir.resolve() != web_dir.resolve():
+        raise ChampionGuardError(f"the champion permit is for {champion_permit.web_dir}, not {web_dir}")
+    kept = None
+    if "champion" not in chosen:
+        if champion_permit.first:
+            raise ChampionGuardError("a first champion permit, but no champion tier to deploy")
+        kept = read_champion(web_dir)  # the guard below checks it is the permitted one
+    champion_guard(web_dir, first=champion_permit.first, incumbent_sha256=champion_permit.incumbent_sha256)
     web_dir.parent.mkdir(parents=True, exist_ok=True)
     # Next to web_dir, so the files are moved within one file system.
     with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
@@ -406,13 +415,22 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
         for tier, t in chosen.items():
             model_id, display = TIER_WEB[tier]
             deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
-                          t.temperature, t.reaction_delay, algo=t.algo)
-        if kept_entry is not None:
-            shutil.copy2(web_dir / f"{champion_id}.bin", staging / f"{champion_id}.bin")
+                          t.temperature, t.reaction_delay, algo=t.algo,
+                          champion_permit=champion_permit if tier == "champion" else None)
+        if kept is not None:
+            _, kept_entry = kept
+            kept_file = web_file(kept_entry, web_dir)
+            if (staging / kept_file.name).exists():
+                raise ChampionGuardError(f"the kept champion's file {kept_file.name} clashes with a new tier")
+            shutil.copy2(kept_file, staging / kept_file.name)
             manifest_path = staging / "manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["models"].append(kept_entry)
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            if layers_sha256(read_champion(staging)[0]) != champion_permit.incumbent_sha256:
+                raise ChampionGuardError("the champion carried over is not the permitted one")
+        # Checked again right before the swap: the web folder may have changed meanwhile.
+        champion_guard(web_dir, first=champion_permit.first, incumbent_sha256=champion_permit.incumbent_sha256)
         # The tier set replaces whatever the web app listed before.
         _swap_in(staging, web_dir)
 
@@ -553,18 +571,6 @@ def base_sets(algos: dict[str, str], ppo_bases) -> list[tuple[str, dict[str, flo
     return [(f"base_t{temperature_label(b)}" if many else "", {**DQN_BASE, "ppo": b}) for b in ppo_bases]
 
 
-def current_champion(web_dir: Path):
-    """(layers, manifest entry) of the champion the web app plays now, or None."""
-    champion_id = TIER_WEB["champion"][0]
-    manifest = web_dir / "manifest.json"
-    if not manifest.exists() or not (web_dir / f"{champion_id}.bin").exists():
-        return None
-    try:
-        return read_web_model(champion_id, web_dir)
-    except ValueError:
-        return None
-
-
 def check_champion_match(run_id: str, candidate: Trial, candidate_layers: Layers, incumbent_layers: Layers,
                          incumbent_entry: dict) -> dict:
     """The volley-match record (MLflow run `run_id`) that allows `candidate` to
@@ -619,10 +625,26 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--champion-match", metavar="RUN_ID",
                         help="MLflow run of a volley-match the champion candidate won against the current "
                         "champion. Without it --deploy keeps the current champion")
+    parser.add_argument("--first-champion", action="store_true",
+                        help="with --deploy: the web app has no champion and this deploy writes the first one")
     parser.add_argument("--experiment", help="MLflow experiment of the calibration run (default: volley-dqn)")
     args = parser.parse_args(argv)
     if args.points <= 0:
         parser.error("--points must be positive")
+    if (args.champion_match or args.first_champion) and not args.deploy:
+        parser.error("--champion-match and --first-champion go with --deploy")
+    if args.champion_match and args.first_champion:
+        parser.error("--champion-match replaces a champion, --first-champion writes one where there is none")
+    if args.deploy:
+        # Fail-closed and before hours of measuring: the same checks run again before writing.
+        try:
+            first_check = read_champion(args.web_dir)
+        except ChampionGuardError as e:
+            parser.error(str(e))
+        if first_check is None and not args.first_champion:
+            parser.error(f"{args.web_dir} has no champion: a first deploy needs --first-champion")
+        if first_check is not None and args.first_champion:
+            parser.error(f"--first-champion: {args.web_dir} already has a champion")
     try:
         sources = parse_named(args.model, "--model")
         algo_args = parse_named(args.model_algo, "--model-algo")
@@ -717,15 +739,20 @@ def main(argv: list[str] | None = None) -> None:
         chosen = dict(chosen)
         # The champion is replaced only with a higher verified Elo AND a won champion match
         # (docs/design.md 4-2); otherwise the current one stays, file, entry and alias.
-        incumbent = current_champion(args.web_dir)
-        keep_champion = False
+        # Fail-closed (export.read_champion): a champion that cannot be read stops here.
+        incumbent = read_champion(args.web_dir)
         if incumbent is None:
             if args.champion_match:
-                raise ValueError("--champion-match given but the web app has no current champion")
+                raise ChampionGuardError("--champion-match given but the web app has no current champion")
+            if not args.first_champion:
+                raise ChampionGuardError("the web app has no champion: a first deploy needs --first-champion")
+            permit = champion_guard(args.web_dir, first=True)
+        elif args.first_champion:
+            raise ChampionGuardError("--first-champion: the web app already has a champion")
         elif not args.champion_match:
             print("keeping the current champion: no --champion-match (docs/design.md 4-2)")
-            keep_champion = True
             del chosen["champion"]
+            permit = champion_guard(args.web_dir, incumbent_sha256=layers_sha256(incumbent[0]))
         else:
             candidate = chosen["champion"]
             check_valid({"champion": candidate})
@@ -738,6 +765,7 @@ def main(argv: list[str] | None = None) -> None:
                 raise ValueError(f"champion candidate Elo {candidate.elo:.0f} is not above the current "
                                  f"champion's {inc.elo:.0f}")
             r = check_champion_match(args.champion_match, candidate, models[candidate.model], inc_layers, inc_entry)
+            permit = champion_guard(args.web_dir, incumbent_sha256=layers_sha256(inc_layers))
             print(f"champion replaced: Elo {candidate.elo:.0f} > {inc.elo:.0f}, match {r['wins']}-{r['losses']} "
                   f"({r['win_rate']:.3f})")
         # Nothing is registered for a tier that cannot be published.
@@ -751,7 +779,7 @@ def main(argv: list[str] | None = None) -> None:
         for tier, t in chosen.items():
             print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
                   f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
-        deploy_tiers(chosen, sources, onnx_files, args.web_dir, keep_champion=keep_champion)
+        deploy_tiers(chosen, sources, onnx_files, args.web_dir, champion_permit=permit)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
             source, version = sources[t.model], versions[t.model]

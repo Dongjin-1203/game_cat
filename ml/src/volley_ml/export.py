@@ -11,6 +11,14 @@
 The manifest records each model's `algo` (dqn or ppo): the same temperature
 means different things for Q-values and logits. volley-export takes it from
 --algo or from the training run's MLflow tag `algo`, and refuses to guess.
+
+The champion (the manifest entry with difficulty "champion", docs/design.md 4-2)
+is written only through champion_guard(): every write of a champion entry, or
+of the id or file of the current one, needs the ChampionPermit it returns. The
+guard is fail-closed: a current champion it cannot read and verify blocks the
+write; it replaces a champion only for the checked incumbent of a passed
+volley-calibrate --champion-match gate, and writes a first champion only when
+asked to (--first-champion) and the web app has none.
 """
 
 from __future__ import annotations
@@ -30,6 +38,9 @@ from .policies import ALGOS, check_algo, check_temperature
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_MODELS_DIR = REPO_ROOT / "apps" / "web" / "public" / "models"
+CHAMPION = "champion"  # the difficulty the web app plays as its strongest opponent
+CHAMPION_ID = "volley-champion"  # the id volley-calibrate gives it
+WEB_FILE_PREFIX = "/models/"  # manifest "file" values are URLs under apps/web/public
 
 
 class _ScoreNetWrapper(torch.nn.Module):
@@ -122,6 +133,7 @@ def deploy_to_web(
     reaction_delay: int = 0,
     *,
     algo: str,
+    champion_permit: ChampionPermit | None = None,
 ) -> Path:
     """Writes the model's weights for the web app and upserts its manifest entry.
 
@@ -130,6 +142,10 @@ def deploy_to_web(
 
     The ONNX file is the source of truth: weights are read from it and the
     extracted MLP must match onnxruntime's output before anything is written.
+
+    Writing a champion entry, or over the id or file of `web_dir`'s current
+    champion, needs `champion_permit` from champion_guard(), which is checked
+    again here (fail-closed, see the module docstring).
     """
     import onnx
     import onnxruntime as ort
@@ -152,6 +168,16 @@ def deploy_to_web(
     if not np.allclose(expected, got, atol=1e-4) or not (expected.argmax(1) == got.argmax(1)).all():
         raise ValueError("extracted MLP does not match onnxruntime")
 
+    current = read_champion(web_dir) if web_dir.exists() else None
+    touches_current = current is not None and (
+        model_id == current[1]["id"] or f"{WEB_FILE_PREFIX}{model_id}.bin" == current[1]["file"])
+    if difficulty == CHAMPION or model_id == CHAMPION_ID or touches_current:
+        if champion_permit is None:
+            raise ChampionGuardError(
+                f"{model_id} ({difficulty}) would write the champion: only volley-calibrate --deploy may, after "
+                "its --champion-match gate (or --first-champion when there is none)")
+        champion_guard(champion_permit.web_dir, first=champion_permit.first,
+                       incumbent_sha256=champion_permit.incumbent_sha256)
     web_dir.mkdir(parents=True, exist_ok=True)
     target = web_dir / f"{model_id}.bin"
     # Little-endian float32: per layer, weights [out][in] row-major, then bias.
@@ -161,13 +187,13 @@ def deploy_to_web(
             f.write(b.astype("<f4").tobytes())
 
     manifest_path = web_dir / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"models": []}
+    manifest = read_manifest(web_dir)
     entry = {
         "id": model_id,
         "name": name,
         "difficulty": difficulty,
         "algo": algo,
-        "file": f"/models/{model_id}.bin",
+        "file": f"{WEB_FILE_PREFIX}{model_id}.bin",
         # [in, out] per layer; ReLU between layers, none after the last
         "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
         "elo": None if elo is None else round(elo),
@@ -185,25 +211,116 @@ def deploy_to_web(
     return target
 
 
-def read_web_model(model_id: str, web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict]:
-    """The layers and manifest entry of a model deploy_to_web() wrote (the inverse
-    of its .bin layout), e.g. the deployed champion to play a challenger against."""
-    manifest = json.loads((web_dir / "manifest.json").read_text(encoding="utf-8"))
-    entries = [m for m in manifest["models"] if m["id"] == model_id]
-    if not entries:
-        raise ValueError(f"{model_id}: not in {web_dir / 'manifest.json'}")
-    entry = entries[0]
-    raw = np.fromfile(web_dir / f"{model_id}.bin", dtype="<f4")
+def read_manifest(web_dir: Path = WEB_MODELS_DIR) -> dict:
+    """manifest.json of `web_dir` ({"models": []} when there is none). Raises
+    ValueError when it exists but cannot be read as a list of model entries."""
+    path = web_dir / "manifest.json"
+    if not path.exists():
+        return {"models": []}
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f"{path}: cannot read: {e}") from e
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("models"), list) or not all(
+            isinstance(m, dict) and isinstance(m.get("id"), str) for m in manifest["models"]):
+        raise ValueError(f"{path}: not a manifest ({{'models': [{{'id': ...}}, ...]}})")
+    return manifest
+
+
+def web_file(entry: dict, web_dir: Path = WEB_MODELS_DIR) -> Path:
+    """The file the web app downloads for `entry`: its "file" URL /models/<name>
+    is apps/web/public/models/<name>, i.e. web_dir / <name>."""
+    url = entry.get("file")
+    name = url[len(WEB_FILE_PREFIX):] if isinstance(url, str) and url.startswith(WEB_FILE_PREFIX) else ""
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ValueError(f"{entry.get('id')}: file {url!r} is not a {WEB_FILE_PREFIX}<name> URL")
+    return web_dir / name
+
+
+def _read_entry(entry: dict, web_dir: Path) -> list[tuple[np.ndarray, np.ndarray]]:
+    path = web_file(entry, web_dir)
+    try:
+        shapes = [(int(n_in), int(n_out)) for n_in, n_out in entry["layers"]]
+        raw = np.fromfile(path, dtype="<f4")
+    except (KeyError, TypeError, ValueError, OSError) as e:
+        raise ValueError(f"{entry['id']}: cannot read {path}: {e}") from e
     layers, offset = [], 0
-    for n_in, n_out in entry["layers"]:
+    for n_in, n_out in shapes:
+        if offset + n_in * n_out + n_out > raw.size:
+            raise ValueError(f"{path.name} has {raw.size} floats, fewer than the manifest's layers need")
         w = raw[offset:offset + n_in * n_out].reshape(n_out, n_in)
         offset += n_in * n_out
         b = raw[offset:offset + n_out]
         offset += n_out
         layers.append((w.astype(np.float32), b.astype(np.float32)))
     if offset != raw.size:
-        raise ValueError(f"{model_id}.bin has {raw.size} floats, the manifest's layers need {offset}")
-    return layers, entry
+        raise ValueError(f"{path.name} has {raw.size} floats, the manifest's layers need {offset}")
+    if not layers or layers[0][0].shape[1] != OBS_SIZE or layers[-1][0].shape[0] != NUM_ACTIONS:
+        raise ValueError(f"{entry['id']}: layers {shapes} are not an {OBS_SIZE}->{NUM_ACTIONS} network")
+    if not all(np.isfinite(w).all() and np.isfinite(b).all() for w, b in layers):
+        raise ValueError(f"{path.name}: weights are not all finite")
+    return layers
+
+
+def read_web_model(model_id: str, web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict]:
+    """The layers and manifest entry of a model the web app lists, read from the
+    file its entry names (the inverse of deploy_to_web()'s .bin layout), e.g. the
+    deployed champion to play a challenger against."""
+    entries = [m for m in read_manifest(web_dir)["models"] if m["id"] == model_id]
+    if len(entries) != 1:
+        raise ValueError(f"{model_id}: {len(entries)} entries in {web_dir / 'manifest.json'}, expected 1")
+    return _read_entry(entries[0], web_dir), entries[0]
+
+
+def read_champion(web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict] | None:
+    """(layers, entry) of the champion the web app plays from `web_dir`, None
+    only when its manifest is absent or lists no champion. Fail-closed: a
+    manifest that cannot be read, more than one champion, or a champion whose
+    file cannot be read and checked raises ChampionGuardError."""
+    try:
+        manifest = read_manifest(web_dir)
+        champions = [m for m in manifest["models"] if m.get("difficulty") == CHAMPION or m["id"] == CHAMPION_ID]
+        if not champions:
+            return None
+        if len(champions) > 1:
+            raise ValueError(f"{len(champions)} champion entries: {[m['id'] for m in champions]}")
+        return _read_entry(champions[0], web_dir), champions[0]
+    except ValueError as e:
+        raise ChampionGuardError(f"cannot verify the current champion in {web_dir}: {e}") from e
+
+
+class ChampionGuardError(ValueError):
+    """A champion write champion_guard() does not allow."""
+
+
+@dataclass(frozen=True)
+class ChampionPermit:
+    """champion_guard()'s leave to write the champion of `web_dir`: a first one
+    (`first`), or in place of the incumbent with weights `incumbent_sha256`."""
+
+    web_dir: Path
+    first: bool
+    incumbent_sha256: str | None
+
+
+def champion_guard(web_dir: Path, *, first: bool = False, incumbent_sha256: str | None = None) -> ChampionPermit:
+    """The one check every champion write passes (fail-closed). `first`: the web
+    app must have no champion at all. Otherwise its current champion must be
+    readable and be the very model (`incumbent_sha256`, layers_sha256()) the
+    replacement gate (Elo and match) was passed against. Raises
+    ChampionGuardError for anything else, e.g. a champion that cannot be read."""
+    if first == (incumbent_sha256 is not None):
+        raise ChampionGuardError("a champion write is either a first champion or replaces a checked incumbent")
+    current = read_champion(web_dir)
+    if first:
+        if current is not None:
+            raise ChampionGuardError(f"{web_dir} already has a champion ({current[1]['id']}): a first "
+                                     "champion is only for a web app without one")
+    elif current is None:
+        raise ChampionGuardError(f"{web_dir} has no champion to replace (a first one needs --first-champion)")
+    elif layers_sha256(current[0]) != incumbent_sha256:
+        raise ChampionGuardError(f"the champion in {web_dir} is not the one the replacement gate was passed against")
+    return ChampionPermit(web_dir, first, incumbent_sha256)
 
 
 def layers_sha256(layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
@@ -359,7 +476,16 @@ def main(argv: list[str] | None = None) -> None:
         "--algo", choices=ALGOS, help="dqn or ppo. Default: the training run's algo tag (it must agree if both are given)"
     )
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
+    parser.add_argument("--first-champion", action="store_true",
+                        help="write the champion of a web app that has none (replacing one goes through "
+                        "volley-calibrate --deploy --champion-match)")
     args = parser.parse_args(argv)
+    if args.first_champion and args.difficulty != CHAMPION:
+        parser.error("--first-champion writes a champion: give --difficulty champion")
+    try:
+        permit = champion_guard(args.web_dir, first=True) if args.first_champion else None
+    except ChampionGuardError as e:
+        parser.error(str(e))
 
     import mlflow
 
@@ -386,18 +512,22 @@ def main(argv: list[str] | None = None) -> None:
     except Exception:  # noqa: BLE001 - Elo is optional metadata
         pass
 
-    target = deploy_to_web(
-        onnx_file,
-        args.id,
-        args.name,
-        args.difficulty,
-        elo,
-        args.model_uri,
-        args.web_dir,
-        temperature,
-        args.reaction_delay,
-        algo=algo,
-    )
+    try:
+        target = deploy_to_web(
+            onnx_file,
+            args.id,
+            args.name,
+            args.difficulty,
+            elo,
+            args.model_uri,
+            args.web_dir,
+            temperature,
+            args.reaction_delay,
+            algo=algo,
+            champion_permit=permit,
+        )
+    except ChampionGuardError as e:
+        parser.error(str(e))
     print(f"deployed {args.model_uri} ({algo}, temperature {temperature:g}) -> {target}")
 
 

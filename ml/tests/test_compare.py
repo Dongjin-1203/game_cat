@@ -43,7 +43,7 @@ from volley_ml.calibrate import (
 )
 from volley_ml.compare import START_JITTER, CAPPED, Player, head_to_head, load_model_spec, play_game, vary_serve
 from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult
-from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, read_web_model
+from volley_ml.export import champion_guard, deploy_to_web, export_onnx, onnx_to_mlp, read_web_model
 
 TIERS = ("easy", "normal", "hard", "champion")
 
@@ -232,7 +232,7 @@ def test_deploy_with_ppo_needs_one_base(mlflow_tmp, monkeypatch, tmp_path):
     uri = log_onnx_run(mlflow_tmp, "ppo")
     web = tmp_path / "web"
     with pytest.raises(SystemExit):
-        cal.main(["--model", f"p={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+        cal.main(["--model", f"p={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--first-champion"])
     assert not web.exists()
 
 
@@ -242,7 +242,8 @@ def test_deploy_writes_the_ppo_algo_and_base_temperature(mlflow_tmp, monkeypatch
     uri = log_onnx_run(mlflow_tmp, "ppo")
     fake_grid(monkeypatch, {"ppo": 1.0})
     web = tmp_path / "web"
-    cal.main(["--model", f"p={uri}", "--points", "2", "--ppo-base", "1", "--deploy", "--web-dir", str(web)])
+    cal.main(["--model", f"p={uri}", "--points", "2", "--ppo-base", "1", "--deploy", "--web-dir", str(web),
+              "--first-champion"])
     manifest = json.loads((web / "manifest.json").read_text(encoding="utf-8"))
     assert {(m["algo"], m["temperature"]) for m in manifest["models"]} == {("ppo", 1.0)}
     client = mlflow.MlflowClient()
@@ -405,7 +406,7 @@ def test_match_cli_varies_serves_unless_turned_off(mlflow_tmp, monkeypatch, tmp_
     torch.manual_seed(1)
     champ = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
     deploy_to_web(export_onnx(champ, tmp_path / "c.onnx"), "volley-champion", "c", "champion", 1700.0, "t",
-                  tmp_path / "web", algo="dqn")
+                  tmp_path / "web", algo="dqn", champion_permit=champion_guard(tmp_path / "web", first=True))
     monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
     seen = []
 
@@ -490,7 +491,7 @@ def test_match_cli_records_one_match_per_temperature(mlflow_tmp, monkeypatch, tm
     torch.manual_seed(1)
     champ = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
     deploy_to_web(export_onnx(champ, tmp_path / "c.onnx"), "volley-champion", "c", "champion", 1700.0, "t",
-                  tmp_path / "web", algo="dqn")
+                  tmp_path / "web", algo="dqn", champion_permit=champion_guard(tmp_path / "web", first=True))
     monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
     monkeypatch.setattr(compare, "play_game", scripted_games({}))
     compare.match_main(["--challenger", uri, "--games", "20", "--web-dir", str(tmp_path / "web"),
@@ -512,8 +513,9 @@ def web_with_champion(tmp_path):
         torch.manual_seed(100 + i)
         net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
         model_id, display = cal.TIER_WEB[tier]
+        permit = champion_guard(web, first=True) if tier == "champion" else None
         deploy_to_web(export_onnx(net, tmp_path / f"old-{tier}.onnx"), model_id, display, tier, 1000.0 + i,
-                      "old", web, algo="dqn")
+                      "old", web, algo="dqn", champion_permit=permit)
     return web
 
 
@@ -628,6 +630,194 @@ def test_invalid_verification_registers_nothing_on_a_first_deploy(mlflow_tmp, mo
         Trial(m, 0, 0.0, 0.5, 0.5, 1000.0) for m in models])
     monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(math.nan, False, 2, 3, 1, 4, 4, 4))
     with pytest.raises(ValueError, match="invalid verification"):
-        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--first-champion"])
     assert not list(web.iterdir())
     assert no_versions()
+
+
+# --- every champion write goes through export.champion_guard (PR #6 review 2) ----------
+
+
+def candidate_onnx(tmp_path, seed=7):
+    torch.manual_seed(seed)
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    return export_onnx(net, tmp_path / f"cand-{seed}.onnx")
+
+
+def export_cli(path, web, *extra):
+    from volley_ml import export
+
+    export.main([str(path), "--name", "x", "--algo", "dqn", "--elo", "1000", "--web-dir", str(web), *extra])
+
+
+def edit_champion(web, file=None, model_id=None):
+    """Moves the champion's file to `file` (its entry follows, as the web app would
+    load it) and/or renames its id; the manifest stays valid."""
+    path = web / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    (entry,) = [m for m in manifest["models"] if m["difficulty"] == "champion"]
+    if file:
+        (web / entry["file"].rsplit("/", 1)[-1]).rename(web / file)
+        entry["file"] = f"/models/{file}"
+    if model_id:
+        entry["id"] = model_id
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return entry
+
+
+@pytest.mark.parametrize("args", [
+    ("--id", "volley-champion", "--difficulty", "champion"),  # the review's reproduction
+    ("--id", "volley-champion", "--difficulty", "hard"),
+    ("--id", "another", "--difficulty", "champion"),
+    ("--id", "volley-champion", "--difficulty", "champion", "--first-champion"),
+])
+def test_export_cannot_write_over_the_champion(mlflow_tmp, tmp_path, args):
+    web = web_with_champion(tmp_path)
+    before = snapshot(web)
+    with pytest.raises(SystemExit):
+        export_cli(candidate_onnx(tmp_path), web, *args)
+    assert snapshot(web) == before
+
+
+def test_export_cannot_write_over_a_champion_under_another_id_or_file(mlflow_tmp, tmp_path):
+    web = web_with_champion(tmp_path)
+    edit_champion(web, file="cached-champion.bin", model_id="cached-champion")
+    before = snapshot(web)
+    for args in (("--id", "cached-champion", "--difficulty", "hard"),
+                 ("--id", "volley-champion", "--difficulty", "hard")):
+        with pytest.raises(SystemExit):
+            export_cli(candidate_onnx(tmp_path), web, *args)
+        assert snapshot(web) == before
+
+
+def test_export_writes_other_tiers_and_a_first_champion_only_when_asked(mlflow_tmp, tmp_path):
+    web = web_with_champion(tmp_path)
+    champion = snapshot(web)["volley-champion.bin"]
+    export_cli(candidate_onnx(tmp_path), web, "--id", "volley-easy", "--difficulty", "easy")
+    assert snapshot(web)["volley-champion.bin"] == champion
+    empty = tmp_path / "empty"
+    with pytest.raises(SystemExit):
+        export_cli(candidate_onnx(tmp_path), empty, "--id", "volley-champion", "--difficulty", "champion")
+    assert not (empty / "manifest.json").exists()
+    export_cli(candidate_onnx(tmp_path), empty, "--id", "volley-champion", "--difficulty", "champion",
+               "--first-champion")
+    assert read_web_model("volley-champion", empty)[1]["difficulty"] == "champion"
+
+
+def test_deploy_to_web_needs_a_permit_that_still_holds(tmp_path):
+    from volley_ml.export import ChampionGuardError, layers_sha256
+
+    web = web_with_champion(tmp_path)
+    before = snapshot(web)
+    with pytest.raises(ChampionGuardError):
+        deploy_to_web(candidate_onnx(tmp_path), "volley-champion", "c", "champion", 1.0, "t", web, algo="dqn")
+    permit = champion_guard(web, incumbent_sha256=layers_sha256(read_web_model("volley-champion", web)[0]))
+    # The champion changes after the permit was given: the write is refused.
+    (web / "volley-champion.bin").write_bytes((web / "volley-easy.bin").read_bytes())
+    changed = snapshot(web)
+    with pytest.raises(ChampionGuardError):
+        deploy_to_web(candidate_onnx(tmp_path), "volley-champion", "c", "champion", 1.0, "t", web, algo="dqn",
+                      champion_permit=permit)
+    assert snapshot(web) == changed != before
+
+
+def test_deploy_keeps_a_champion_whose_file_has_another_name(mlflow_tmp, monkeypatch, tmp_path):
+    web = web_with_champion(tmp_path)
+    entry = edit_champion(web, file="cached-champion.bin")
+    kept = (web / "cached-champion.bin").read_bytes()
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    fake_gate(monkeypatch, web, 1800.0)
+    cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    after = snapshot(web)
+    assert after["cached-champion.bin"] == kept and "volley-champion.bin" not in after
+    assert read_web_model("volley-champion", web)[1] == entry
+    assert load_model_spec("champion", "web:volley-champion", web_dir=web).layers is not None
+
+
+def break_manifest(web):
+    (web / "manifest.json").write_text("{not json", encoding="utf-8")
+
+
+def truncate_champion(web):
+    path = web / "volley-champion.bin"
+    path.write_bytes(path.read_bytes()[:-8])
+
+
+def lose_champion_file(web):
+    (web / "volley-champion.bin").unlink()
+
+
+def duplicate_champion(web):
+    path = web / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["models"].append({**manifest["models"][-1], "id": "second"})
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize("damage", [break_manifest, truncate_champion, lose_champion_file, duplicate_champion])
+@pytest.mark.parametrize("flags", [(), ("--first-champion",)])
+def test_deploy_stops_when_the_current_champion_cannot_be_verified(mlflow_tmp, monkeypatch, tmp_path, damage, flags):
+    web = web_with_champion(tmp_path)
+    damage(web)
+    before = snapshot(web)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    monkeypatch.setattr(cal, "measure_grid", lambda models, n, workers=None, algos=None: [
+        Trial(m, 0, 0.0, 0.5, 0.5, 1000.0) for m in models])
+    monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(1000.0, True, 0, 0, 4, 4, 4, 4))
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), *flags])
+    assert snapshot(web) == before
+    assert no_versions()
+
+
+def test_deploy_stops_if_the_champion_cannot_be_verified_after_measuring(mlflow_tmp, monkeypatch, tmp_path):
+    """The check before writing is not only the early one: damage during the measurement is caught too."""
+    from volley_ml.export import ChampionGuardError
+
+    web = web_with_champion(tmp_path)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+
+    def grid(models, n_points, workers=None, algos=None):
+        truncate_champion(web)
+        return [Trial(m, 0, 0.0, 0.5, 0.5, 1000.0) for m in models]
+
+    monkeypatch.setattr(cal, "measure_grid", grid)
+    monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(1000.0, True, 0, 0, 4, 4, 4, 4))
+    with pytest.raises(ChampionGuardError):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    assert no_versions()
+
+
+def test_first_deploy_needs_the_flag_and_no_champion(mlflow_tmp, monkeypatch, tmp_path):
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    fake_grid(monkeypatch, {"dqn": 0.0})
+    web = tmp_path / "empty-web"
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    assert not web.exists() and no_versions()
+    cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--first-champion"])
+    assert read_web_model("volley-champion", web)[1]["difficulty"] == "champion"
+    before = snapshot(web)
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--first-champion"])
+    assert snapshot(web) == before
+
+
+def test_deploy_tiers_refuses_without_a_matching_permit(tmp_path):
+    from volley_ml.export import ChampionGuardError
+
+    web = web_with_champion(tmp_path)
+    before = snapshot(web)
+    chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+    onnx_files = {"m": candidate_onnx(tmp_path)}
+    with pytest.raises(ChampionGuardError):  # a first-champion permit cannot exist here
+        cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, champion_permit=champion_guard(tmp_path / "x", first=True))
+    (tmp_path / "other").mkdir()
+    other = web_with_champion(tmp_path / "other")
+    (other / "volley-champion.bin").write_bytes((other / "volley-easy.bin").read_bytes())  # another champion
+    from volley_ml.export import layers_sha256
+
+    wrong = champion_guard(other, incumbent_sha256=layers_sha256(read_web_model("volley-champion", other)[0]))
+    with pytest.raises(ChampionGuardError):
+        cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, champion_permit=wrong)
+    assert snapshot(web) == before
