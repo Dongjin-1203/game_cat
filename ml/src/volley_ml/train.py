@@ -108,9 +108,9 @@ class MlflowCallback(BaseCallback):
         self.eval_points = eval_points
         self.snapshot_freq = snapshot_freq
         self.log_freq = log_freq
-        if select_temperature not in eval_temperatures:
+        self.eval_temperatures = tuple(eval_temperatures)  # read once, even from an iterator
+        if select_temperature not in self.eval_temperatures:
             raise ValueError("select_temperature must be one of eval_temperatures")
-        self.eval_temperatures = tuple(eval_temperatures)
         self.select_temperature = select_temperature
         self.snapshot_temperature = snapshot_temperature
         self.eval_max_decisions = eval_max_decisions

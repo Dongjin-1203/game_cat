@@ -209,8 +209,13 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
                max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Verification:
     """Re-measures one setting over many seeds (games within a seed are
     correlated, so one 300-point sample can be off by ~50 Elo near steep knobs).
-    Invalid if any seed against either bot leaves a rally undecided after the retries."""
+    Invalid if any seed against either bot leaves a rally undecided after the retries.
+    `seeds` is read once (an iterator would be empty on the second bot or attempt)
+    and must not be empty; the Elo needs every task of both bots complete."""
     check_points(n_points)
+    seeds = tuple(seeds)
+    if not seeds:
+        raise ValueError("verify_elo needs at least one seed")
     capped = 0
     for attempt in range(MAX_EVAL_RETRIES + 1):
         shift = attempt * RETRY_SEED_STEP
@@ -219,14 +224,18 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
         with ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_play_task, tasks))
         capped += sum(r.capped_games for r in results)
-        valid = all(r.complete for r in results)
+        counts, pooled = [], []
+        for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
+            rs = [r for r, t in zip(results, tasks) if t[3] == level]
+            done, requested = sum(r.points for r in rs), sum(r.points_requested for r in rs)
+            counts += [done, requested]
+            pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs),
+                                      requested, sum(r.capped_games for r in rs)))
+        # Both bots must have played every seed to the end: a missing bot never enters the Elo.
+        valid = (len(results) == 2 * len(seeds) and all(r.complete for r in results)
+                 and all(m.complete and m.points_requested == n_points * len(seeds) for m in pooled))
         if valid:
             break
-    counts, pooled = [], []
-    for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
-        rs = [r for r, t in zip(results, tasks) if t[3] == level]
-        counts += [sum(r.points for r in rs), sum(r.points_requested for r in rs)]
-        pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs)))
     return Verification(elo_from_results(pooled) if valid else math.nan, valid, attempt, capped, *counts)
 
 
@@ -247,6 +256,9 @@ def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, worker
     """Measures the whole grid, hands it to `on_trials` (to record it), then
     chooses the tiers. The grid is recorded even when no tier can be chosen."""
     check_points(n_points)
+    delays, temperatures = tuple(delays), tuple(temperatures)  # iterators are read once
+    if not models or not delays or not temperatures:
+        raise ValueError("calibrate needs at least one model, delay and temperature")
     tasks = [
         (name, layers, d, t, n_points, seed, max_frames_per_game)
         for (name, layers), d, t in itertools.product(models.items(), delays, temperatures)

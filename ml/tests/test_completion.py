@@ -187,6 +187,59 @@ def test_verify_elo_valid_run():
     assert v.strong_points == v.strong_points_requested == 8
 
 
+def test_verify_elo_reads_an_iterator_of_seeds_once():
+    # An iterator used to run out on the weak bot, leaving the strong bot 0/0
+    # while the Elo still came out finite and valid.
+    fixed = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
+    once = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=iter((1, 2)), workers=1)
+    assert once == fixed
+    assert once.strong_points_requested == 8
+
+
+def test_verify_elo_iterator_stays_invalid_on_retries():
+    # The first attempt is capped; retries must replay both seeds, not an empty task list.
+    v = verify_elo(random_layers(2), 0, 0.0, n_points=20, seeds=iter((1, 2)), workers=1, max_frames_per_game=300)
+    assert not v.valid and math.isnan(v.elo)
+    assert (v.weak_points_requested, v.strong_points_requested) == (40, 40)
+
+
+@pytest.mark.parametrize("seeds", [(), iter(())])
+def test_verify_elo_rejects_no_seeds(seeds):
+    with pytest.raises(ValueError, match="seed"):
+        verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=seeds, workers=1)
+
+
+def test_verify_elo_needs_both_bots_for_an_elo(monkeypatch):
+    """If the strong bot's results go missing, the Elo must not come from the weak bot alone."""
+    from volley_ml import calibrate as cal
+
+    class WeakOnlyPool:
+        def __init__(self, max_workers=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, tasks):
+            return [fn(t) for t in tasks if t[3] == BOT_WEAK]
+
+    monkeypatch.setattr(cal, "ProcessPoolExecutor", WeakOnlyPool)
+    v = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
+    assert not v.valid and math.isnan(v.elo)
+    assert v.weak_points == 8 and v.strong_points == 0
+
+
+def test_calibrate_reads_iterator_grids_once_and_rejects_empty_ones():
+    trials, _ = calibrate({"a": random_layers(1)}, n_points=4, workers=1, delays=iter((0, 4)),
+                          temperatures=iter((0.0, 0.2)))
+    assert len(trials) == 4
+    with pytest.raises(ValueError, match="at least one"):
+        calibrate({"a": random_layers(1)}, n_points=4, workers=1, delays=(), temperatures=(0.0,))
+
+
 def test_trial_and_verification_keep_per_bot_counts():
     t = measure("m", random_layers(), 0, 0.0, n_points=20, seed=1, max_frames_per_game=300)
     assert (t.weak_points_requested, t.strong_points_requested) == (20, 20)
@@ -244,6 +297,11 @@ def make_callback(out_dir, model, eval_max_decisions):
     cb = MlflowCallback(out_dir, 1000, 0.05, 0.5, 1000, 4, 0, eval_max_decisions=eval_max_decisions)
     cb.init_callback(model)
     return cb
+
+
+def test_callback_reads_eval_temperatures_once(tmp_path):
+    cb = MlflowCallback(tmp_path, 1000, 0.05, 0.5, 1000, 4, 0, eval_temperatures=iter((0.0, 1.0)))
+    assert cb.eval_temperatures == (0.0, 1.0)
 
 
 def test_invalid_evaluation_keeps_best_checkpoint(mlflow_tmp):

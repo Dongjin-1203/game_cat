@@ -40,7 +40,7 @@ npm run build -w @game-cat/web                     # 프로덕션 빌드 (타입
 # 테스트
 npm test                                           # TS 코어 vitest (25개)
 (cd game_core_py && uv run --group dev pytest)     # Python 코어 + 골든 일치 (15개)
-(cd ml && uv run --group dev pytest)               # 학습 파이프라인 (67개, CPU로 수 분)
+(cd ml && uv run --group dev pytest)               # 학습 파이프라인 (74개, CPU로 수 분)
 
 # 린트·타입 검사
 npm run lint -w @game-cat/web                      # ESLint (eslint-config-next)
