@@ -425,3 +425,23 @@ def test_continued_training_uses_the_requested_seed(tmp_path):
 
     np.testing.assert_array_equal(rollout(29), rollout(29))
     assert not np.array_equal(rollout(29), rollout(3))
+
+
+def test_export_checks_a_registered_raw_onnx_artifact(mlflow_tmp, capsys):
+    """A registry version whose source is a plain artifact has no model metadata;
+    models:/ URIs are resolved through the registry, not the metadata."""
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, mlflow_tmp / "raw.onnx")
+    with mlflow.start_run() as run:
+        mlflow.set_tag("algo", "ppo")
+        mlflow.log_artifact(str(path), artifact_path="raw")
+    # register_model() wants a logged model; the client API takes any source, as older registries did.
+    client = mlflow.MlflowClient()
+    client.create_registered_model("volley-raw")
+    source = f"{run.info.artifact_uri}/raw"
+    version = client.create_model_version("volley-raw", source, run_id=run.info.run_id).version
+    model_uri = f"models:/volley-raw/{version}"
+    assert export.run_algo_tag(model_uri) == "ppo"
+    with pytest.raises(SystemExit):
+        export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(mlflow_tmp / "web")])
+    assert "disagrees" in capsys.readouterr().err
