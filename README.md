@@ -40,3 +40,17 @@ uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련�
 uv run --group dev pytest
 cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트롤러로 강한 봇과 대전해 Python 결과와 비교
 ```
+
+## 강화학습 노트북 (ml/notebooks/)
+정책 기반 알고리즘을 `VolleyEnv`에서 PyTorch로 직접 구현한 공부 자료다. 실행 결과가 저장돼 있어 그냥 읽어도 된다.
+1. `01_reinforce.ipynb` — 가치 기반과 정책 기반의 차이, REINFORCE
+2. `02_actor_critic_gae.ipynb` — baseline, Actor-Critic, GAE
+3. `03_ppo.ipynb` — PPO의 clipped objective
+
+```bash
+cd ml
+uv sync --group dev --group notebooks
+uv run --group notebooks jupyter nbconvert --to notebook --execute --output-dir /tmp/pg-rerun notebooks/*.ipynb   # 전체 재실행
+```
+다시 실행한 결과는 임시 폴더에 쓴다. 커밋된 노트북의 출력은 본문 표와 맞춰 둔 값이라 `--inplace`로 덮어쓰지 않는다. 노트북 하나에 CPU로 4~7분 걸린다.
+PPO를 학습 파이프라인에 넣는 계획은 `docs/ppo-integration-plan.md`에 있다.
