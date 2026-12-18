@@ -335,7 +335,7 @@ def test_export_checks_the_run_tag_of_a_raw_onnx_artifact(mlflow_tmp, capsys):
         mlflow.set_tag("algo", "ppo")
         mlflow.log_artifact(str(path))
     uri = f"runs:/{run.info.run_id}/raw.onnx"
-    assert export.run_algo_tag(uri) == "ppo"
+    assert export.resolve_model_source(uri, None).algo == "ppo"
     web = mlflow_tmp / "web"
     with pytest.raises(SystemExit):
         export.main([uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(web)])
@@ -351,7 +351,7 @@ def test_export_checks_the_run_tag_of_a_registered_model(mlflow_tmp, capsys, ref
     client = mlflow.MlflowClient()
     client.set_registered_model_alias("volley-agent", "candidate", version)
     model_uri = f"models:/volley-agent/{version}" if ref == "version" else "models:/volley-agent@candidate"
-    assert export.run_algo_tag(model_uri) == "ppo"
+    assert export.resolve_model_source(model_uri, None).algo == "ppo"
     with pytest.raises(SystemExit):
         export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(mlflow_tmp / "web")])
     assert "disagrees" in capsys.readouterr().err
@@ -375,18 +375,26 @@ def test_run_tags_win_over_user_tags(mlflow_tmp, monkeypatch):
 # --- temperature names -------------------------------------------------------------
 
 
-def test_temperature_labels_are_distinct_and_mlflow_safe():
-    from volley_ml.train import temperature_label
+def test_temperature_labels_are_distinct_short_and_mlflow_safe():
+    from volley_ml.policies import MAX_TEMPERATURE, temperature_label
 
-    assert [temperature_label(t) for t in (0.0, 1.0, 2.0, 0.5)] == ["0", "1", "2", "0p5"]
-    a, b = temperature_label(0.12345671), temperature_label(0.12345672)
+    assert [temperature_label(t) for t in (0.0, 1.0, 2.0, 0.5, 0.05, 100.0)] == ["0", "1", "2", "0p5", "0p05", "100"]
+    a, b = temperature_label(0.1234), temperature_label(0.1235)
     assert a != b and a.replace("p", "").isdigit() and b.replace("p", "").isdigit()
-    for bad in (-1.0, float("nan"), float("inf"), 1e-7):
+    # The longest label any accepted temperature can get.
+    assert temperature_label(MAX_TEMPERATURE - 0.0001) == "99p9999"
+
+
+@pytest.mark.parametrize("bad", [-1.0, -0.0001, float("nan"), float("inf"), 100.0001, 1e300, 1e-7, 0.12345])
+def test_check_temperature_refuses_values_outside_the_range(bad):
+    from volley_ml.policies import check_temperature, temperature_label
+
+    for f in (check_temperature, temperature_label):
         with pytest.raises(ValueError):
-            temperature_label(bad)
+            f(bad)
 
 
-@pytest.mark.parametrize("value", ["-1", "nan", "1e-7", "0,0"])
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "1e300", "1e-7", "0.12345671", "0,0"])
 def test_train_rejects_unusable_temperatures(value, capsys):
     with pytest.raises(SystemExit):
         train.main(ppo_args("--eval-temperatures", value, "--select-temperatures", value.split(",")[0]))
@@ -394,10 +402,10 @@ def test_train_rejects_unusable_temperatures(value, capsys):
 
 
 def test_close_fractional_temperatures_keep_separate_metrics_and_exports(mlflow_tmp):
-    temps = "0.12345671,0.12345672"
+    temps = "0.1234,0.1235"
     train.main(ppo_args("--run-name", "frac", "--eval-temperatures", temps, "--select-temperatures", temps))
     run = mlflow.search_runs(experiment_names=["volley-ppo"], output_format="list")[0]
-    names = ["t0p12345671", "t0p12345672"]
+    names = ["t0p1234", "t0p1235"]
     for n in names:
         assert f"eval_{n}/valid" in run.data.metrics
     client = mlflow.MlflowClient()
@@ -412,24 +420,52 @@ def test_close_fractional_temperatures_keep_separate_metrics_and_exports(mlflow_
 # --- continued training seed -----------------------------------------------------------
 
 
-def test_continued_training_uses_the_requested_seed(tmp_path):
-    """SB3 reseeds a loaded model with the checkpoint's seed; --seed must win."""
-    model = tiny_ppo(seed=3)
-    model.save(tmp_path / "ppo.zip")
-
-    def rollout(seed):
-        resumed = build_model(build_args("ppo", tmp_path / "ppo.zip", seed=seed, n_steps=64), weak_venv(0))
-        assert resumed.seed == seed
-        resumed.learn(64)
-        return resumed.rollout_buffer.actions.copy()
-
-    np.testing.assert_array_equal(rollout(29), rollout(29))
-    assert not np.array_equal(rollout(29), rollout(3))
+def resumed_rollout(path, algo, seed):
+    """Continue `path` with --seed `seed` (None = omitted); return (recorded seed, model seed, rollout)."""
+    args = build_args(algo, path, seed=seed, **({"n_steps": 64} if algo == "ppo" else {"learning_starts": 0}))
+    resumed = build_model(args, weak_venv(0))
+    resumed.learn(64)
+    if algo == "ppo":
+        data = resumed.rollout_buffer.actions.copy()
+    else:
+        data = resumed.replay_buffer.actions[: resumed.replay_buffer.pos].copy()
+    return args.seed, resumed.seed, data
 
 
-def test_export_checks_a_registered_raw_onnx_artifact(mlflow_tmp, capsys):
-    """A registry version whose source is a plain artifact has no model metadata;
-    models:/ URIs are resolved through the registry, not the metadata."""
+@pytest.mark.parametrize("algo", ["ppo", "dqn"])
+def test_continued_training_seed(tmp_path, algo):
+    """--seed omitted keeps the checkpoint's seed (the behaviour before --seed was
+    applied on load) and records it; --seed N replaces it."""
+    if algo == "ppo":
+        tiny_ppo(seed=3).save(tmp_path / "m.zip")
+    else:
+        DoubleDQN("MlpPolicy", weak_venv(), policy_kwargs={"net_arch": [16]}, device="cpu", seed=3).save(tmp_path / "m.zip")
+    path = tmp_path / "m.zip"
+    recorded, used, kept = resumed_rollout(path, algo, None)
+    assert recorded == used == 3
+    _, _, explicit_3 = resumed_rollout(path, algo, 3)
+    np.testing.assert_array_equal(kept, explicit_3)  # omitting --seed == passing the checkpoint's seed
+    recorded, used, s29 = resumed_rollout(path, algo, 29)
+    assert recorded == used == 29
+    np.testing.assert_array_equal(s29, resumed_rollout(path, algo, 29)[2])
+    assert not np.array_equal(s29, kept)
+
+
+def test_new_model_seed_defaults_to_zero():
+    args = build_args("ppo", None, seed=None)
+    assert build_model(args, weak_venv()).seed == 0 and args.seed == 0
+
+
+def test_cli_records_the_checkpoint_seed_when_seed_is_omitted(mlflow_tmp, tmp_path):
+    tiny_ppo(seed=3).save(tmp_path / "ppo.zip")
+    train.main(ppo_args("--init-from", str(tmp_path / "ppo.zip"), "--eval-freq", "1000000"))
+    run = mlflow.search_runs(experiment_names=["volley-ppo"], output_format="list")[0]
+    assert run.data.tags["seed"] == "3" and run.data.params["seed"] == "3"
+
+
+def register_raw_ppo_onnx(mlflow_tmp):
+    """A registry version whose source is a plain ONNX artifact of an algo=ppo run
+    (no model metadata). Returns the model name and version."""
     net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
     path = export_onnx(net, mlflow_tmp / "raw.onnx")
     with mlflow.start_run() as run:
@@ -438,10 +474,70 @@ def test_export_checks_a_registered_raw_onnx_artifact(mlflow_tmp, capsys):
     # register_model() wants a logged model; the client API takes any source, as older registries did.
     client = mlflow.MlflowClient()
     client.create_registered_model("volley-raw")
-    source = f"{run.info.artifact_uri}/raw"
-    version = client.create_model_version("volley-raw", source, run_id=run.info.run_id).version
-    model_uri = f"models:/volley-raw/{version}"
-    assert export.run_algo_tag(model_uri) == "ppo"
+    version = client.create_model_version("volley-raw", f"{run.info.artifact_uri}/raw", run_id=run.info.run_id).version
+    client.set_registered_model_alias("volley-raw", "candidate", version)
+    with pytest.warns(FutureWarning):  # stages are deprecated but still resolvable
+        client.transition_model_version_stage("volley-raw", version, "Production")
+    return run.info.run_id, version
+
+
+@pytest.mark.parametrize("form", ["{v}", "@candidate", "Production", "latest"])
+def test_every_registry_reference_resolves_to_the_run(mlflow_tmp, capsys, form):
+    run_id, version = register_raw_ppo_onnx(mlflow_tmp)
+    ref = form.format(v=version)
+    model_uri = f"models:/volley-raw{ref}" if ref.startswith("@") else f"models:/volley-raw/{ref}"
+    source = export.resolve_model_source(model_uri, None)
+    assert (source.run_id, source.algo) == (run_id, "ppo")
+    web = mlflow_tmp / "web"
     with pytest.raises(SystemExit):
-        export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(mlflow_tmp / "web")])
-    assert "disagrees" in capsys.readouterr().err
+        export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(web)])
+    assert "disagrees" in capsys.readouterr().err and not web.exists()
+
+
+@pytest.mark.parametrize(
+    "uri, message",
+    [
+        ("runs:/0123456789abcdef0123456789abcdef/onnx", "cannot resolve"),
+        ("models:/no-such-model/1", "cannot resolve"),
+        ("s3://bucket/model.onnx", "unsupported"),
+        ("missing/model.onnx", "no such file"),
+    ],
+)
+def test_unresolvable_sources_stop_before_writing(mlflow_tmp, capsys, uri, message):
+    web = mlflow_tmp / "web"
+    with pytest.raises(SystemExit):
+        export.main([uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(web)])
+    assert message in capsys.readouterr().err and not web.exists()
+
+
+def test_local_onnx_file_needs_algo(mlflow_tmp, capsys):
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, mlflow_tmp / "local.onnx")
+    web = mlflow_tmp / "web"
+    with pytest.raises(SystemExit):
+        export.main([str(path), "--id", "x", "--name", "x", "--web-dir", str(web)])
+    assert "pass --algo" in capsys.readouterr().err and not web.exists()
+    for uri in (str(path), path.resolve().as_uri()):
+        assert export.resolve_model_source(uri, "ppo") == export.ModelSource(uri, None, "ppo")
+    export.main([str(path), "--id", "x", "--name", "x", "--algo", "ppo", "--temperature", "1", "--web-dir", str(web)])
+    entry = json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]
+    assert (entry["algo"], entry["temperature"]) == ("ppo", 1.0)
+
+
+@pytest.mark.parametrize("value", ["inf", "nan", "-1", "101", "0.12345"])
+def test_export_refuses_unusable_temperatures(mlflow_tmp, capsys, value):
+    web = mlflow_tmp / "web"
+    uri = log_onnx_run(mlflow_tmp, {"algo": "ppo"})
+    with pytest.raises(SystemExit):
+        export.main([uri, "--id", "x", "--name", "x", "--temperature", value, "--web-dir", str(web)])
+    assert "temperature" in capsys.readouterr().err and not web.exists()
+
+
+def test_deploy_to_web_refuses_a_non_finite_temperature(tmp_path):
+    """The writer checks too, so no caller (calibrate included) can put Infinity in the JSON."""
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    onnx_path = export_onnx(net, tmp_path / "m.onnx")
+    with pytest.raises(ValueError, match="temperature"):
+        deploy_to_web(onnx_path, "x", "x", "easy", None, "t", web_dir=tmp_path / "web", temperature=float("inf"),
+                      algo="dqn")
+    assert not (tmp_path / "web").exists()

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,7 @@ from volley_core import NUM_ACTIONS, OBS_SIZE
 from volley_core import constants as C
 
 from .env import FRAME_SKIP
-from .policies import ALGOS, check_algo
+from .policies import ALGOS, check_algo, check_temperature
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_MODELS_DIR = REPO_ROOT / "apps" / "web" / "public" / "models"
@@ -134,6 +135,9 @@ def deploy_to_web(
     import onnxruntime as ort
 
     check_algo(algo)
+    temperature = check_temperature(temperature)  # also keeps Infinity/NaN out of the JSON
+    if reaction_delay < 0:
+        raise ValueError(f"reaction_delay must be >= 0, got {reaction_delay}")
     # MLflow may store weights as external data next to the .onnx file.
     model = onnx.load(str(onnx_path), load_external_data=True)
     onnx.checker.check_model(model)
@@ -194,50 +198,90 @@ def resolve_algo(arg: str | None, tag: str | None) -> str:
             raise ValueError(f"unknown algo tag {tag!r} on the training run")
         from_tag = TAG_ALGO[tag]
     if arg is not None and from_tag is not None and arg != from_tag:
-        raise ValueError(f"--algo {arg} disagrees with the training run's algo tag {tag!r}")
+        raise ValueError(f"algo {arg} (--algo) disagrees with the training run's algo tag {tag!r}")
     algo = arg or from_tag
     if algo is None:
         raise ValueError("no algo: the training run has no algo tag; pass --algo dqn or --algo ppo")
     return algo
 
 
-def source_run_id(model_uri: str) -> str | None:
-    """The MLflow run behind `model_uri`.
+@dataclass(frozen=True)
+class ModelSource:
+    """Where a model to publish comes from: its training run (None for a local
+    file) and the algorithm to record for it."""
 
-    runs:/<id>/... names its run directly, so even a plain artifact (no model
-    metadata) is traced to it. models:/<name>/<version> and models:/<name>@<alias>
-    are resolved through the Model Registry. Other URIs fall back to the model
-    metadata; None when no run can be found.
+    uri: str
+    run_id: str | None
+    algo: str
+
+
+def _registry_run_id(model_uri: str) -> str | None:
+    """The source run of a models:/ URI, resolved the way MLflow resolves it to
+    download it: a version number, @alias, stage (Production, latest, ...) or a
+    logged-model id all end at one model version."""
+    import mlflow
+    from mlflow.store.artifact.utils.models import get_model_name_and_version
+
+    client = mlflow.MlflowClient()
+    ref = get_model_name_and_version(client, model_uri)
+    if len(ref) == 1:  # models:/<logged model id>
+        return client.get_logged_model(ref[0]).source_run_id
+    name, version = ref
+    return client.get_model_version(name, version).run_id
+
+
+def _local_path(model_uri: str) -> Path | None:
+    if model_uri.startswith("file:"):
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse(model_uri)
+        path = unquote(parsed.path)
+        if len(path) > 2 and path[0] == "/" and path[2] == ":":  # file:///C:/...
+            path = path[1:]
+        return Path(path)
+    if "://" in model_uri or model_uri.startswith(("runs:", "models:")):
+        return None
+    return Path(model_uri)
+
+
+def resolve_model_source(model_uri: str, algo: str | None) -> ModelSource:
+    """The one place a model URI is tied to its training run and algorithm.
+
+    - runs:/<run_id>/... : the run in the URI
+    - models:/<name>/<version>, models:/<name>@<alias>, models:/<name>/<stage>,
+      models:/<logged model id> : the run of the model version MLflow resolves
+    - a local path or file: URI : no run, so --algo must say what it is
+    Any other scheme is refused. A run's `algo` tag must agree with `algo` when
+    both exist (resolve_algo). Anything that cannot be settled raises ValueError,
+    before a file is downloaded or written.
     """
+    from mlflow.exceptions import MlflowException
+
+    if algo is not None:
+        check_algo(algo)
+    local = _local_path(model_uri)
+    if local is not None:
+        if not local.exists():
+            raise ValueError(f"{model_uri}: no such file")
+        if algo is None:
+            raise ValueError(f"{model_uri} is a local file with no training run: pass --algo dqn or --algo ppo")
+        return ModelSource(model_uri, None, algo)
+
     import mlflow
 
-    if model_uri.startswith("runs:/"):
-        run_id = model_uri[len("runs:/"):].split("/", 1)[0]
-        return run_id or None
-    if model_uri.startswith("models:/"):
-        ref = model_uri[len("models:/"):].split("/")
-        client = mlflow.MlflowClient()
-        if "@" in ref[0]:
-            name, alias = ref[0].split("@", 1)
-            return client.get_model_version_by_alias(name, alias).run_id or None
-        if len(ref) >= 2 and ref[1].isdigit():
-            return client.get_model_version(ref[0], ref[1]).run_id or None
     try:
-        info = mlflow.models.get_model_info(model_uri)
-    except Exception:  # noqa: BLE001 - a URI without model metadata has no run to read
-        return None
-    return info.run_id or None
-
-
-def run_algo_tag(model_uri: str) -> str | None:
-    """The `algo` tag of the MLflow run that produced `model_uri` (None when the
-    URI leads to no run, or the run has no such tag)."""
-    import mlflow
-
-    run_id = source_run_id(model_uri)
-    if run_id is None:
-        return None
-    return mlflow.get_run(run_id).data.tags.get("algo")
+        if model_uri.startswith("runs:/"):
+            run_id = model_uri[len("runs:/"):].split("/", 1)[0]
+        elif model_uri.startswith("models:/"):
+            run_id = _registry_run_id(model_uri)
+        else:
+            raise ValueError(f"{model_uri}: unsupported URI; use runs:/, models:/ or a local path")
+        if not run_id:
+            raise ValueError(f"{model_uri}: no training run recorded for it")
+        tag = mlflow.get_run(run_id).data.tags.get("algo")
+    except MlflowException as e:
+        raise ValueError(f"{model_uri}: cannot resolve its training run ({e.message})") from None
+    return ModelSource(model_uri, run_id, resolve_algo(algo, tag))
 
 
 def resolve_temperature(algo: str, temperature: float | None) -> float:
@@ -245,9 +289,7 @@ def resolve_temperature(algo: str, temperature: float | None) -> float:
     argmax (T=0) or by its trained distribution (T=1) is not decided yet, so a
     PPO export must name the temperature."""
     if temperature is not None:
-        if not temperature >= 0:
-            raise ValueError(f"--temperature must be >= 0, got {temperature}")
-        return temperature
+        return check_temperature(temperature)
     if algo == "dqn":
         return 0.0
     raise ValueError("--temperature is required for a ppo model (0 = argmax, 1 = the trained distribution)")
@@ -276,7 +318,8 @@ def main(argv: list[str] | None = None) -> None:
 
     setup_mlflow()
     try:
-        algo = resolve_algo(args.algo, run_algo_tag(args.model_uri))
+        source = resolve_model_source(args.model_uri, args.algo)
+        algo = source.algo
         temperature = resolve_temperature(algo, args.temperature)
     except ValueError as e:
         parser.error(str(e))
@@ -285,7 +328,7 @@ def main(argv: list[str] | None = None) -> None:
 
     elo = args.elo
     try:
-        run_id = source_run_id(args.model_uri)
+        run_id = source.run_id
         if elo is None and run_id:
             # runs:/<id>/onnx_t1 is the export of best_t1.zip, so its Elo is best_t1/elo.
             leaf = args.model_uri.rstrip("/").rsplit("/", 1)[-1]

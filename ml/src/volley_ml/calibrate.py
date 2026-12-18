@@ -47,7 +47,7 @@ from volley_core import constants as C
 
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
-from .export import TAG_ALGO, WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp, run_algo_tag
+from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
 from .policies import choose_action
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
@@ -366,10 +366,12 @@ def main() -> None:
     sources = dict(m.split("=", 1) for m in args.model)
     onnx_files, models = {}, {}
     for name, uri in sources.items():
-        tag = run_algo_tag(uri)
-        if tag is not None and TAG_ALGO.get(tag) != "dqn":
-            parser.error(f"--model {name}: a {tag} run. The temperature grid is for DQN Q-values; "
-                         "PPO calibration is not implemented yet (docs/ppo-integration-plan.md 4)")
+        # The temperature grid is for DQN Q-values; PPO calibration is not implemented
+        # yet (docs/ppo-integration-plan.md 4). A run tagged ppo disagrees with "dqn".
+        try:
+            resolve_model_source(uri, "dqn")
+        except ValueError as e:
+            parser.error(f"--model {name}: {e}")
         onnx_files[name], model = _load_onnx(uri)
         models[name] = onnx_to_mlp(model)
 

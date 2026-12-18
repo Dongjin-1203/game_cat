@@ -30,7 +30,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import math
 import tempfile
 import time
 import zipfile
@@ -49,7 +48,7 @@ from .dqn import DoubleDQN
 from .env import FRAME_SKIP, VolleyEnv
 from .evaluate import evaluate_policy
 from .opponents import OpponentPool, make_bots
-from .policies import ALGOS, check_relu, load_model, make_policy, score_net
+from .policies import ALGOS, check_relu, check_temperature, load_model, make_policy, score_net, temperature_label
 from .tracking import REGISTERED_MODEL, experiment_name, setup_mlflow
 
 # Logger values copied to MLflow when the learner records them
@@ -96,21 +95,6 @@ class Best:
     @property
     def file(self) -> str:
         return f"{self.name}.zip"
-
-
-def temperature_label(temperature: float) -> str:
-    """A name part for a temperature: distinct temperatures get distinct labels,
-    and only letters, digits and "_" are used (MLflow refuses "." in model names).
-    Whole numbers keep their plain form (0 -> "0", 1 -> "1"); others spell the
-    exact float with "p" for the point (0.5 -> "0p5", 0.12345671 -> "0p12345671")."""
-    if not math.isfinite(temperature) or temperature < 0:
-        raise ValueError(f"temperature must be a finite number >= 0, got {temperature!r}")
-    if temperature == int(temperature):
-        return str(int(temperature))
-    text = repr(temperature)
-    if "e" in text:
-        raise ValueError(f"temperature {text} is too small or too large to name; use a plain decimal")
-    return text.replace(".", "p")
 
 
 def eval_prefix(temperature: float, select_temperatures: Sequence[float]) -> str:
@@ -166,7 +150,7 @@ class MlflowCallback(BaseCallback):
         if len(set(self.eval_temperatures)) != len(self.eval_temperatures):
             raise ValueError("eval_temperatures must be distinct")
         for t in self.eval_temperatures:
-            temperature_label(t)  # rejects negative, non-finite and unnameable values
+            check_temperature(t)
         self.select_temperatures = tuple(select_temperatures)
         if not self.select_temperatures or len(set(self.select_temperatures)) != len(self.select_temperatures):
             raise ValueError("select_temperatures must be distinct and not empty")
@@ -396,14 +380,18 @@ def build_model(args: argparse.Namespace, venv: VecEnv) -> Any:
         found = checkpoint_algo(path)
         if found != args.algo:
             raise ValueError(f"--init-from is a {found} checkpoint, cannot continue it with --algo {args.algo}")
-        model = load_model(path, args.algo, env=venv, device="cpu", custom_objects=hyper)
-        # SB3 reseeds the model and the envs with the checkpoint's seed on load.
-        # --seed wins, so the run uses the seed it records.
-        model.seed = args.seed
-        model.set_random_seed(args.seed)
+        # Loading rebuilds the model and seeds it (and its envs) with the stored
+        # `seed`. Without --seed that is the checkpoint's seed, as it always was;
+        # --seed replaces the stored value before that point, so passing the
+        # checkpoint's own seed reproduces the run without --seed exactly.
+        overrides = hyper if args.seed is None else {**hyper, "seed": args.seed}
+        model = load_model(path, args.algo, env=venv, device="cpu", custom_objects=overrides)
+        args.seed = model.seed  # what the run really uses, for its tags and params
         if args.algo == "ppo":
             check_relu(model)
         return model
+    if args.seed is None:
+        args.seed = 0
     if args.algo == "dqn":
         return DoubleDQN("MlpPolicy", venv, policy_kwargs={"net_arch": net}, seed=args.seed, device="cpu", **hyper)
     if args.algo == "ppo":
@@ -414,10 +402,7 @@ def build_model(args: argparse.Namespace, venv: VecEnv) -> Any:
 
 
 def parse_temperatures(text: str) -> tuple[float, ...]:
-    temperatures = tuple(float(x) for x in text.split(","))
-    for t in temperatures:
-        temperature_label(t)
-    return temperatures
+    return tuple(check_temperature(float(x)) for x in text.split(","))
 
 
 # Tags volley-train writes itself (the run's algorithm and comparison conditions,
@@ -446,7 +431,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--opponent", default="weak", choices=["weak", "strong", "mix", "pool"])
     parser.add_argument("--steps", type=int, default=300_000)
     parser.add_argument("--n-envs", type=int, default=8)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="default: 0 for a new model; with --init-from, the checkpoint's own seed (the seed tag records it)",
+    )
     parser.add_argument("--init-from", help="continue from a checkpoint (.zip path or runs:/... URI)")
     parser.add_argument("--run-name")
     parser.add_argument("--experiment", help="MLflow experiment (default: volley-dqn / volley-ppo by --algo)")
@@ -517,8 +506,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     torch.set_num_threads(2)
     setup_mlflow(experiment_name(args.algo, args.experiment))
 
+    # Env construction seeds as it always did (0 + i without --seed); a continued
+    # model then reseeds the envs with its own seed (build_model).
+    env_seed = 0 if args.seed is None else args.seed
     env_fns = [
-        make_env_fn(args.opponent, args.max_decisions, args.touch_reward, args.seed + i) for i in range(args.n_envs)
+        make_env_fn(args.opponent, args.max_decisions, args.touch_reward, env_seed + i) for i in range(args.n_envs)
     ]
     venv: VecEnv = SubprocVecEnv(env_fns) if args.n_envs > 1 else DummyVecEnv(env_fns)
     model = build_model(args, venv)
