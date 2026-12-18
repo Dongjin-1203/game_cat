@@ -64,7 +64,8 @@ uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --champion-match 
 # 현 챔피언(manifest의 champion 항목과 그 file)을 읽어 확인하지 못하면 배포는 아무것도 바꾸지 않고 멈춘다.
 # 챔피언이 아직 없는 웹에 처음 배포할 때만 --first-champion을 준다
 uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --first-champion
-# 모델 하나만 올릴 때. 챔피언(단계·id·현 챔피언의 파일)은 쓸 수 없다. 교체는 위 --champion-match로만 한다
+# 모델 하나만 올릴 때. 챔피언(단계·id·현 챔피언의 파일)은 쓸 수 없다. 교체는 위 --champion-match로만 한다.
+# --id는 소문자·숫자·하이픈만(예: dqn-v1). 경로나 점, 대문자는 거부한다
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 # manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)
 # PPO는 배포 온도를 아직 정하지 않아 --temperature(0 = argmax, 1 = 학습된 확률)를 반드시 준다. DQN은 생략하면 0
