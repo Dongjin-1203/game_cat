@@ -26,6 +26,9 @@ import argparse
 import itertools
 import json
 import math
+import os
+import shutil
+import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -47,7 +50,7 @@ from volley_core import constants as C
 
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
-from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp
+from .export import WEB_MODELS_DIR, ModelSource, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
 from .policies import choose_action
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
@@ -288,19 +291,57 @@ def choose_tiers(trials: list[Trial]) -> dict[str, Trial]:
 
 def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
                  web_dir: Path) -> None:
-    """Replaces the web app's model set with the chosen tiers. Refuses before
-    deleting anything if a tier's verification is invalid."""
+    """Replaces the web app's model set with the chosen tiers, all or nothing.
+    Refuses before touching anything if a tier's verification is invalid; every
+    tier is converted and checked in a staging folder before an old file moves,
+    and a failed move puts the old set back (_swap_in)."""
     invalid = [tier for tier, t in chosen.items() if not (t.valid and math.isfinite(t.elo))]
     if invalid:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
-    # The tier set replaces whatever the web app listed before.
-    web_dir.mkdir(parents=True, exist_ok=True)
-    for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"]:
-        f.unlink(missing_ok=True)
-    for tier, t in chosen.items():
-        model_id, display = TIER_WEB[tier]
-        deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], web_dir,
-                      t.temperature, t.reaction_delay)
+    web_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Next to web_dir, so the files are moved within one file system.
+    with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
+        staging = Path(tmp)
+        for tier, t in chosen.items():
+            model_id, display = TIER_WEB[tier]
+            # The temperature grid is for Q-values: calibration handles DQN models only
+            # until it gets per-algorithm grids (docs/ppo-integration-plan.md 4); main() refuses PPO runs.
+            deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
+                          t.temperature, t.reaction_delay, algo="dqn")
+        # The tier set replaces whatever the web app listed before.
+        _swap_in(staging, web_dir)
+
+
+def _swap_in(staging: Path, web_dir: Path) -> None:
+    """Moves the old set (*.bin, manifest.json) to a backup folder, then the new
+    set in. If a move fails (on Windows, e.g. a file another process holds open)
+    the new files are taken out and the old set is moved back; if that fails
+    too, the error names the backup folder to restore by hand."""
+    web_dir.mkdir(exist_ok=True)
+    old = [f for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"] if f.exists()]
+    backup = Path(tempfile.mkdtemp(dir=web_dir.parent, prefix=f".{web_dir.name}-backup-"))
+    moved_old, moved_new = [], []
+    try:
+        for f in old:
+            os.replace(f, backup / f.name)
+            moved_old.append(f.name)
+        for f in sorted(staging.iterdir()):
+            os.replace(f, web_dir / f.name)
+            moved_new.append(f.name)
+    except OSError as e:
+        try:
+            for name in moved_new:
+                (web_dir / name).unlink()
+            for name in moved_old:
+                os.replace(backup / name, web_dir / name)
+        except OSError as restore_error:
+            raise RuntimeError(
+                f"replacing the web models in {web_dir} failed ({e}) and so did putting the old set back "
+                f"({restore_error}); the old files are in {backup}: move them back into {web_dir} by hand"
+            ) from e
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -327,24 +368,60 @@ def _load_onnx(uri: str):
     return path, onnx.load(str(path), load_external_data=True)
 
 
-def _registry_version(source: str) -> str:
-    """Model Registry version for a source URI, registering run artifacts once."""
+def _run_artifact(uri: str) -> str:
+    """Artifact path of a runs:/<run_id>/<path> URI ('' for the run itself)."""
+    return uri[len("runs:/"):].partition("/")[2].strip("/")
+
+
+def _version_artifact(client, mv) -> str | None:
+    """Which artifact of its run a model version holds: the logged model's name
+    (onnx, onnx_t0, onnx_t1, ...) or the artifact path of a plain artifact."""
+    # MLflow 3 registers a logged model with source models:/<model id>.
+    model_id = getattr(mv, "model_id", None) or (
+        mv.source[len("models:/"):] if mv.source.startswith("models:/") else None)
+    if model_id:
+        logged = client.get_logged_model(model_id)
+        return logged.name if logged.source_run_id == mv.run_id else None
+    if mv.source.startswith("runs:/"):
+        return _run_artifact(mv.source)
+    marker = f"/{mv.run_id}/artifacts/"
+    return mv.source.split(marker, 1)[1].strip("/") if marker in mv.source else None
+
+
+def _registry_version(source: ModelSource) -> str:
+    """Numeric version of REGISTERED_MODEL to point a tier alias at.
+
+    A models:/ URI uses the version resolve_model_source() settled (an alias or
+    stage such as Production is not a version). A runs:/ URI is tied to one
+    exported checkpoint, not to its run: a run can hold onnx_t0 and onnx_t1, so
+    an existing version is reused only if it holds that same artifact, otherwise
+    the artifact is registered and tagged with its source and checkpoint."""
     import mlflow
 
     from .tracking import REGISTERED_MODEL
 
-    if source.startswith(f"models:/{REGISTERED_MODEL}/"):
-        return source.rsplit("/", 1)[1]
     client = mlflow.MlflowClient()
-    if source.startswith("runs:/"):
-        run_id = source.split("/")[1]
-        existing = client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{run_id}'")
-        if existing:
-            return str(min(int(v.version) for v in existing))
-    return mlflow.register_model(source, REGISTERED_MODEL).version
+    version = None
+    if source.registry_name == REGISTERED_MODEL:
+        version = source.registry_version
+    elif source.uri.startswith("runs:/"):
+        artifact = _run_artifact(source.uri)
+        same = [v for v in client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{source.run_id}'")
+                if artifact and _version_artifact(client, v) == artifact]
+        if same:
+            version = str(min(int(v.version) for v in same))
+    if version is None:
+        version = mlflow.register_model(source.download_uri, REGISTERED_MODEL).version
+        if source.uri.startswith("runs:/"):
+            # runs:/<id>/onnx_t1 is the export of best_t1.zip (see volley-export's Elo lookup).
+            leaf = _run_artifact(source.uri).rsplit("/", 1)[-1]
+            checkpoint = "best" + leaf[len("onnx"):] if leaf.startswith("onnx") else leaf
+            client.set_model_version_tag(REGISTERED_MODEL, version, "source", source.uri)
+            client.set_model_version_tag(REGISTERED_MODEL, version, "checkpoint", checkpoint)
+    return str(int(client.get_model_version(REGISTERED_MODEL, version).version))
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
                         help="name=uri of an ONNX model, e.g. stage2=models:/volley-agent/3 (repeatable)")
@@ -352,7 +429,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int)
     parser.add_argument("--deploy", action="store_true", help="publish the 4 tiers to the web app")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.points <= 0:
         parser.error("--points must be positive")
 
@@ -362,9 +439,15 @@ def main() -> None:
 
     setup_mlflow()
     sources = dict(m.split("=", 1) for m in args.model)
-    onnx_files, models = {}, {}
+    resolved, onnx_files, models = {}, {}, {}
     for name, uri in sources.items():
-        onnx_files[name], model = _load_onnx(uri)
+        # The temperature grid is for DQN Q-values; PPO calibration is not implemented
+        # yet (docs/ppo-integration-plan.md 4). A run tagged ppo disagrees with "dqn".
+        try:
+            resolved[name] = resolve_model_source(uri, "dqn")
+        except ValueError as e:
+            parser.error(f"--model {name}: {e}")
+        onnx_files[name], model = _load_onnx(resolved[name].download_uri)
         models[name] = onnx_to_mlp(model)
 
     with mlflow.start_run(run_name="calibration"):
@@ -401,11 +484,15 @@ def main() -> None:
 
         if not args.deploy:
             return
+        # Every version an alias will point to is settled and checked before a web file changes.
+        versions = {}
+        for t in chosen.values():
+            if t.model not in versions:
+                versions[t.model] = _registry_version(resolved[t.model])
         deploy_tiers(chosen, sources, onnx_files, args.web_dir)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
-            source = sources[t.model]
-            version = _registry_version(source)
+            source, version = sources[t.model], versions[t.model]
             client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
             client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
                 {"reaction_delay": t.reaction_delay, "temperature": t.temperature, "elo": round(t.elo)}))

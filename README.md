@@ -30,6 +30,14 @@ uv run volley-train --opponent pool --steps 1000000 --init-from runs:/<run_id>/s
   --touch-reward 0 --eps-start 0.2 --eps-end 0.03 --eps-frac 0.1 --eval-points 100 --register  # 2단계: 상대 풀
 # 주의: 배포한 1단계 모델은 40만 스텝 체크포인트다. 지금 Elo 계산으로는 30만 스텝과 동점(1515)이라
 # 같은 득점 기록이 나오면 best.zip에는 30만 스텝이 남는다 (개발 일지 4-3)
+# PPO (SB3, ReLU MLP). 평가마다 argmax(T=0)와 표집(T=1)을 모두 재고, 온도마다 최고 모델을 따로 남긴다
+# (sb3/best_t0.zip·onnx_t0, sb3/best_t1.zip·onnx_t1). 배포 기본 온도는 아직 정하지 않았다
+uv run volley-train --algo ppo --opponent weak --steps 400000 --run-name stage1-ppo
+# 이어서 학습은 같은 알고리즘의 체크포인트만 받는다 (DQN -> PPO 불가)
+uv run volley-train --algo ppo --opponent weak --steps 400000 --init-from runs:/<run_id>/sb3/best_t1.zip
+# 이어서 학습할 때 --seed를 생략하면 체크포인트에 저장된 시드를 그대로 쓴다(예전 명령과 같은 결과). 실제로 쓴 시드가
+# MLflow 태그·파라미터 seed에 남는다. --seed N을 주면 그 시드로 바꾼다. --seed <체크포인트 시드>는 생략한 것과 같다
+# (새 모델은 --seed 생략 시 0)
 # 실행 예시: 약한 봇 + 강한 봇 상대로 이어서 학습 (일지의 실험에는 쓰지 않음)
 uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # http://localhost:5000
@@ -37,6 +45,12 @@ uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # 
 uv run volley-calibrate --model stage1=runs:/<run_id>/onnx --model stage2=models:/volley-agent/<version> --deploy
 # 모델 하나만 올릴 때
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
+# manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)
+# PPO는 배포 온도를 아직 정하지 않아 --temperature(0 = argmax, 1 = 학습된 확률)를 반드시 준다. DQN은 생략하면 0
+# 모델 URI: runs:/<run_id>/..., models:/<이름>/<버전|단계|latest>, models:/<이름>@<별칭>은 학습 실행을 찾아 algo 태그와 대조한다.
+# 로컬 ONNX 파일은 학습 실행이 없으므로 --algo가 필수다. 실행을 찾지 못하거나 다른 형식이면 아무것도 쓰지 않고 멈춘다
+# 온도(학습 평가·volley-eval·volley-export 공통): 0 이상 100 이하, 소수 4자리까지
+# PPO를 웹에 넣는 방식(단계 교체/별도 상대 추가)은 아직 정하지 않았다 (docs/ppo-integration-plan.md 4장)
 uv run --group dev pytest
 cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트롤러로 강한 봇과 대전해 Python 결과와 비교
 ```

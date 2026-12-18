@@ -39,20 +39,6 @@ def idle(_obs):
     return 0
 
 
-@pytest.fixture
-def mlflow_tmp(tmp_path, monkeypatch):
-    """An isolated MLflow store whose experiments keep artifacts under tmp_path."""
-    uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
-    mlflow.set_tracking_uri(uri)
-    for name in ("volley-dqn", "test"):
-        mlflow.create_experiment(name, artifact_location=(tmp_path / "artifacts" / name).as_uri())
-    mlflow.set_experiment("test")
-    yield tmp_path
-    if mlflow.active_run():
-        mlflow.end_run()
-
-
 # --- play_points / evaluate_policy -------------------------------------------------
 
 
@@ -311,14 +297,14 @@ def test_invalid_evaluation_keeps_best_checkpoint(mlflow_tmp):
     with mlflow.start_run():
         cb = make_callback(out, model, eval_max_decisions=3)
         cb._evaluate()
-        assert not (out / "best.zip").exists() and cb.best_metrics == {}
+        assert not (out / "best.zip").exists() and cb.best[0.0].metrics == {}
 
         cb = make_callback(out, model, eval_max_decisions=30000)
         cb._evaluate()
-        assert (out / "best.zip").exists() and cb.best_metrics["best/valid"] == 1
+        assert (out / "best.zip").exists() and cb.best[0.0].metrics["best/valid"] == 1
         saved = (out / "best.zip").read_bytes()
 
-        cb.best_elo = -float("inf")  # any valid result would replace it now
+        cb.best[0.0].elo = -float("inf")  # any valid result would replace it now
         cb.eval_max_decisions = 3
         cb._evaluate()
         assert (out / "best.zip").read_bytes() == saved
@@ -359,9 +345,13 @@ def test_training_with_valid_evaluation_exports(mlflow_tmp):
 @pytest.mark.parametrize(
     "argv, message",
     [
-        (["--algo", "ppo"], "not implemented"),
         (["--algo", "ppo", "--buffer-size", "10"], "DQN-only"),
-        (["--eval-temperatures", "0,1", "--select-temperature", "2"], "select-temperature"),
+        (["--n-steps", "64"], "PPO-only"),
+        (["--algo", "dqn", "--clip-range", "0.1", "--ent-coef", "0"], "--clip-range, --ent-coef: PPO-only"),
+        (["--eval-temperatures", "0,1", "--select-temperatures", "2"], "select-temperatures"),
+        (["--eval-temperatures", "0,1", "--select-temperatures", "1,1"], "distinct"),
+        (["--algo", "ppo", "--register"], "--register needs exactly one"),
+        (["--tag", "novalue"], "KEY=VALUE"),
     ],
 )
 def test_train_rejects_bad_algo_options(argv, message, capsys):

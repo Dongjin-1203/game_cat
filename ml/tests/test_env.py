@@ -208,9 +208,10 @@ def test_deploy_writes_verified_mlp(tmp_path):
     )
     onnx_path = export_onnx(net, tmp_path / "m.onnx")
     web = tmp_path / "web"
-    out = deploy_to_web(onnx_path, "t1", "Test", "easy", 1000.0, "test", web_dir=web)
+    out = deploy_to_web(onnx_path, "t1", "Test", "easy", 1000.0, "test", web_dir=web, algo="dqn")
     entry = json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]
     assert entry["layers"] == [[OBS_SIZE, 32], [32, 16], [16, 9]]
+    assert entry["algo"] == "dqn"
     # Re-run the forward pass from the binary layout the browser reads.
     data = np.fromfile(out, dtype="<f4")
     x = np.random.default_rng(1).normal(size=(8, OBS_SIZE)).astype(np.float32)

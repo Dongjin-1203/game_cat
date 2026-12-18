@@ -13,7 +13,7 @@ import {
   type GameState,
 } from "@game-cat/volley-core";
 
-import type { QNetwork } from "./models";
+import type { ScoreNetwork } from "./models";
 
 export interface PlayerController {
   readonly kind: "human" | "bot" | "model";
@@ -92,22 +92,22 @@ export class RuleBotController implements PlayerController {
 }
 
 /**
- * A trained Q-network (see models.ts). Exactly like the training env it decides
- * every `frameSkip` frames from the mirrored observation, restarting the cycle
- * at each serve; the forward pass is synchronous, so a decision applies on the
- * same frame it is made.
+ * A trained score network (see models.ts: DQN Q-values or PPO logits). Exactly
+ * like the training env it decides every `frameSkip` frames from the mirrored
+ * observation, restarting the cycle at each serve; the forward pass is
+ * synchronous, so a decision applies on the same frame it is made.
  * Difficulty knobs (docs/design.md 4-2): `reactionDelay` frames of stale
- * observations and softmax `temperature` over Q-values (0 = greedy).
+ * observations and softmax `temperature` over the action scores (0 = greedy).
  */
 export class ModelAgentController implements PlayerController {
   readonly kind = "model";
-  private readonly net: QNetwork;
+  private readonly net: ScoreNetwork;
   private readonly opts: { frameSkip: number; temperature: number; reactionDelay: number };
   private action = 0;
   private counter = 0;
   private history: number[][] = [];
 
-  constructor(net: QNetwork, opts: { frameSkip: number; temperature: number; reactionDelay: number }) {
+  constructor(net: ScoreNetwork, opts: { frameSkip: number; temperature: number; reactionDelay: number }) {
     this.net = net;
     this.opts = opts;
   }
@@ -130,13 +130,13 @@ export class ModelAgentController implements PlayerController {
   dispose(): void {}
 }
 
-export function chooseAction(q: ArrayLike<number>, temperature: number): number {
+export function chooseAction(scores: ArrayLike<number>, temperature: number): number {
   let best = 0;
-  for (let i = 1; i < q.length; i++) if (q[i] > q[best]) best = i;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
   if (temperature <= 0) return best;
   let sum = 0;
-  const p = Array.from(q, (v) => {
-    const e = Math.exp((v - q[best]) / temperature);
+  const p = Array.from(scores, (v) => {
+    const e = Math.exp((v - scores[best]) / temperature);
     sum += e;
     return e;
   });

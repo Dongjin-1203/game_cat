@@ -22,7 +22,7 @@ from volley_core import BOT_STRONG, BOT_WEAK
 
 from .env import VolleyEnv
 from .opponents import Opponent, RuleBotOpponent
-from .policies import ALGOS, Policy, load_model, make_policy, score_net
+from .policies import ALGOS, Policy, check_temperature, load_model, make_policy, score_net
 
 # Anchor ratings on the per-point scale. bot-strong is placed from measured
 # bot-vs-bot point share: measure_anchor_gap() gave +301 (RULES_VERSION 2).
@@ -219,6 +219,10 @@ def main() -> None:
         if args.algo != "dqn":
             parser.error("--temperature is required for ppo (0 = argmax, 1 = the trained distribution)")
         temperatures = [0.0]
+    try:
+        temperatures = [check_temperature(t) for t in temperatures]
+    except ValueError as e:
+        parser.error(str(e))
 
     net = score_net(load_model(args.model, args.algo, device="cpu"))
     for t in temperatures:

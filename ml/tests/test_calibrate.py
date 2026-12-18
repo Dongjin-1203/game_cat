@@ -1,4 +1,9 @@
+import sys
+
+import mlflow
 import numpy as np
+import pytest
+import torch
 from volley_core import OBS_SIZE, init, step
 from volley_core import constants as C
 
@@ -72,3 +77,249 @@ def test_verify_elo_runs_over_seeds():
 
     v = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
     assert v.valid and 0 < v.elo < 3000
+
+
+# --- calibrate --deploy against a real MLflow registry ------------------------------
+
+TIERS = ("easy", "normal", "hard", "champion")
+
+
+def register_dqn_onnx(mlflow_tmp, versions=2):
+    """Registers `versions` plain-ONNX versions of an algo=dqn run under
+    volley-agent and puts the last one in the Production stage."""
+    import pytest
+
+    from volley_ml.export import export_onnx
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, mlflow_tmp / "cal.onnx")
+    client = mlflow.MlflowClient()
+    client.create_registered_model(REGISTERED_MODEL)
+    for _ in range(versions):
+        with mlflow.start_run() as run:
+            mlflow.set_tag("algo", "dqn")
+            mlflow.log_artifact(str(path), artifact_path="raw")
+        version = client.create_model_version(REGISTERED_MODEL, f"{run.info.artifact_uri}/raw",
+                                              run_id=run.info.run_id).version
+    with pytest.warns(FutureWarning):  # stages are deprecated but still resolvable
+        client.transition_model_version_stage(REGISTERED_MODEL, version, "Production")
+    return version
+
+
+def fake_measurements(monkeypatch):
+    """The grid and the re-measurement are not under test: every tier picks the one model."""
+    from volley_ml import calibrate as cal
+
+    def fake_calibrate(models, n_points, workers=None, on_trials=None):
+        (name,) = models
+        return [], {tier: Trial(name, 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+
+    monkeypatch.setattr(cal, "calibrate", fake_calibrate)
+    monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(1000.0, True, 0, 0, 4, 4, 4, 4))
+
+
+def old_web_dir(mlflow_tmp):
+    web = mlflow_tmp / "web"
+    web.mkdir()
+    (web / "manifest.json").write_text('{"models": []}', encoding="utf-8")
+    (web / "old.bin").write_bytes(b"old")
+    return web
+
+
+def test_deploy_from_a_stage_uri_points_the_aliases_at_its_numeric_version(mlflow_tmp, monkeypatch):
+
+    from volley_ml import calibrate as cal
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    version = register_dqn_onnx(mlflow_tmp)
+    fake_measurements(monkeypatch)
+    web = old_web_dir(mlflow_tmp)
+    cal.main(["--model", f"candidate=models:/{REGISTERED_MODEL}/Production", "--points", "2",
+              "--deploy", "--web-dir", str(web)])
+    client = mlflow.MlflowClient()
+    for tier in TIERS:
+        assert client.get_model_version_by_alias(REGISTERED_MODEL, tier).version == version
+    assert sorted(f.name for f in web.iterdir()) == sorted(
+        [f"{cal.TIER_WEB[t][0]}.bin" for t in TIERS] + ["manifest.json"])
+    assert not list(web.parent.glob(f".{web.name}-staging-*"))
+
+
+def test_deploy_settles_the_versions_before_touching_the_web_dir(mlflow_tmp, monkeypatch):
+
+    from volley_ml import calibrate as cal
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    register_dqn_onnx(mlflow_tmp)
+    fake_measurements(monkeypatch)
+    web = old_web_dir(mlflow_tmp)
+
+    def no_version(source):
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr(cal, "_registry_version", no_version)
+    with pytest.raises(RuntimeError, match="registry down"):
+        cal.main(["--model", f"candidate=models:/{REGISTERED_MODEL}/Production", "--points", "2",
+                  "--deploy", "--web-dir", str(web)])
+    assert sorted(f.name for f in web.iterdir()) == ["manifest.json", "old.bin"]
+
+
+def test_deploy_tiers_keeps_the_old_set_if_a_later_tier_fails(mlflow_tmp, monkeypatch):
+
+    from volley_ml import calibrate as cal
+    from volley_ml.export import export_onnx
+
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    onnx_path = export_onnx(net, mlflow_tmp / "m.onnx")
+    web = old_web_dir(mlflow_tmp)
+    real, calls = cal.deploy_to_web, []
+
+    def fail_third(*args, **kwargs):
+        calls.append(args[1])
+        if len(calls) == 3:
+            raise ValueError("extracted MLP does not match onnxruntime")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cal, "deploy_to_web", fail_third)
+    chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+    with pytest.raises(ValueError, match="onnxruntime"):
+        cal.deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {"m": onnx_path}, web)
+    assert sorted(f.name for f in web.iterdir()) == ["manifest.json", "old.bin"]
+    assert (web / "old.bin").read_bytes() == b"old"
+    assert not list(web.parent.glob(f".{web.name}-staging-*"))
+
+
+# --- replacing the web set: a failed move keeps the old set ---------------------------
+
+OLD_SET = {"manifest.json": b'{"models": []}', "old.bin": b"old", "volley-easy.bin": b"old easy"}
+
+
+def old_set_dir(tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    for name, data in OLD_SET.items():
+        (web / name).write_bytes(data)
+    return web
+
+
+def assert_old_set(web):
+    assert {f.name: f.read_bytes() for f in web.iterdir()} == OLD_SET
+    assert not [p.name for p in web.parent.iterdir() if p.name.startswith(f".{web.name}-")]
+
+
+def tier_inputs(tmp_path):
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    from volley_ml.export import export_onnx
+
+    onnx_path = export_onnx(net, tmp_path / "m.onnx")
+    chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+    return chosen, {"m": "runs:/x/onnx"}, {"m": onnx_path}
+
+
+def failing_replace(monkeypatch, fail_calls):
+    """os.replace that raises on the given call numbers (1-based), like a locked file."""
+    import os
+
+    real, calls = os.replace, []
+
+    def replace(src, dst):
+        calls.append((src, dst))
+        if len(calls) in fail_calls:
+            raise PermissionError(13, "simulated lock", str(src))
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    return calls
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, len(OLD_SET) + 1, len(OLD_SET) + 3])
+def test_a_failed_move_puts_the_old_set_back(tmp_path, monkeypatch, fail_at):
+    """Calls 1..3 move the old set to the backup, the next 5 move the new set in."""
+    from volley_ml import calibrate as cal
+
+    web = old_set_dir(tmp_path)
+    chosen, sources, onnx_files = tier_inputs(tmp_path)
+    failing_replace(monkeypatch, {fail_at})
+    with pytest.raises(PermissionError, match="simulated lock"):
+        cal.deploy_tiers(chosen, sources, onnx_files, web)
+    assert_old_set(web)
+
+
+def test_a_failed_restore_names_the_backup(tmp_path, monkeypatch):
+    from volley_ml import calibrate as cal
+
+    web = old_set_dir(tmp_path)
+    chosen, sources, onnx_files = tier_inputs(tmp_path)
+    # The 5th move (2nd new file) fails, then the first move back from the backup fails too.
+    failing_replace(monkeypatch, {len(OLD_SET) + 2, len(OLD_SET) + 3})
+    with pytest.raises(RuntimeError, match="by hand") as e:
+        cal.deploy_tiers(chosen, sources, onnx_files, web)
+    (backup,) = [p for p in tmp_path.iterdir() if p.name.startswith(".web-backup-")]
+    assert str(backup) in str(e.value)
+    assert {f.name: f.read_bytes() for f in backup.iterdir()} == OLD_SET
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to move a file another handle holds open")
+def test_a_manifest_held_open_on_windows_keeps_the_old_set(tmp_path):
+    from volley_ml import calibrate as cal
+
+    web = old_set_dir(tmp_path)
+    chosen, sources, onnx_files = tier_inputs(tmp_path)
+    with open(web / "manifest.json", "rb"):  # Python opens without FILE_SHARE_DELETE
+        with pytest.raises(PermissionError):
+            cal.deploy_tiers(chosen, sources, onnx_files, web)
+    assert_old_set(web)
+
+
+# --- one registry version per exported checkpoint, not per run -------------------------
+
+def small_onnx(tmp_path, name, seed):
+    from volley_ml.export import export_onnx
+
+    torch.manual_seed(seed)
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    return export_onnx(net, tmp_path / f"{name}.onnx")
+
+
+def deploy_run_artifact(mlflow_tmp, monkeypatch, uri):
+    from volley_ml import calibrate as cal
+
+    fake_measurements(monkeypatch)
+    web = mlflow_tmp / "web"
+    cal.main(["--model", f"candidate={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    client = mlflow.MlflowClient()
+    (version,) = {client.get_model_version_by_alias("volley-agent", t).version for t in TIERS}
+    return client.get_model_version("volley-agent", version)
+
+
+def test_runs_uri_aliases_the_version_of_that_checkpoint(mlflow_tmp, monkeypatch):
+    """onnx_t0 of a run is already registered; deploying onnx_t1 of the same run must not reuse it."""
+    import onnx
+
+    with mlflow.start_run() as run:
+        mlflow.set_tag("algo", "dqn")
+        for i, name in enumerate(("onnx_t0", "onnx_t1")):
+            mlflow.onnx.log_model(onnx.load(str(small_onnx(mlflow_tmp, name, i))), name=name,
+                                  save_as_external_data=False)
+    rid = run.info.run_id
+    t0 = mlflow.register_model(f"runs:/{rid}/onnx_t0", "volley-agent").version
+    t1 = deploy_run_artifact(mlflow_tmp, monkeypatch, f"runs:/{rid}/onnx_t1")
+    assert t1.version != t0
+    assert (t1.tags["checkpoint"], t1.tags["source"]) == ("best_t1", f"runs:/{rid}/onnx_t1")
+    # Deploying the same checkpoint again reuses its version; the other one gets its own.
+    assert deploy_run_artifact(mlflow_tmp, monkeypatch, f"runs:/{rid}/onnx_t1").version == t1.version
+    assert deploy_run_artifact(mlflow_tmp, monkeypatch, f"runs:/{rid}/onnx_t0").version == t0
+
+
+def test_runs_uri_matches_plain_artifact_versions_by_path(mlflow_tmp, monkeypatch):
+    with mlflow.start_run() as run:
+        mlflow.set_tag("algo", "dqn")
+        for i, name in enumerate(("raw_a", "raw_b")):
+            mlflow.log_artifact(str(small_onnx(mlflow_tmp, name, i)), artifact_path=name)
+    client = mlflow.MlflowClient()
+    client.create_registered_model("volley-agent")
+    versions = {name: client.create_model_version("volley-agent", f"{run.info.artifact_uri}/{name}",
+                                                  run_id=run.info.run_id).version
+                for name in ("raw_a", "raw_b")}
+    got = deploy_run_artifact(mlflow_tmp, monkeypatch, f"runs:/{run.info.run_id}/raw_b")
+    assert got.version == versions["raw_b"]
