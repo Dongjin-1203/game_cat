@@ -12,19 +12,27 @@ The manifest records each model's `algo` (dqn or ppo): the same temperature
 means different things for Q-values and logits. volley-export takes it from
 --algo or from the training run's MLflow tag `algo`, and refuses to guess.
 
-The champion (the manifest entry with difficulty "champion", docs/design.md 4-2)
-is written only through champion_guard(): every write of a champion entry, or
-of the id or file of the current one, needs the ChampionPermit it returns. The
-guard is fail-closed: a current champion it cannot read and verify blocks the
-write; it replaces a champion only for the checked incumbent of a passed
-volley-calibrate --champion-match gate, and writes a first champion only when
-asked to (--first-champion) and the web app has none.
+Every web model file is written by publish_web_models(), which decides in the
+same call, from the manifest of the folder it writes to, whether the write
+touches the champion (the entry with difficulty "champion", docs/design.md
+4-2): a champion entry, or a target file that is the current champion's file
+(compared as files, not names). It is fail-closed: a current champion it
+cannot read and verify blocks the write. It replaces a champion only when the
+current one is the incumbent a passed volley-calibrate --champion-match gate
+checked (its weights' sha256), and writes a first champion only when asked to
+(--first-champion) and the folder has none. A set deploy writes into a staging
+folder it makes itself and checks the target again before moving files in.
+Model ids are single file names: lower-case letters, digits and single hyphens.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +49,9 @@ WEB_MODELS_DIR = REPO_ROOT / "apps" / "web" / "public" / "models"
 CHAMPION = "champion"  # the difficulty the web app plays as its strongest opponent
 CHAMPION_ID = "volley-champion"  # the id volley-calibrate gives it
 WEB_FILE_PREFIX = "/models/"  # manifest "file" values are URLs under apps/web/public
+# A model id is the stem of one file in the web folder: no separators, dots or upper case.
+MODEL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+CHAMPION_MODES = ("none", "first", "replace", "keep")
 
 
 class _ScoreNetWrapper(torch.nn.Module):
@@ -121,35 +132,50 @@ def mlp_forward(layers: list[tuple[np.ndarray, np.ndarray]], x: np.ndarray) -> n
     return x
 
 
-def deploy_to_web(
+def check_model_id(model_id: str) -> str:
+    """`model_id` if it is one plain file name stem (MODEL_ID), else ValueError."""
+    if not isinstance(model_id, str) or not MODEL_ID.fullmatch(model_id):
+        raise ValueError(f"model id {model_id!r}: use lower-case letters, digits and single hyphens only")
+    return model_id
+
+
+@dataclass(frozen=True)
+class WebModel:
+    """A model checked and converted for the web app, not written anywhere yet."""
+
+    model_id: str
+    layers: list[tuple[np.ndarray, np.ndarray]]
+    entry: dict
+
+    @property
+    def is_champion(self) -> bool:
+        return self.entry["difficulty"] == CHAMPION or self.model_id == CHAMPION_ID
+
+
+def prepare_web_model(
     onnx_path: Path,
     model_id: str,
     name: str,
     difficulty: str,
     elo: float | None,
     source: str,
-    web_dir: Path = WEB_MODELS_DIR,
     temperature: float = 0.0,
     reaction_delay: int = 0,
     *,
     algo: str,
-    champion_permit: ChampionPermit | None = None,
-) -> Path:
-    """Writes the model's weights for the web app and upserts its manifest entry.
+) -> WebModel:
+    """The model's web weights and manifest entry, in memory.
 
     `algo` (dqn or ppo) says what the scores are (Q-values or logits); the web
     app treats an entry without it as dqn.
 
     The ONNX file is the source of truth: weights are read from it and the
-    extracted MLP must match onnxruntime's output before anything is written.
-
-    Writing a champion entry, or over the id or file of `web_dir`'s current
-    champion, needs `champion_permit` from champion_guard(), which is checked
-    again here (fail-closed, see the module docstring).
+    extracted MLP must match onnxruntime's output.
     """
     import onnx
     import onnxruntime as ort
 
+    check_model_id(model_id)
     check_algo(algo)
     temperature = check_temperature(temperature)  # also keeps Infinity/NaN out of the JSON
     if reaction_delay < 0:
@@ -168,26 +194,6 @@ def deploy_to_web(
     if not np.allclose(expected, got, atol=1e-4) or not (expected.argmax(1) == got.argmax(1)).all():
         raise ValueError("extracted MLP does not match onnxruntime")
 
-    current = read_champion(web_dir) if web_dir.exists() else None
-    touches_current = current is not None and (
-        model_id == current[1]["id"] or f"{WEB_FILE_PREFIX}{model_id}.bin" == current[1]["file"])
-    if difficulty == CHAMPION or model_id == CHAMPION_ID or touches_current:
-        if champion_permit is None:
-            raise ChampionGuardError(
-                f"{model_id} ({difficulty}) would write the champion: only volley-calibrate --deploy may, after "
-                "its --champion-match gate (or --first-champion when there is none)")
-        champion_guard(champion_permit.web_dir, first=champion_permit.first,
-                       incumbent_sha256=champion_permit.incumbent_sha256)
-    web_dir.mkdir(parents=True, exist_ok=True)
-    target = web_dir / f"{model_id}.bin"
-    # Little-endian float32: per layer, weights [out][in] row-major, then bias.
-    with target.open("wb") as f:
-        for w, b in layers:
-            f.write(w.astype("<f4").tobytes(order="C"))
-            f.write(b.astype("<f4").tobytes())
-
-    manifest_path = web_dir / "manifest.json"
-    manifest = read_manifest(web_dir)
     entry = {
         "id": model_id,
         "name": name,
@@ -206,9 +212,194 @@ def deploy_to_web(
         "reactionDelay": reaction_delay,
         "source": source,
     }
-    manifest["models"] = [m for m in manifest["models"] if m["id"] != model_id] + [entry]
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return WebModel(model_id, layers, entry)
+
+
+def deploy_to_web(
+    onnx_path: Path,
+    model_id: str,
+    name: str,
+    difficulty: str,
+    elo: float | None,
+    source: str,
+    web_dir: Path = WEB_MODELS_DIR,
+    temperature: float = 0.0,
+    reaction_delay: int = 0,
+    *,
+    algo: str,
+    first_champion: bool = False,
+) -> Path:
+    """Writes one model into `web_dir` (its .bin and manifest entry) through
+    publish_web_models(). It never replaces a champion: `first_champion` writes
+    one into a folder that has none; replacing goes through volley-calibrate."""
+    model = prepare_web_model(onnx_path, model_id, name, difficulty, elo, source, temperature, reaction_delay,
+                              algo=algo)
+    (target,) = publish_web_models(web_dir, [model], champion="first" if first_champion else "none")
     return target
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths are one file: os.path.samefile when both exist, else
+    their resolved, case-normalised paths (Windows ignores case)."""
+    try:
+        if a.exists() and b.exists():
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _write_bin(path: Path, layers: list[tuple[np.ndarray, np.ndarray]]) -> None:
+    # Little-endian float32: per layer, weights [out][in] row-major, then bias.
+    with path.open("wb") as f:
+        for w, b in layers:
+            f.write(w.astype("<f4").tobytes(order="C"))
+            f.write(b.astype("<f4").tobytes())
+
+
+def _write_manifest(web_dir: Path, manifest: dict) -> None:
+    (web_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                                           encoding="utf-8")
+
+
+def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumbent_sha256: str | None,
+                    replace_set: bool):
+    """The champion decision of publish_web_models(), from `web_dir`'s own
+    manifest and files. Returns its current champion (or None); raises
+    ChampionGuardError when the write is not allowed."""
+    current = read_champion(web_dir)  # fail-closed
+    new = [m for m in models if m.is_champion]
+    hits = []
+    if current is not None:
+        current_file = web_file(current[1], web_dir)
+        hits = [m.model_id for m in models
+                if _same_file(web_dir / f"{m.model_id}.bin", current_file)
+                or m.model_id.casefold() == current[1]["id"].casefold()]
+    if champion in ("replace", "keep"):
+        if current is None:
+            raise ChampionGuardError(f"{web_dir} has no champion to {champion} (a first one needs --first-champion)")
+        if layers_sha256(current[0]) != incumbent_sha256:
+            raise ChampionGuardError(f"the champion in {web_dir} is not the one the replacement gate checked")
+    if champion == "none":
+        if new or hits:
+            raise ChampionGuardError(
+                f"{', '.join(m.model_id for m in new) or ', '.join(hits)} would write the champion of {web_dir}: "
+                "replace it with volley-calibrate --deploy --champion-match, or write a first one with "
+                "--first-champion")
+        if replace_set and current is not None:
+            raise ChampionGuardError(f"replacing the model set of {web_dir} would drop its champion")
+    elif champion == "first":
+        if current is not None:
+            raise ChampionGuardError(f"{web_dir} already has a champion ({current[1]['id']}): a first champion "
+                                     "is only for a folder without one")
+        if len(new) != 1:
+            raise ChampionGuardError(f"a first champion deploy writes exactly one champion, not {len(new)}")
+    elif champion == "replace":
+        if len(new) != 1:
+            raise ChampionGuardError(f"a champion replacement writes exactly one champion, not {len(new)}")
+        if set(hits) - {new[0].model_id}:
+            raise ChampionGuardError(f"{', '.join(hits)} would write over the champion of {web_dir}")
+    else:  # keep
+        if new or hits:
+            raise ChampionGuardError(f"keeping the champion of {web_dir}, but the set writes over it")
+        if not replace_set:
+            raise ChampionGuardError("keeping the champion is for replacing a whole set")
+    return current
+
+
+def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str = "none",
+                       incumbent_sha256: str | None = None, replace_set: bool = False) -> list[Path]:
+    """Writes `models` into `web_dir`, the folder the web app serves, and is the
+    only function that writes web model files. The champion decision is made in
+    this call from `web_dir`'s own manifest (fail-closed, module docstring):
+
+    - "none": nothing here may be a champion entry, or the current champion's
+      id or file (compared with samefile / resolved, case-normalised paths);
+    - "first": `web_dir` has no champion and exactly one model is one;
+    - "replace": `web_dir`'s champion has weights `incumbent_sha256` (the
+      incumbent the replacement gate checked) and exactly one model replaces it;
+    - "keep" (with `replace_set`): that same champion is carried over unchanged.
+
+    Without `replace_set` each model's file and entry are written in place
+    (upsert). With it the models (plus a kept champion) replace the folder's
+    whole set, all or nothing: they are written into a staging folder made here,
+    next to `web_dir`, the decision is made again on `web_dir` just before the
+    files move, and a failed move puts the old set back (_swap_in)."""
+    if champion not in CHAMPION_MODES:
+        raise ValueError(f"champion must be one of {CHAMPION_MODES}, got {champion!r}")
+    if (champion in ("replace", "keep")) != (incumbent_sha256 is not None):
+        raise ValueError("incumbent_sha256 goes with champion='replace' or 'keep', and only with them")
+    ids = [check_model_id(m.model_id) for m in models]
+    if len({i.casefold() for i in ids}) != len(ids):
+        raise ValueError(f"model ids repeat: {ids}")
+    current = _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+
+    if not replace_set:
+        manifest = read_manifest(web_dir)
+        web_dir.mkdir(parents=True, exist_ok=True)
+        targets = []
+        for m in models:
+            target = web_dir / f"{m.model_id}.bin"
+            _write_bin(target, m.layers)
+            targets.append(target)
+            manifest["models"] = [e for e in manifest["models"]
+                                  if e["id"].casefold() != m.model_id.casefold()] + [m.entry]
+        _write_manifest(web_dir, manifest)
+        return targets
+
+    web_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Next to web_dir, so the files are moved within one file system.
+    with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
+        staging = Path(tmp)
+        for m in models:
+            _write_bin(staging / f"{m.model_id}.bin", m.layers)
+        entries = [m.entry for m in models]
+        if champion == "keep":
+            kept_layers, kept_entry = current
+            kept_file = web_file(kept_entry, web_dir)
+            if any(f.name.casefold() == kept_file.name.casefold() for f in staging.iterdir()):
+                raise ChampionGuardError(f"the kept champion's file {kept_file.name} clashes with a new model")
+            shutil.copy2(kept_file, staging / kept_file.name)
+            entries.append(kept_entry)
+        _write_manifest(staging, {"models": entries})
+        if champion == "keep" and layers_sha256(read_champion(staging)[0]) != incumbent_sha256:
+            raise ChampionGuardError("the champion carried over is not the checked one")
+        # Decided again on the target right before the move: it may have changed meanwhile.
+        _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+        _swap_in(staging, web_dir)
+    return [web_dir / f"{m.model_id}.bin" for m in models]
+
+
+def _swap_in(staging: Path, web_dir: Path) -> None:
+    """Moves the old set (*.bin, manifest.json) to a backup folder, then the new
+    set in. If a move fails (on Windows, e.g. a file another process holds open)
+    the new files are taken out and the old set is moved back; if that fails
+    too, the error names the backup folder to restore by hand."""
+    web_dir.mkdir(exist_ok=True)
+    old = [f for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"] if f.exists()]
+    backup = Path(tempfile.mkdtemp(dir=web_dir.parent, prefix=f".{web_dir.name}-backup-"))
+    moved_old, moved_new = [], []
+    try:
+        for f in old:
+            os.replace(f, backup / f.name)
+            moved_old.append(f.name)
+        for f in sorted(staging.iterdir()):
+            os.replace(f, web_dir / f.name)
+            moved_new.append(f.name)
+    except OSError as e:
+        try:
+            for name in moved_new:
+                (web_dir / name).unlink()
+            for name in moved_old:
+                os.replace(backup / name, web_dir / name)
+        except OSError as restore_error:
+            raise RuntimeError(
+                f"replacing the web models in {web_dir} failed ({e}) and so did putting the old set back "
+                f"({restore_error}); the old files are in {backup}: move them back into {web_dir} by hand"
+            ) from e
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def read_manifest(web_dir: Path = WEB_MODELS_DIR) -> dict:
@@ -279,7 +470,7 @@ def read_champion(web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray
     file cannot be read and checked raises ChampionGuardError."""
     try:
         manifest = read_manifest(web_dir)
-        champions = [m for m in manifest["models"] if m.get("difficulty") == CHAMPION or m["id"] == CHAMPION_ID]
+        champions = [m for m in manifest["models"] if m.get("difficulty") == CHAMPION or m["id"].casefold() == CHAMPION_ID]
         if not champions:
             return None
         if len(champions) > 1:
@@ -290,37 +481,7 @@ def read_champion(web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray
 
 
 class ChampionGuardError(ValueError):
-    """A champion write champion_guard() does not allow."""
-
-
-@dataclass(frozen=True)
-class ChampionPermit:
-    """champion_guard()'s leave to write the champion of `web_dir`: a first one
-    (`first`), or in place of the incumbent with weights `incumbent_sha256`."""
-
-    web_dir: Path
-    first: bool
-    incumbent_sha256: str | None
-
-
-def champion_guard(web_dir: Path, *, first: bool = False, incumbent_sha256: str | None = None) -> ChampionPermit:
-    """The one check every champion write passes (fail-closed). `first`: the web
-    app must have no champion at all. Otherwise its current champion must be
-    readable and be the very model (`incumbent_sha256`, layers_sha256()) the
-    replacement gate (Elo and match) was passed against. Raises
-    ChampionGuardError for anything else, e.g. a champion that cannot be read."""
-    if first == (incumbent_sha256 is not None):
-        raise ChampionGuardError("a champion write is either a first champion or replaces a checked incumbent")
-    current = read_champion(web_dir)
-    if first:
-        if current is not None:
-            raise ChampionGuardError(f"{web_dir} already has a champion ({current[1]['id']}): a first "
-                                     "champion is only for a web app without one")
-    elif current is None:
-        raise ChampionGuardError(f"{web_dir} has no champion to replace (a first one needs --first-champion)")
-    elif layers_sha256(current[0]) != incumbent_sha256:
-        raise ChampionGuardError(f"the champion in {web_dir} is not the one the replacement gate was passed against")
-    return ChampionPermit(web_dir, first, incumbent_sha256)
+    """A write publish_web_models() refuses because of the champion."""
 
 
 def layers_sha256(layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
@@ -483,9 +644,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.first_champion and args.difficulty != CHAMPION:
         parser.error("--first-champion writes a champion: give --difficulty champion")
     try:
-        permit = champion_guard(args.web_dir, first=True) if args.first_champion else None
-    except ChampionGuardError as e:
-        parser.error(str(e))
+        check_model_id(args.id)
+    except ValueError as e:
+        parser.error(f"--id: {e}")
 
     import mlflow
 
@@ -524,7 +685,7 @@ def main(argv: list[str] | None = None) -> None:
             temperature,
             args.reaction_delay,
             algo=algo,
-            champion_permit=permit,
+            first_champion=args.first_champion,
         )
     except ChampionGuardError as e:
         parser.error(str(e))

@@ -24,7 +24,6 @@ from volley_ml.calibrate import (
 from volley_ml.dqn import DoubleDQN
 from volley_ml.env import VolleyEnv
 from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult, evaluate_policy, play_points
-from volley_ml.export import champion_guard
 from volley_ml.opponents import RuleBotOpponent
 from volley_ml.train import MlflowCallback
 
@@ -257,7 +256,7 @@ def test_deploy_refuses_before_touching_the_web_app(tmp_path):
         "champion": Trial("m", 0, 0.0, 0, 0, math.nan, valid=False),
     }
     with pytest.raises(ValueError, match="champion"):
-        deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web, champion_permit=champion_guard(web, first=True))
+        deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web, first_champion=True)
     assert (web / "old.bin").exists() and (web / "manifest.json").exists()
 
 
@@ -268,7 +267,7 @@ def test_deploy_refuses_a_valid_flag_without_finite_elo(tmp_path):
     (web / "old.bin").write_bytes(b"x")
     chosen = {"easy": Trial("m", 4, 0.0, 0.5, 0.5, math.nan, valid=True)}
     with pytest.raises(ValueError, match="easy"):
-        deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web, champion_permit=champion_guard(web, first=True))
+        deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web, first_champion=True)
     assert (web / "old.bin").exists() and (web / "manifest.json").exists()
 
 

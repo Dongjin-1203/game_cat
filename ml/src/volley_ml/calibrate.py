@@ -36,9 +36,6 @@ import argparse
 import itertools
 import json
 import math
-import os
-import shutil
-import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -63,16 +60,14 @@ from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_poin
 from .export import (
     WEB_MODELS_DIR,
     ChampionGuardError,
-    ChampionPermit,
     ModelSource,
-    champion_guard,
-    deploy_to_web,
     layers_sha256,
     mlp_forward,
     onnx_to_mlp,
+    prepare_web_model,
+    publish_web_models,
     read_champion,
     resolve_model_source,
-    web_file,
 )
 from .policies import choose_action, temperature_label
 
@@ -389,82 +384,28 @@ def check_valid(chosen: dict[str, Trial]) -> None:
 
 
 def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
-                 web_dir: Path, *, champion_permit: ChampionPermit) -> None:
-    """Replaces the web app's model set with the chosen tiers, all or nothing.
-    `champion_permit` (export.champion_guard() on `web_dir`) covers the champion
-    either way: a champion tier in `chosen` replaces the permitted incumbent (or
-    is the first one); without one the current champion (its file and manifest
-    entry) is carried over unchanged, and the permit must name it.
-    Refuses before touching anything if a tier's verification is invalid; every
-    tier is converted and checked in a staging folder before an old file moves,
-    the guard is passed again just before, and a failed move puts the old set
-    back (_swap_in)."""
+                 web_dir: Path, *, first_champion: bool = False, incumbent_sha256: str | None = None) -> None:
+    """Replaces the web app's model set in `web_dir` with the chosen tiers, all
+    or nothing, through export.publish_web_models(), which decides about the
+    champion from `web_dir` itself in the same call. A champion tier in
+    `chosen` is the first champion (`first_champion`, `web_dir` has none) or
+    replaces the incumbent with weights `incumbent_sha256` that the gate checked;
+    without one that incumbent is carried over unchanged.
+    Refuses before touching anything if a tier's verification is invalid or a
+    tier fails to convert."""
     check_valid(chosen)
-    if champion_permit.web_dir.resolve() != web_dir.resolve():
-        raise ChampionGuardError(f"the champion permit is for {champion_permit.web_dir}, not {web_dir}")
-    kept = None
-    if "champion" not in chosen:
-        if champion_permit.first:
-            raise ChampionGuardError("a first champion permit, but no champion tier to deploy")
-        kept = read_champion(web_dir)  # the guard below checks it is the permitted one
-    champion_guard(web_dir, first=champion_permit.first, incumbent_sha256=champion_permit.incumbent_sha256)
-    web_dir.parent.mkdir(parents=True, exist_ok=True)
-    # Next to web_dir, so the files are moved within one file system.
-    with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
-        staging = Path(tmp)
-        for tier, t in chosen.items():
-            model_id, display = TIER_WEB[tier]
-            deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
-                          t.temperature, t.reaction_delay, algo=t.algo,
-                          champion_permit=champion_permit if tier == "champion" else None)
-        if kept is not None:
-            _, kept_entry = kept
-            kept_file = web_file(kept_entry, web_dir)
-            if (staging / kept_file.name).exists():
-                raise ChampionGuardError(f"the kept champion's file {kept_file.name} clashes with a new tier")
-            shutil.copy2(kept_file, staging / kept_file.name)
-            manifest_path = staging / "manifest.json"
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest["models"].append(kept_entry)
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            if layers_sha256(read_champion(staging)[0]) != champion_permit.incumbent_sha256:
-                raise ChampionGuardError("the champion carried over is not the permitted one")
-        # Checked again right before the swap: the web folder may have changed meanwhile.
-        champion_guard(web_dir, first=champion_permit.first, incumbent_sha256=champion_permit.incumbent_sha256)
-        # The tier set replaces whatever the web app listed before.
-        _swap_in(staging, web_dir)
-
-
-def _swap_in(staging: Path, web_dir: Path) -> None:
-    """Moves the old set (*.bin, manifest.json) to a backup folder, then the new
-    set in. If a move fails (on Windows, e.g. a file another process holds open)
-    the new files are taken out and the old set is moved back; if that fails
-    too, the error names the backup folder to restore by hand."""
-    web_dir.mkdir(exist_ok=True)
-    old = [f for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"] if f.exists()]
-    backup = Path(tempfile.mkdtemp(dir=web_dir.parent, prefix=f".{web_dir.name}-backup-"))
-    moved_old, moved_new = [], []
-    try:
-        for f in old:
-            os.replace(f, backup / f.name)
-            moved_old.append(f.name)
-        for f in sorted(staging.iterdir()):
-            os.replace(f, web_dir / f.name)
-            moved_new.append(f.name)
-    except OSError as e:
-        try:
-            for name in moved_new:
-                (web_dir / name).unlink()
-            for name in moved_old:
-                os.replace(backup / name, web_dir / name)
-        except OSError as restore_error:
-            raise RuntimeError(
-                f"replacing the web models in {web_dir} failed ({e}) and so did putting the old set back "
-                f"({restore_error}); the old files are in {backup}: move them back into {web_dir} by hand"
-            ) from e
-        shutil.rmtree(backup, ignore_errors=True)
-        raise
-    shutil.rmtree(backup, ignore_errors=True)
+    if first_champion:
+        mode = "first"
+    elif "champion" in chosen:
+        mode = "replace"
+    else:
+        mode = "keep"
+    models = []
+    for tier, t in chosen.items():
+        model_id, display = TIER_WEB[tier]
+        models.append(prepare_web_model(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model],
+                                        t.temperature, t.reaction_delay, algo=t.algo))
+    publish_web_models(web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256, replace_set=True)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -746,13 +687,13 @@ def main(argv: list[str] | None = None) -> None:
                 raise ChampionGuardError("--champion-match given but the web app has no current champion")
             if not args.first_champion:
                 raise ChampionGuardError("the web app has no champion: a first deploy needs --first-champion")
-            permit = champion_guard(args.web_dir, first=True)
+            incumbent_sha256 = None
         elif args.first_champion:
             raise ChampionGuardError("--first-champion: the web app already has a champion")
         elif not args.champion_match:
             print("keeping the current champion: no --champion-match (docs/design.md 4-2)")
             del chosen["champion"]
-            permit = champion_guard(args.web_dir, incumbent_sha256=layers_sha256(incumbent[0]))
+            incumbent_sha256 = layers_sha256(incumbent[0])
         else:
             candidate = chosen["champion"]
             check_valid({"champion": candidate})
@@ -765,7 +706,7 @@ def main(argv: list[str] | None = None) -> None:
                 raise ValueError(f"champion candidate Elo {candidate.elo:.0f} is not above the current "
                                  f"champion's {inc.elo:.0f}")
             r = check_champion_match(args.champion_match, candidate, models[candidate.model], inc_layers, inc_entry)
-            permit = champion_guard(args.web_dir, incumbent_sha256=layers_sha256(inc_layers))
+            incumbent_sha256 = layers_sha256(inc_layers)
             print(f"champion replaced: Elo {candidate.elo:.0f} > {inc.elo:.0f}, match {r['wins']}-{r['losses']} "
                   f"({r['win_rate']:.3f})")
         # Nothing is registered for a tier that cannot be published.
@@ -779,7 +720,8 @@ def main(argv: list[str] | None = None) -> None:
         for tier, t in chosen.items():
             print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
                   f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
-        deploy_tiers(chosen, sources, onnx_files, args.web_dir, champion_permit=permit)
+        deploy_tiers(chosen, sources, onnx_files, args.web_dir, first_champion=incumbent is None,
+                     incumbent_sha256=incumbent_sha256)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
             source, version = sources[t.model], versions[t.model]
