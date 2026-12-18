@@ -30,26 +30,60 @@ def tracking_uri() -> str:
     return os.environ.get("MLFLOW_TRACKING_URI") or DEFAULT_TRACKING_URI
 
 
+def redact_uri(uri: str) -> str:
+    """uri with any user:password@ replaced by ***@, safe to print."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(uri)
+    if "@" not in parts.netloc:
+        return uri
+    return urlunsplit(parts._replace(netloc="***@" + parts.netloc.rpartition("@")[2]))
+
+
+def _scrub(text: str, uri: str) -> str:
+    """text with every user:password@ in a URL and the password of uri removed."""
+    import re
+    from urllib.parse import unquote, urlsplit
+
+    text = re.sub(r"(\w[\w+.-]*://)[^/\s@]+@", r"\1***@", text)
+    password = urlsplit(uri).password
+    for secret in {password, unquote(password or "")}:
+        if secret:
+            text = text.replace(secret, "***")
+    return text
+
+
+GATEWAY_ERRORS = frozenset({502, 503, 504})
+
+
 def check_server(uri: str, timeout: float = 5.0) -> None:
-    """Raise TrackingServerUnavailable unless an http(s) server answers at uri.
+    """Raise TrackingServerUnavailable unless an http(s) MLflow server answers at uri.
 
-    Any HTTP answer counts (an auth proxy may refuse /health); only a failed
-    connection is an error. Other URI schemes (a sqlite file in tests) are not checked.
+    The request goes through MLflow's own HTTP client with the same host credentials
+    (user:password in the URL, MLFLOW_TRACKING_USERNAME/TOKEN) and TLS settings
+    (MLFLOW_TRACKING_SERVER_CERT_PATH, MLFLOW_TRACKING_INSECURE_TLS) as every later call.
+    Any answer counts except a gateway error (502-504, e.g. a proxy in front of a stopped
+    server); 401/403 mean an auth layer answered and MLflow reports them itself.
+    Other URI schemes (a sqlite file in tests) are not checked. Messages never contain
+    the credentials of uri.
     """
-    import urllib.error
-    import urllib.request
-
     if not uri.startswith(("http://", "https://")):
         return
+    from mlflow.tracking._tracking_service.utils import get_default_host_creds
+    from mlflow.utils.rest_utils import http_request
+
     try:
-        urllib.request.urlopen(f"{uri.rstrip('/')}/health", timeout=timeout).close()
-    except urllib.error.HTTPError:
-        return
-    except (urllib.error.URLError, OSError) as err:
-        reason = getattr(err, "reason", err)
-        raise TrackingServerUnavailable(
-            f"MLflow tracking server not reachable at {uri} ({reason}). {START_HINT}"
-        ) from None
+        response = http_request(get_default_host_creds(uri), "/health", "GET", max_retries=0,
+                                timeout=timeout, raise_on_status=False)
+    except Exception as err:  # connection refused, DNS, TLS: MLflow wraps them in MlflowException
+        reason = _scrub(str(err), uri)
+    else:
+        if response.status_code not in GATEWAY_ERRORS:
+            return
+        reason = f"HTTP {response.status_code}"
+    raise TrackingServerUnavailable(
+        f"MLflow tracking server not reachable at {redact_uri(uri)} ({reason}). {START_HINT}"
+    ) from None
 
 
 def experiment_name(algo: str, override: str | None = None) -> str:
