@@ -55,12 +55,16 @@ uv run volley-calibrate --model dqn=runs:/<run_id>/onnx_last --model ppo=runs:/<
 # 배포 모델과 같은 측정(verify_elo: 시드 8개 x 봇마다 300랠리)으로 여러 모델 비교. PPO는 기본으로 T=0과 T=1을 모두 잰다.
 # web:<id>는 웹에 배포된 모델(.bin과 manifest의 손잡이)이다
 uv run volley-verify --model champion=web:volley-champion --model ppo-s0=runs:/<run_id>/onnx_last
-# 챔피언 교체 대결(400경기, 승률 55% 이상). 10분 상한에 걸린 경기는 빼고 세며, 5%(20경기)를 넘으면 시드를 바꿔 다시 한다
+# 챔피언 교체 대결(400경기, 승률 55% 이상). 10분 상한에 걸린 경기는 빼고 세며, 5%(20경기)를 넘으면 시드를 바꿔 다시 한다.
+# 매 서브 직전에 두 선수와 공의 위치를 평소 자리에서 ±60px 안으로 시드에 따라 옮긴다(대결에서만. --start-jitter 0이면 끔)
 uv run volley-match --challenger runs:/<run_id>/onnx_last --challenger-temperature 1   # 상대 기본값: web:volley-champion
 # --deploy는 웹에 챔피언이 있으면 그대로 둔다. 바꾸려면 이긴 대결 기록을 준다(후보 Elo가 현 챔피언보다 높고, 같은 후보·온도로
 # 현 챔피언을 상대로 400경기 55% 이상, 유효한 대결일 때만 교체)
 uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --champion-match <volley-match 실행 id>
-# 모델 하나만 올릴 때
+# 현 챔피언(manifest의 champion 항목과 그 file)을 읽어 확인하지 못하면 배포는 아무것도 바꾸지 않고 멈춘다.
+# 챔피언이 아직 없는 웹에 처음 배포할 때만 --first-champion을 준다
+uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --first-champion
+# 모델 하나만 올릴 때. 챔피언(단계·id·현 챔피언의 파일)은 쓸 수 없다. 교체는 위 --champion-match로만 한다
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 # manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)
 # PPO는 배포 온도를 아직 정하지 않아 --temperature(0 = argmax, 1 = 학습된 확률)를 반드시 준다. DQN은 생략하면 0
