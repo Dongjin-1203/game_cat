@@ -124,12 +124,70 @@ def no_tracking_env(monkeypatch, tmp_path):
 
 
 def test_default_uri_is_the_local_server():
-    assert tracking.tracking_uri() == tracking.DEFAULT_TRACKING_URI == "http://127.0.0.1:5000"
+    assert tracking.resolve_tracking_uri() == tracking.DEFAULT_TRACKING_URI == "http://127.0.0.1:5000"
 
 
 def test_env_var_overrides_the_default(monkeypatch):
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://mlflow.example:8080")
-    assert tracking.tracking_uri() == "http://mlflow.example:8080"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "HTTP://mlflow.example:8080")
+    assert tracking.resolve_tracking_uri() == "http://mlflow.example:8080"
+
+
+@pytest.mark.parametrize(("raw", "normalized"), [
+    ("http://127.0.0.1:5000", "http://127.0.0.1:5000"),
+    ("HTTP://127.0.0.1:5000", "http://127.0.0.1:5000"),
+    ("hTtPs://Mlflow.Example/base/", "https://Mlflow.Example/base/"),
+])
+def test_validate_returns_the_normalized_uri(raw, normalized):
+    assert tracking.validate_tracking_uri(raw) == normalized
+
+
+@contextmanager
+def restore_mlflow_uri():
+    import mlflow
+
+    before = mlflow.get_tracking_uri()
+    try:
+        yield before
+    finally:
+        mlflow.set_tracking_uri(before)
+
+
+@pytest.mark.parametrize("scheme", ["HTTP", "hTtP"])
+def test_mlflow_gets_the_normalized_uri_not_the_raw_value(scheme, monkeypatch):
+    """Whatever case the user types, MLflow's global URI is the validated, lower-case one."""
+    import mlflow
+
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
+    with restore_mlflow_uri(), loopback_server(api_drops=True) as (port, _):
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", f"{scheme}://127.0.0.1:{port}")
+        with pytest.raises(Exception):  # the test server drops the experiment lookup
+            tracking.setup_mlflow("test")
+        assert mlflow.get_tracking_uri() == f"http://127.0.0.1:{port}"
+
+
+@pytest.mark.parametrize("scheme", ["sqlite", "SQLite", "SQLITE"])
+def test_local_sqlite_store_is_rejected_before_mlflow(scheme, monkeypatch, tmp_path):
+    """Review case: SQLite:/// passed validation and reached SQLAlchemy as typed.
+
+    All runs go to one server, so user configuration cannot pick a local store in any
+    case; tests get their SQLite store through conftest's mlflow_tmp instead.
+    """
+    import mlflow
+
+    db = tmp_path / "local.db"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"{scheme}:///{db.as_posix()}")
+    with restore_mlflow_uri() as before:
+        with pytest.raises(ValueError) as err:
+            tracking.setup_mlflow("review")
+        assert type(err.value).__name__ == "UnsupportedTrackingUri"
+        assert mlflow.get_tracking_uri() == before
+    assert not db.exists()
+
+
+@pytest.mark.parametrize("uri", ["http://", "https://", "http:///runs", "http://:5000"])
+def test_uri_without_host_is_a_config_error(uri):
+    with pytest.raises(tracking.UnsupportedTrackingUri):
+        tracking.check_server(uri)
 
 
 def test_down_server_raises_with_start_hint(monkeypatch, tmp_path):
@@ -271,5 +329,9 @@ def test_https_uses_mlflow_server_cert_path(monkeypatch, tmp_path):
         tracking.check_server(uri)
 
 
-def test_non_http_uris_are_not_checked():
-    tracking.check_server("sqlite:///does/not/matter.db")
+def test_connect_tracking_is_the_single_source_of_the_uri(monkeypatch):
+    calls = []
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "HTTP://127.0.0.1:1")
+    monkeypatch.setattr(tracking, "check_server", lambda uri: calls.append(uri))
+    assert tracking.connect_tracking() == "http://127.0.0.1:1"
+    assert calls == ["http://127.0.0.1:1"]

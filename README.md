@@ -77,7 +77,7 @@ MLFLOW_TRACKING_URI=http://127.0.0.1:5001 uv run volley-train ...      # bash
 $env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5001"                      # PowerShell
 ```
 
-주소에는 `http(s)://호스트:포트`만 쓴다(스킴의 대소문자는 구분하지 않는다). `sqlite:` 이외의 다른 스킴(`file:`, `postgresql:`, `databricks`, 로컬 경로)은 거부한다. `sqlite:`는 테스트나 예전 작업 폴더의 `mlflow.db`를 일부러 읽을 때만 쓴다. `user:password@`, `?token=...` 같은 쿼리, `#...`가 들어간 주소는 시작할 때 오류로 거부한다. MLflow가 실행 링크와 오류 메시지에 주소를 그대로 출력하기 때문이다.
+주소에는 `http(s)://호스트:포트`만 쓴다(스킴의 대소문자는 구분하지 않고 소문자로 바꿔 MLflow에 넘긴다). 모든 기록을 서버 하나로 모으므로 `sqlite:`, `file:`, `postgresql:`, `databricks`, 로컬 경로 같은 로컬 저장소 주소와 호스트가 없는 주소는 거부한다. 예전 작업 폴더의 `ml/mlflow.db`를 보려면 학습 명령과 별도로 그 DB의 사본을 `uv run mlflow ui --backend-store-uri sqlite:///<사본 경로> --port 5001`로 연다. MLflow는 DB 스키마를 갱신하거나 실험을 새로 만들 수 있어서 원본을 직접 열지 않는다. `user:password@`, `?token=...` 같은 쿼리, `#...`가 들어간 주소는 시작할 때 오류로 거부한다. MLflow가 실행 링크와 오류 메시지에 주소를 그대로 출력하기 때문이다.
 인증이 필요하면 MLflow 환경변수를 쓴다: `MLFLOW_TRACKING_USERNAME`과 `MLFLOW_TRACKING_PASSWORD`(Basic), 또는 `MLFLOW_TRACKING_TOKEN`(Bearer). MLflow는 환경변수에 없는 Basic 값을 `~/.mlflow/credentials` 파일에서 채우고, 사용자 이름과 비밀번호가 모두 있으면 토큰보다 Basic을 먼저 쓴다. 토큰을 쓸 때는 이 파일에 Basic 값이 남아 있지 않은지 확인한다. 자체 CA를 쓰는 HTTPS 서버면 `MLFLOW_TRACKING_SERVER_CERT_PATH`를 쓴다.
 
 원격 서버 (GCP): 배포는 별도 작업이며 이 레포에 배포 설정은 없다. 서비스 이름·프로젝트·리전과 접속 인증 방식은 아직 미정이다.
