@@ -27,6 +27,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
@@ -292,7 +293,8 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
                  web_dir: Path) -> None:
     """Replaces the web app's model set with the chosen tiers, all or nothing.
     Refuses before touching anything if a tier's verification is invalid; every
-    tier is converted and checked in a staging folder before an old file goes."""
+    tier is converted and checked in a staging folder before an old file moves,
+    and a failed move puts the old set back (_swap_in)."""
     invalid = [tier for tier, t in chosen.items() if not (t.valid and math.isfinite(t.elo))]
     if invalid:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
@@ -307,11 +309,39 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
             deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
                           t.temperature, t.reaction_delay, algo="dqn")
         # The tier set replaces whatever the web app listed before.
-        web_dir.mkdir(exist_ok=True)
-        for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"]:
-            f.unlink(missing_ok=True)
-        for f in staging.iterdir():
+        _swap_in(staging, web_dir)
+
+
+def _swap_in(staging: Path, web_dir: Path) -> None:
+    """Moves the old set (*.bin, manifest.json) to a backup folder, then the new
+    set in. If a move fails (on Windows, e.g. a file another process holds open)
+    the new files are taken out and the old set is moved back; if that fails
+    too, the error names the backup folder to restore by hand."""
+    web_dir.mkdir(exist_ok=True)
+    old = [f for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"] if f.exists()]
+    backup = Path(tempfile.mkdtemp(dir=web_dir.parent, prefix=f".{web_dir.name}-backup-"))
+    moved_old, moved_new = [], []
+    try:
+        for f in old:
+            os.replace(f, backup / f.name)
+            moved_old.append(f.name)
+        for f in sorted(staging.iterdir()):
             os.replace(f, web_dir / f.name)
+            moved_new.append(f.name)
+    except OSError as e:
+        try:
+            for name in moved_new:
+                (web_dir / name).unlink()
+            for name in moved_old:
+                os.replace(backup / name, web_dir / name)
+        except OSError as restore_error:
+            raise RuntimeError(
+                f"replacing the web models in {web_dir} failed ({e}) and so did putting the old set back "
+                f"({restore_error}); the old files are in {backup}: move them back into {web_dir} by hand"
+            ) from e
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -338,10 +368,34 @@ def _load_onnx(uri: str):
     return path, onnx.load(str(path), load_external_data=True)
 
 
+def _run_artifact(uri: str) -> str:
+    """Artifact path of a runs:/<run_id>/<path> URI ('' for the run itself)."""
+    return uri[len("runs:/"):].partition("/")[2].strip("/")
+
+
+def _version_artifact(client, mv) -> str | None:
+    """Which artifact of its run a model version holds: the logged model's name
+    (onnx, onnx_t0, onnx_t1, ...) or the artifact path of a plain artifact."""
+    # MLflow 3 registers a logged model with source models:/<model id>.
+    model_id = getattr(mv, "model_id", None) or (
+        mv.source[len("models:/"):] if mv.source.startswith("models:/") else None)
+    if model_id:
+        logged = client.get_logged_model(model_id)
+        return logged.name if logged.source_run_id == mv.run_id else None
+    if mv.source.startswith("runs:/"):
+        return _run_artifact(mv.source)
+    marker = f"/{mv.run_id}/artifacts/"
+    return mv.source.split(marker, 1)[1].strip("/") if marker in mv.source else None
+
+
 def _registry_version(source: ModelSource) -> str:
-    """Numeric version of REGISTERED_MODEL to point a tier alias at, registering
-    run artifacts once. A models:/ URI uses the version resolve_model_source()
-    settled (an alias or stage such as Production is not a version)."""
+    """Numeric version of REGISTERED_MODEL to point a tier alias at.
+
+    A models:/ URI uses the version resolve_model_source() settled (an alias or
+    stage such as Production is not a version). A runs:/ URI is tied to one
+    exported checkpoint, not to its run: a run can hold onnx_t0 and onnx_t1, so
+    an existing version is reused only if it holds that same artifact, otherwise
+    the artifact is registered and tagged with its source and checkpoint."""
     import mlflow
 
     from .tracking import REGISTERED_MODEL
@@ -351,11 +405,19 @@ def _registry_version(source: ModelSource) -> str:
     if source.registry_name == REGISTERED_MODEL:
         version = source.registry_version
     elif source.uri.startswith("runs:/"):
-        existing = client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{source.run_id}'")
-        if existing:
-            version = str(min(int(v.version) for v in existing))
+        artifact = _run_artifact(source.uri)
+        same = [v for v in client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{source.run_id}'")
+                if artifact and _version_artifact(client, v) == artifact]
+        if same:
+            version = str(min(int(v.version) for v in same))
     if version is None:
         version = mlflow.register_model(source.download_uri, REGISTERED_MODEL).version
+        if source.uri.startswith("runs:/"):
+            # runs:/<id>/onnx_t1 is the export of best_t1.zip (see volley-export's Elo lookup).
+            leaf = _run_artifact(source.uri).rsplit("/", 1)[-1]
+            checkpoint = "best" + leaf[len("onnx"):] if leaf.startswith("onnx") else leaf
+            client.set_model_version_tag(REGISTERED_MODEL, version, "source", source.uri)
+            client.set_model_version_tag(REGISTERED_MODEL, version, "checkpoint", checkpoint)
     return str(int(client.get_model_version(REGISTERED_MODEL, version).version))
 
 
