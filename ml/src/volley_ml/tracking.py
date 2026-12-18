@@ -30,27 +30,35 @@ def tracking_uri() -> str:
     return os.environ.get("MLFLOW_TRACKING_URI") or DEFAULT_TRACKING_URI
 
 
-def redact_uri(uri: str) -> str:
-    """uri with any user:password@ replaced by ***@, safe to print."""
-    from urllib.parse import urlsplit, urlunsplit
+class UnsupportedTrackingUri(ValueError):
+    """MLFLOW_TRACKING_URI carries credentials or other values that must not be printed."""
 
+
+def validate_tracking_uri(uri: str) -> None:
+    """Refuse an http(s) URI with user:password@, a query string or a fragment.
+
+    MLflow prints the tracking URI in run links and error messages, so a secret in it
+    would end up in logs. Credentials go in MLFLOW_TRACKING_USERNAME/PASSWORD or
+    MLFLOW_TRACKING_TOKEN instead, which MLflow sends as headers. The message shows only
+    the scheme, host and path, never the rejected parts.
+    """
+    from urllib.parse import urlsplit
+
+    if not uri.startswith(("http://", "https://")):
+        return
     parts = urlsplit(uri)
-    if "@" not in parts.netloc:
-        return uri
-    return urlunsplit(parts._replace(netloc="***@" + parts.netloc.rpartition("@")[2]))
-
-
-def _scrub(text: str, uri: str) -> str:
-    """text with every user:password@ in a URL and the password of uri removed."""
-    import re
-    from urllib.parse import unquote, urlsplit
-
-    text = re.sub(r"(\w[\w+.-]*://)[^/\s@]+@", r"\1***@", text)
-    password = urlsplit(uri).password
-    for secret in {password, unquote(password or "")}:
-        if secret:
-            text = text.replace(secret, "***")
-    return text
+    found = [name for name, present in (("user:password@", "@" in parts.netloc),
+                                         ("a query string (?...)", "?" in uri),
+                                         ("a fragment (#...)", "#" in uri)) if present]
+    if not found:
+        return
+    host = parts.netloc.rpartition("@")[2]
+    raise UnsupportedTrackingUri(
+        f"MLFLOW_TRACKING_URI for {parts.scheme}://{host}{parts.path} contains {' and '.join(found)}, "
+        "which MLflow would print in run links and errors. Use the bare server address "
+        "(scheme://host:port) and put credentials in MLFLOW_TRACKING_USERNAME and "
+        "MLFLOW_TRACKING_PASSWORD, or MLFLOW_TRACKING_TOKEN (see README, MLflow)."
+    )
 
 
 GATEWAY_ERRORS = frozenset({502, 503, 504})
@@ -59,16 +67,17 @@ GATEWAY_ERRORS = frozenset({502, 503, 504})
 def check_server(uri: str, timeout: float = 5.0) -> None:
     """Raise TrackingServerUnavailable unless an http(s) MLflow server answers at uri.
 
-    The request goes through MLflow's own HTTP client with the same host credentials
-    (user:password in the URL, MLFLOW_TRACKING_USERNAME/TOKEN) and TLS settings
+    uri is first checked with validate_tracking_uri(), so it holds no secret and can be
+    printed. The request goes through MLflow's own HTTP client with the same credentials
+    (MLFLOW_TRACKING_USERNAME/PASSWORD, MLFLOW_TRACKING_TOKEN) and TLS settings
     (MLFLOW_TRACKING_SERVER_CERT_PATH, MLFLOW_TRACKING_INSECURE_TLS) as every later call.
     Any answer counts except a gateway error (502-504, e.g. a proxy in front of a stopped
     server); 401/403 mean an auth layer answered and MLflow reports them itself.
-    Other URI schemes (a sqlite file in tests) are not checked. Messages never contain
-    the credentials of uri.
+    Other URI schemes (a sqlite file in tests) are not checked.
     """
     if not uri.startswith(("http://", "https://")):
         return
+    validate_tracking_uri(uri)
     from mlflow.tracking._tracking_service.utils import get_default_host_creds
     from mlflow.utils.rest_utils import http_request
 
@@ -76,13 +85,13 @@ def check_server(uri: str, timeout: float = 5.0) -> None:
         response = http_request(get_default_host_creds(uri), "/health", "GET", max_retries=0,
                                 timeout=timeout, raise_on_status=False)
     except Exception as err:  # connection refused, DNS, TLS: MLflow wraps them in MlflowException
-        reason = _scrub(str(err), uri)
+        reason = str(err)
     else:
         if response.status_code not in GATEWAY_ERRORS:
             return
         reason = f"HTTP {response.status_code}"
     raise TrackingServerUnavailable(
-        f"MLflow tracking server not reachable at {redact_uri(uri)} ({reason}). {START_HINT}"
+        f"MLflow tracking server not reachable at {uri} ({reason}). {START_HINT}"
     ) from None
 
 
@@ -106,7 +115,7 @@ def setup_mlflow(experiment: str = EXPERIMENT) -> None:
     os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
     uri = tracking_uri()
-    check_server(uri)
+    check_server(uri)  # validates uri first: nothing secret reaches mlflow.set_tracking_uri
     mlflow.set_tracking_uri(uri)
     if mlflow.get_experiment_by_name(experiment) is None:
         artifact_location = None

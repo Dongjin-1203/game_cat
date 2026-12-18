@@ -31,10 +31,12 @@ def free_port() -> int:
 
 
 @contextmanager
-def loopback_server(status: int = 200, need_auth: bool = False, tls: ssl.SSLContext | None = None):
+def loopback_server(status: int = 200, need_auth: bool = False, tls: ssl.SSLContext | None = None,
+                    api_drops: bool = False):
     """A loopback HTTP(S) server answering every GET with `status`.
 
     With need_auth it answers 401 unless the request carries USER:PASSWORD as Basic auth.
+    With api_drops it answers /health with 200 and closes the connection on any other path.
     Yields (port, list of the Authorization headers it received).
     """
     seen: list[str | None] = []
@@ -44,6 +46,14 @@ def loopback_server(status: int = 200, need_auth: bool = False, tls: ssl.SSLCont
         def do_GET(self):
             auth = self.headers.get("Authorization")
             seen.append(auth)
+            if api_drops:
+                if self.path.split("?")[0] != "/health":
+                    self.close_connection = True
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self.send_response(401 if need_auth and auth != expected else status)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -141,24 +151,61 @@ def test_gateway_errors_raise_with_start_hint(status):
     assert "docker compose up -d" in str(err.value)
 
 
-def test_credentials_in_url_are_sent_like_mlflow_does():
-    with loopback_server(need_auth=True) as (port, seen):
-        tracking.check_server(f"http://{USER}:{PASSWORD}@127.0.0.1:{port}")
-    assert seen and seen[-1] == "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+SECRET_URIS = [
+    # Review cases: Basic credentials in the userinfo, a token in the query string.
+    "http://{user}:{password}@127.0.0.1:{port}",
+    "http://127.0.0.1:{port}?token={password}",
+    "http://127.0.0.1:{port}/?access_token={password}",
+    "http://127.0.0.1:{port}#{password}",
+]
 
 
-def test_credentials_in_url_never_appear_in_the_error(monkeypatch, capsys, caplog):
+@pytest.mark.parametrize("template", SECRET_URIS)
+def test_uri_with_secrets_is_rejected_before_any_request(template, monkeypatch, capsys, caplog):
+    """Credentials only go through MLFLOW_TRACKING_USERNAME/PASSWORD or TOKEN, never the URI.
+
+    The server answers /health and closes the connection on every MLflow API call (and a
+    real server would print the URI in its "View run" links), so any request made with
+    the URI would leak it; the URI must be refused before one is sent or MLflow is set up.
+    """
+    import mlflow
+
     caplog.set_level("DEBUG")
-    port = free_port()
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"http://{USER}:{PASSWORD}@127.0.0.1:{port}")
-    with pytest.raises(tracking.TrackingServerUnavailable) as err:
-        tracking.setup_mlflow("test")
+    with loopback_server(status=503, api_drops=True) as (port, seen):
+        uri = template.format(user=USER, password=PASSWORD, port=port)
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+        monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
+        before = mlflow.get_tracking_uri()
+        with pytest.raises(Exception) as err:
+            tracking.setup_mlflow("test")
+        with pytest.raises(Exception) as direct:
+            tracking.check_server(uri)
     message = str(err.value)
     assert PASSWORD not in message
-    assert f"http://***@127.0.0.1:{port}" in message
-    assert err.value.__cause__ is None and err.value.__suppress_context__
+    assert PASSWORD not in str(direct.value)
+    assert seen == []
+    assert mlflow.get_tracking_uri() == before
+    assert isinstance(err.value, ValueError) and type(err.value).__name__ == "UnsupportedTrackingUri"
+    assert isinstance(direct.value, ValueError)
+    assert "MLFLOW_TRACKING_USERNAME" in message and "MLFLOW_TRACKING_TOKEN" in message
+    assert err.value.__cause__ is None
     out = capsys.readouterr()
     assert PASSWORD not in out.out + out.err + caplog.text
+
+
+def test_basic_auth_comes_from_mlflow_env_vars(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", USER)
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", PASSWORD)
+    with loopback_server(need_auth=True) as (port, seen):
+        tracking.check_server(f"http://127.0.0.1:{port}")
+    assert seen == ["Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()]
+
+
+def test_bearer_token_comes_from_mlflow_env_var(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_TOKEN", PASSWORD)
+    with loopback_server() as (port, seen):
+        tracking.check_server(f"http://127.0.0.1:{port}")
+    assert seen == [f"Bearer {PASSWORD}"]
 
 
 def test_https_uses_mlflow_server_cert_path(monkeypatch, tmp_path):
@@ -173,12 +220,6 @@ def test_https_uses_mlflow_server_cert_path(monkeypatch, tmp_path):
         # ... and with it the pre-check trusts it, as MLflow's client does.
         monkeypatch.setenv("MLFLOW_TRACKING_SERVER_CERT_PATH", str(cert))
         tracking.check_server(uri)
-
-
-def test_redact_uri():
-    assert tracking.redact_uri("http://u:p@host:5000/x") == "http://***@host:5000/x"
-    assert tracking.redact_uri("http://host:5000") == "http://host:5000"
-    assert tracking._scrub("GET https://u:p%40ss@h/x failed (p@ss)", "https://u:p%40ss@h") == "GET https://***@h/x failed (***)"
 
 
 def test_non_http_uris_are_not_checked():

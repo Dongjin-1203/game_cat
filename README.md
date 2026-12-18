@@ -77,6 +77,9 @@ MLFLOW_TRACKING_URI=http://127.0.0.1:5001 uv run volley-train ...      # bash
 $env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5001"                      # PowerShell
 ```
 
+주소에는 `http(s)://호스트:포트`만 쓴다. `user:password@`, `?token=...` 같은 쿼리, `#...`가 들어간 주소는 시작할 때 오류로 거부한다. MLflow가 실행 링크와 오류 메시지에 주소를 그대로 출력하기 때문이다.
+인증이 필요하면 MLflow 환경변수를 쓴다: `MLFLOW_TRACKING_USERNAME`과 `MLFLOW_TRACKING_PASSWORD`(Basic), 또는 `MLFLOW_TRACKING_TOKEN`(Bearer). 자체 CA를 쓰는 HTTPS 서버면 `MLFLOW_TRACKING_SERVER_CERT_PATH`를 쓴다.
+
 원격 서버 (GCP): 배포는 별도 작업이며 이 레포에 배포 설정은 없다. 서비스 이름·프로젝트·리전과 접속 인증 방식은 아직 미정이다.
 배포 후에는 이 PC에서 프록시를 127.0.0.1:5000에 열고 그대로 학습하는 방식을 쓸 예정이다(로컬 서버는 끄고 연다).
 ```bash
