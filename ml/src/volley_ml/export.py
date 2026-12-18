@@ -23,6 +23,13 @@ checked (its weights' sha256), and writes a first champion only when asked to
 (--first-champion) and the folder has none. A set deploy writes into a staging
 folder it makes itself and checks the target again before moving files in.
 Model ids are single file names: lower-case letters, digits and single hyphens.
+
+A champion file (volley-champion.bin) without a champion entry, or model files
+without a manifest, is a damaged folder: nothing is written there, a first
+champion included. The decision and the writing for one folder run under its
+deploy lock (web_lock(): a lock file created with O_EXCL next to the folder),
+shared by volley-export and volley-calibrate; a deploy that finds the lock
+taken is refused at once, without waiting.
 """
 
 from __future__ import annotations
@@ -33,6 +40,10 @@ import os
 import re
 import shutil
 import tempfile
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -307,8 +318,85 @@ def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumb
     return current
 
 
+def _lock_path(web_dir: Path) -> Path:
+    web_dir = Path(os.path.realpath(web_dir))
+    return web_dir.parent / f".{web_dir.name}.deploy.lock"
+
+
+@dataclass(frozen=True)
+class WebLock:
+    """The deploy lock of one web folder, held by this process (web_lock())."""
+
+    path: Path
+    token: str
+
+
+class WebLockError(ValueError):
+    """Another deploy holds the web folder's lock (or a crashed one left it)."""
+
+
+@contextmanager
+def web_lock(web_dir: Path) -> Iterator[WebLock]:
+    """Exclusive deploy access to `web_dir`: creates its lock file with O_EXCL
+    and removes it on exit. Refuses at once (WebLockError) if the file exists."""
+    path = _lock_path(web_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    token = f"pid {os.getpid()} at {time.strftime('%Y-%m-%d %H:%M:%S')} ({uuid.uuid4().hex})"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            holder = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            holder = "unknown holder"
+        raise WebLockError(
+            f"another deploy to {web_dir} holds its lock file {path} ({holder}); nothing was changed. "
+            f"Wait for that deploy to finish and run again. If no deploy is running (a crashed one left the "
+            f"file), check {web_dir} and delete {path} by hand before running again.") from None
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token)
+    try:
+        yield WebLock(path, token)
+    finally:
+        try:
+            if path.read_text(encoding="utf-8") == token:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def _require_lock(web_dir: Path, lock: WebLock) -> None:
+    try:
+        held = _same_file(lock.path, _lock_path(web_dir)) and lock.path.read_text(encoding="utf-8") == lock.token
+    except OSError:
+        held = False
+    if not held:
+        raise WebLockError(f"the deploy lock of {web_dir} is not held by this deploy")
+
+
+def _check_request(models: list[WebModel], champion: str, incumbent_sha256: str | None) -> None:
+    if champion not in CHAMPION_MODES:
+        raise ValueError(f"champion must be one of {CHAMPION_MODES}, got {champion!r}")
+    if (champion in ("replace", "keep")) != (incumbent_sha256 is not None):
+        raise ValueError("incumbent_sha256 goes with champion='replace' or 'keep', and only with them")
+    ids = [check_model_id(m.model_id) for m in models]
+    if len({i.casefold() for i in ids}) != len(ids):
+        raise ValueError(f"model ids repeat: {ids}")
+
+
+def check_web_deploy(web_dir: Path, models: list[WebModel], *, lock: WebLock, champion: str = "none",
+                     incumbent_sha256: str | None = None, replace_set: bool = False) -> None:
+    """publish_web_models()'s decision without writing, under `web_dir`'s held
+    lock: e.g. before registry versions are created for a deploy, so that a
+    refused deploy registers nothing. publish_web_models() decides again."""
+    _require_lock(web_dir, lock)
+    _check_request(models, champion, incumbent_sha256)
+    _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+
+
 def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str = "none",
-                       incumbent_sha256: str | None = None, replace_set: bool = False) -> list[Path]:
+                       incumbent_sha256: str | None = None, replace_set: bool = False,
+                       lock: WebLock | None = None) -> list[Path]:
     """Writes `models` into `web_dir`, the folder the web app serves, and is the
     only function that writes web model files. The champion decision is made in
     this call from `web_dir`'s own manifest (fail-closed, module docstring):
@@ -324,14 +412,17 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
     (upsert). With it the models (plus a kept champion) replace the folder's
     whole set, all or nothing: they are written into a staging folder made here,
     next to `web_dir`, the decision is made again on `web_dir` just before the
-    files move, and a failed move puts the old set back (_swap_in)."""
-    if champion not in CHAMPION_MODES:
-        raise ValueError(f"champion must be one of {CHAMPION_MODES}, got {champion!r}")
-    if (champion in ("replace", "keep")) != (incumbent_sha256 is not None):
-        raise ValueError("incumbent_sha256 goes with champion='replace' or 'keep', and only with them")
-    ids = [check_model_id(m.model_id) for m in models]
-    if len({i.casefold() for i in ids}) != len(ids):
-        raise ValueError(f"model ids repeat: {ids}")
+    files move, and a failed move puts the old set back (_swap_in).
+
+    The decision and the writing run under `web_dir`'s deploy lock: `lock` when
+    the caller holds it already (volley-calibrate, which decides once more
+    before registering), else taken here."""
+    _check_request(models, champion, incumbent_sha256)
+    if lock is None:
+        with web_lock(web_dir) as own:
+            return publish_web_models(web_dir, models, champion=champion, incumbent_sha256=incumbent_sha256,
+                                      replace_set=replace_set, lock=own)
+    _require_lock(web_dir, lock)
     current = _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
 
     if not replace_set:
@@ -465,13 +556,19 @@ def read_web_model(model_id: str, web_dir: Path = WEB_MODELS_DIR) -> tuple[list[
 
 def read_champion(web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict] | None:
     """(layers, entry) of the champion the web app plays from `web_dir`, None
-    only when its manifest is absent or lists no champion. Fail-closed: a
-    manifest that cannot be read, more than one champion, or a champion whose
-    file cannot be read and checked raises ChampionGuardError."""
+    only when the folder has neither a champion entry nor a champion file.
+    Fail-closed: a manifest that cannot be read, more than one champion, a
+    champion whose file cannot be read and checked, a champion file without an
+    entry, or model files without a manifest raise ChampionGuardError."""
     try:
         manifest = read_manifest(web_dir)
         champions = [m for m in manifest["models"] if m.get("difficulty") == CHAMPION or m["id"].casefold() == CHAMPION_ID]
         if not champions:
+            files = [f.name for f in web_dir.iterdir() if f.is_file()] if web_dir.is_dir() else []
+            if any(name.casefold() == f"{CHAMPION_ID}.bin" for name in files):
+                raise ValueError(f"{CHAMPION_ID}.bin is there but the manifest lists no champion (damaged folder)")
+            if not (web_dir / "manifest.json").exists() and any(n.casefold().endswith(".bin") for n in files):
+                raise ValueError("model files without a manifest (damaged folder)")
             return None
         if len(champions) > 1:
             raise ValueError(f"{len(champions)} champion entries: {[m['id'] for m in champions]}")
@@ -687,7 +784,7 @@ def main(argv: list[str] | None = None) -> None:
             algo=algo,
             first_champion=args.first_champion,
         )
-    except ChampionGuardError as e:
+    except (ChampionGuardError, WebLockError) as e:
         parser.error(str(e))
     print(f"deployed {args.model_uri} ({algo}, temperature {temperature:g}) -> {target}")
 

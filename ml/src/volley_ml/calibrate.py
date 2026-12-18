@@ -61,6 +61,9 @@ from .export import (
     WEB_MODELS_DIR,
     ChampionGuardError,
     ModelSource,
+    WebLock,
+    WebModel,
+    check_web_deploy,
     layers_sha256,
     mlp_forward,
     onnx_to_mlp,
@@ -68,6 +71,7 @@ from .export import (
     publish_web_models,
     read_champion,
     resolve_model_source,
+    web_lock,
 )
 from .policies import choose_action, temperature_label
 
@@ -383,16 +387,10 @@ def check_valid(chosen: dict[str, Trial]) -> None:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
 
 
-def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
-                 web_dir: Path, *, first_champion: bool = False, incumbent_sha256: str | None = None) -> None:
-    """Replaces the web app's model set in `web_dir` with the chosen tiers, all
-    or nothing, through export.publish_web_models(), which decides about the
-    champion from `web_dir` itself in the same call. A champion tier in
-    `chosen` is the first champion (`first_champion`, `web_dir` has none) or
-    replaces the incumbent with weights `incumbent_sha256` that the gate checked;
-    without one that incumbent is carried over unchanged.
-    Refuses before touching anything if a tier's verification is invalid or a
-    tier fails to convert."""
+def tier_models(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
+                first_champion: bool = False) -> tuple[list[WebModel], str]:
+    """The chosen tiers converted for the web app (in memory) and the champion
+    mode of their deploy: "first", "replace" (a champion tier) or "keep"."""
     check_valid(chosen)
     if first_champion:
         mode = "first"
@@ -405,7 +403,24 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
         model_id, display = TIER_WEB[tier]
         models.append(prepare_web_model(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model],
                                         t.temperature, t.reaction_delay, algo=t.algo))
-    publish_web_models(web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256, replace_set=True)
+    return models, mode
+
+
+def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
+                 web_dir: Path, *, first_champion: bool = False, incumbent_sha256: str | None = None,
+                 lock: WebLock | None = None) -> None:
+    """Replaces the web app's model set in `web_dir` with the chosen tiers, all
+    or nothing, through export.publish_web_models(), which decides about the
+    champion from `web_dir` itself in the same call. A champion tier in
+    `chosen` is the first champion (`first_champion`, `web_dir` has none) or
+    replaces the incumbent with weights `incumbent_sha256` that the gate checked;
+    without one that incumbent is carried over unchanged.
+    Refuses before touching anything if a tier's verification is invalid or a
+    tier fails to convert. Runs under `web_dir`'s deploy lock (`lock`, or taken
+    by publish_web_models())."""
+    models, mode = tier_models(chosen, sources, onnx_files, first_champion)
+    publish_web_models(web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256, replace_set=True,
+                       lock=lock)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -709,27 +724,33 @@ def main(argv: list[str] | None = None) -> None:
             incumbent_sha256 = layers_sha256(inc_layers)
             print(f"champion replaced: Elo {candidate.elo:.0f} > {inc.elo:.0f}, match {r['wins']}-{r['losses']} "
                   f"({r['win_rate']:.3f})")
-        # Nothing is registered for a tier that cannot be published.
-        check_valid(chosen)
-        # Every version an alias will point to is settled and checked before a web file changes.
-        versions = {}
-        for t in chosen.values():
-            if t.model not in versions:
-                versions[t.model] = _registry_version(resolved[t.model])
-        # Printed before anything changes, so a partly applied alias update can be finished by hand.
-        for tier, t in chosen.items():
-            print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
-                  f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
-        deploy_tiers(chosen, sources, onnx_files, args.web_dir, first_champion=incumbent is None,
-                     incumbent_sha256=incumbent_sha256)
-        client = mlflow.MlflowClient()
-        for tier, t in chosen.items():
-            source, version = sources[t.model], versions[t.model]
-            client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
-            client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
-                {"algo": t.algo, "reaction_delay": t.reaction_delay, "temperature": t.temperature,
-                 "elo": round(t.elo)}))
-            print(f"deployed {tier}: {TIER_WEB[tier][1]} <- {source} (v{version})")
+        # Nothing is registered for a tier that cannot be published (check_valid in tier_models).
+        models, mode = tier_models(chosen, sources, onnx_files, first_champion=incumbent is None)
+        # From here to the aliases the web folder is ours alone (export.web_lock, shared with
+        # volley-export). Its champion is decided again now, after the match check and before
+        # any registry version is created: a refused deploy registers nothing.
+        with web_lock(args.web_dir) as lock:
+            check_web_deploy(args.web_dir, models, lock=lock, champion=mode, incumbent_sha256=incumbent_sha256,
+                             replace_set=True)
+            # Every version an alias will point to is settled and checked before a web file changes.
+            versions = {}
+            for t in chosen.values():
+                if t.model not in versions:
+                    versions[t.model] = _registry_version(resolved[t.model])
+            # Printed before anything changes, so a partly applied alias update can be finished by hand.
+            for tier, t in chosen.items():
+                print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
+                      f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
+            publish_web_models(args.web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256,
+                               replace_set=True, lock=lock)
+            client = mlflow.MlflowClient()
+            for tier, t in chosen.items():
+                source, version = sources[t.model], versions[t.model]
+                client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
+                client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
+                    {"algo": t.algo, "reaction_delay": t.reaction_delay, "temperature": t.temperature,
+                     "elo": round(t.elo)}))
+                print(f"deployed {tier}: {TIER_WEB[tier][1]} <- {source} (v{version})")
 
 
 if __name__ == "__main__":
