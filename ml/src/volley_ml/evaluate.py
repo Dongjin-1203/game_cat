@@ -42,6 +42,9 @@ class MatchResult:
     points_requested: int = 0
     # Games stopped by a frame or decision limit with the rally still going.
     capped_games: int = 0
+    # How many such games the measurement tolerates: their unfinished rally is
+    # left out (calibrate.MAX_CAPPED_SHARE). 0 everywhere training evaluates.
+    max_capped_games: int = 0
 
     @property
     def points(self) -> int:
@@ -53,9 +56,11 @@ class MatchResult:
 
     @property
     def complete(self) -> bool:
-        """Every requested rally decided. A result that asked for no rally is
-        never complete: it carries no information and must not count as valid."""
-        return self.points_requested > 0 and self.points >= self.points_requested and self.capped_games == 0
+        """Every requested rally decided, with at most `max_capped_games` games
+        capped on the way. A result that asked for no rally is never complete:
+        it carries no information and must not count as valid."""
+        return (self.points_requested > 0 and self.points >= self.points_requested
+                and self.capped_games <= self.max_capped_games)
 
 
 def play_points(

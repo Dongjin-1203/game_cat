@@ -111,11 +111,11 @@ def fake_measurements(monkeypatch):
     """The grid and the re-measurement are not under test: every tier picks the one model."""
     from volley_ml import calibrate as cal
 
-    def fake_calibrate(models, n_points, workers=None, on_trials=None):
-        (name,) = models
-        return [], {tier: Trial(name, 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+    def fake_grid(models, n_points, workers=None, algos=None):
+        # One knob-free trial per model: it is every tier and the champion.
+        return [Trial(name, 0, 0.0, 0.5, 0.5, 1000.0, algo=(algos or {}).get(name, "dqn")) for name in models]
 
-    monkeypatch.setattr(cal, "calibrate", fake_calibrate)
+    monkeypatch.setattr(cal, "measure_grid", fake_grid)
     monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(1000.0, True, 0, 0, 4, 4, 4, 4))
 
 

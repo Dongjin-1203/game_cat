@@ -2,7 +2,13 @@
 
 The web app weakens a trained model with two knobs instead of retraining:
 - reaction delay: decide from the observation `reaction_delay` frames ago
-- temperature: sample the action from softmax(Q / temperature) instead of argmax
+- temperature: sample the action from softmax(scores / temperature) instead of argmax
+
+The scores are Q-values for DQN and logits for PPO, so each algorithm has its
+own temperature grid (TEMPERATURES_BY_ALGO) and its own knob-free temperature
+(the base): 0 for DQN; for PPO either 0 (argmax) or 1 (its trained
+distribution), not decided yet (docs/ppo-integration-plan.md 7, #1). A grid
+can hold DQN and PPO models together; the tiers are chosen once per PPO base.
 
 This module replays the browser's ModelAgentController frame by frame
 (apps/web/src/game/controllers.ts), measures every (model, delay, temperature)
@@ -10,9 +16,13 @@ combination against the rule-bot anchors, and picks the combination whose Elo
 is closest to each tier's target. The strongest model with no knobs is the
 champion tier.
 
-A game stopped by MAX_FRAMES_PER_GAME (a rally that never ends) makes the
-measurement incomplete. It is measured again with a shifted seed, at most
-MAX_EVAL_RETRIES times; a measurement still incomplete after that is invalid.
+Two deterministic players can rally forever. A game stopped by
+MAX_FRAMES_PER_GAME leaves its unfinished rally out and play goes on with the
+next game, up to MAX_CAPPED_SHARE of the requested rallies; one capped game
+more makes the measurement incomplete. It is then measured again with a
+shifted seed, at most MAX_EVAL_RETRIES times; a measurement still incomplete
+after that is invalid. (The deployed champion loops against the strong bot in
+about 1 of 16 verification tasks: left out, those rallies are ~0.1% of 4,800.)
 Invalid trials are never picked, and --deploy refuses to touch the web app or
 the registry if any tier's verification is invalid.
 
@@ -51,7 +61,7 @@ from volley_core import constants as C
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
 from .export import WEB_MODELS_DIR, ModelSource, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
-from .policies import choose_action
+from .policies import choose_action, temperature_label
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
 # (1 point of 16 vs a 1625 model). Within a first-to-15 match a ~55 Elo
@@ -66,12 +76,37 @@ TIER_WEB = {
     "champion": ("volley-champion", "챔피언 고양이"),
 }
 DELAYS = (0, 2, 4, 6, 8, 10, 12, 16)
-TEMPERATURES = (0.0, 0.05, 0.1, 0.2, 0.3)
+# Q-values are in points (median top-2 gap 0.01), PPO logits are not (1.24):
+# the same T means very different randomness (docs/ppo-integration-plan.md 4).
+TEMPERATURES_BY_ALGO = {
+    "dqn": (0.0, 0.05, 0.1, 0.2, 0.3),
+    "ppo": (0.0, 1.0, 1.5, 2.0, 3.0, 5.0),
+}
+TEMPERATURES = TEMPERATURES_BY_ALGO["dqn"]
+# The temperature at which a model plays as trained, with no randomness knob.
+# PPO's is undecided (argmax 0 or the trained distribution 1): calibration
+# chooses the tiers under each base it is given (PPO_BASES by default).
+PPO_BASES = (0.0, 1.0)
+DQN_BASE = {"dqn": 0.0}
 # A combination this close to the target is good enough; among those prefer
-# no randomness, then the smallest delay (design 4-2: delay looks more natural
-# than noise).
+# the temperature nearest the base (the least extra randomness), then the
+# smallest delay (design 4-2: delay looks more natural than noise).
 TOLERANCE = 40.0
 MAX_FRAMES_PER_GAME = 60 * 60 * 10
+# Share of the requested rallies that may be left out because their game hit
+# MAX_FRAMES_PER_GAME (same 5% as the champion match, docs/ppo-integration-plan.md 5-1).
+MAX_CAPPED_SHARE = 0.05
+
+
+def capped_allowance(n_units: int, share: float = MAX_CAPPED_SHARE) -> int:
+    """How many capped games a measurement of `n_units` rallies (or games) tolerates."""
+    return int(n_units * share)
+
+
+def base_for(bases: dict[str, float], algo: str) -> float:
+    if algo not in bases:
+        raise ValueError(f"no base temperature for {algo}: pass one (PPO: 0 = argmax, 1 = trained distribution)")
+    return bases[algo]
 
 Layers = list[tuple[np.ndarray, np.ndarray]]
 
@@ -106,18 +141,20 @@ class WebAgent:
 
 
 def play_vs_bot(layers: Layers, temperature: float, reaction_delay: int, level: int, n_points: int,
-                seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> MatchResult:
+                seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME, max_capped_games: int = 0) -> MatchResult:
     """Plays `n_points` rallies against a rule bot, alternating sides every game.
 
-    A game that reaches `max_frames_per_game` ends the call at once, with the
-    rallies decided so far and capped_games=1 (not `complete`). Every other game
-    is played to its end, so the call always returns; a total frame budget
-    guards that too."""
+    A game that reaches `max_frames_per_game` is capped: its unfinished rally is
+    left out and the next game starts, while at most `max_capped_games` games
+    were capped. One more ends the call at once, with the rallies decided so far
+    (not `complete`); with the default 0 that is the first capped game. Every
+    other game is played to its end and decides at least one rally, so the call
+    always returns; a total frame budget guards that too."""
     name = "bot-weak" if level == BOT_WEAK else "bot-strong"
     rng = np.random.default_rng(seed)
-    won = lost = 0
+    won = lost = capped = 0
     game = 0
-    frames_left = max(1, n_points) * max_frames_per_game
+    frames_left = max(1, n_points + max_capped_games + 1) * max_frames_per_game
     while won + lost < n_points:
         side = game % 2
         agent = WebAgent(layers, temperature, reaction_delay, rng)
@@ -126,7 +163,7 @@ def play_vs_bot(layers: Layers, temperature: float, reaction_delay: int, level: 
             if is_terminal(s) or won + lost >= n_points:
                 break
             if frames_left <= 0:
-                return MatchResult(name, won, lost, n_points, 1)
+                return MatchResult(name, won, lost, n_points, capped + 1, max_capped_games)
             frames_left -= 1
             a = agent.next(s, side)
             b = bot_input(s, 1 - side, level)
@@ -139,10 +176,12 @@ def play_vs_bot(layers: Layers, temperature: float, reaction_delay: int, level: 
                 won += 1
             elif s.score[1 - side] > before[1 - side]:
                 lost += 1
-        if not is_terminal(s) and won + lost < n_points:
-            return MatchResult(name, won, lost, n_points, 1)  # the game hit the frame cap
+        if not is_terminal(s) and won + lost < n_points:  # the game hit the frame cap
+            capped += 1
+            if capped > max_capped_games:
+                return MatchResult(name, won, lost, n_points, capped, max_capped_games)
         game += 1
-    return MatchResult(name, won, lost, n_points, 0)
+    return MatchResult(name, won, lost, n_points, capped, max_capped_games)
 
 
 @dataclass
@@ -162,25 +201,31 @@ class Trial:
     weak_points_requested: int = 0
     strong_points: int = 0
     strong_points_requested: int = 0
+    algo: str = "dqn"  # what the scores are, so which base temperature applies
+    # Rallies left out of the last attempt because their game hit the frame cap.
+    excluded_rallies: int = 0
 
 
 def measure(model: str, layers: Layers, reaction_delay: int, temperature: float, n_points: int,
-            seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Trial:
+            seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME, algo: str = "dqn") -> Trial:
     # The same seed for every combination (common random numbers) makes their
     # differences less noisy than their absolute values.
     check_points(n_points)
+    allowed = capped_allowance(n_points)
     capped = 0
     for attempt in range(MAX_EVAL_RETRIES + 1):
         s = seed + attempt * RETRY_SEED_STEP
-        weak = play_vs_bot(layers, temperature, reaction_delay, BOT_WEAK, n_points, s, max_frames_per_game)
-        strong = play_vs_bot(layers, temperature, reaction_delay, BOT_STRONG, n_points, s + 1, max_frames_per_game)
+        weak = play_vs_bot(layers, temperature, reaction_delay, BOT_WEAK, n_points, s, max_frames_per_game, allowed)
+        strong = play_vs_bot(layers, temperature, reaction_delay, BOT_STRONG, n_points, s + 1,
+                             max_frames_per_game, allowed)
         capped += weak.capped_games + strong.capped_games
         valid = weak.complete and strong.complete
         if valid:
             break
     return Trial(model, reaction_delay, temperature, weak.share, strong.share,
                  elo_from_results([weak, strong]) if valid else math.nan, valid, attempt, capped,
-                 weak.points, weak.points_requested, strong.points, strong.points_requested)
+                 weak.points, weak.points_requested, strong.points, strong.points_requested, algo,
+                 weak.capped_games + strong.capped_games if valid else 0)
 
 
 def _measure_task(args) -> Trial:
@@ -205,6 +250,9 @@ class Verification:
     weak_points_requested: int
     strong_points: int
     strong_points_requested: int
+    # Rallies left out of the valid attempt because their game hit the frame cap
+    # (at most MAX_CAPPED_SHARE per task).
+    excluded_rallies: int = 0
 
 
 def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points: int,
@@ -212,17 +260,21 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
                max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Verification:
     """Re-measures one setting over many seeds (games within a seed are
     correlated, so one 300-point sample can be off by ~50 Elo near steep knobs).
-    Invalid if any seed against either bot leaves a rally undecided after the retries.
+    A task may leave out up to MAX_CAPPED_SHARE of its rallies whose game hit
+    the frame cap (a deterministic loop); more makes the attempt invalid, and
+    the setting is invalid if every attempt is.
     `seeds` is read once (an iterator would be empty on the second bot or attempt)
     and must not be empty; the Elo needs every task of both bots complete."""
     check_points(n_points)
     seeds = tuple(seeds)
     if not seeds:
         raise ValueError("verify_elo needs at least one seed")
+    allowed = capped_allowance(n_points)
     capped = 0
     for attempt in range(MAX_EVAL_RETRIES + 1):
         shift = attempt * RETRY_SEED_STEP
-        tasks = [(layers, temperature, reaction_delay, level, n_points, seed + shift + level, max_frames_per_game)
+        tasks = [(layers, temperature, reaction_delay, level, n_points, seed + shift + level, max_frames_per_game,
+                  allowed)
                  for level in (BOT_WEAK, BOT_STRONG) for seed in seeds]
         with ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_play_task, tasks))
@@ -233,55 +285,78 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
             done, requested = sum(r.points for r in rs), sum(r.points_requested for r in rs)
             counts += [done, requested]
             pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs),
-                                      requested, sum(r.capped_games for r in rs)))
+                                      requested, sum(r.capped_games for r in rs), allowed * len(rs)))
         # Both bots must have played every seed to the end: a missing bot never enters the Elo.
         valid = (len(results) == 2 * len(seeds) and all(r.complete for r in results)
                  and all(m.complete and m.points_requested == n_points * len(seeds) for m in pooled))
         if valid:
             break
-    return Verification(elo_from_results(pooled) if valid else math.nan, valid, attempt, capped, *counts)
+    excluded = sum(r.capped_games for r in results) if valid else 0
+    return Verification(elo_from_results(pooled) if valid else math.nan, valid, attempt, capped, *counts, excluded)
 
 
-def pick(trials: list[Trial], target: float, tolerance: float = TOLERANCE) -> Trial:
-    """Only valid trials compete; raises ValueError if there is none."""
+def pick(trials: list[Trial], target: float, tolerance: float = TOLERANCE,
+         bases: dict[str, float] = DQN_BASE) -> Trial:
+    """Only valid trials compete; raises ValueError if there is none. Within
+    `tolerance` of the target the least extra randomness wins: the temperature
+    nearest the trial's base (bases[algo]), then the shortest delay."""
     valid = [t for t in trials if t.valid]
     if not valid:
         raise ValueError("no valid trial to pick from")
     close = [t for t in valid if abs(t.elo - target) <= tolerance]
     if close:
-        return min(close, key=lambda t: (t.temperature, t.reaction_delay, abs(t.elo - target)))
+        return min(close, key=lambda t: (abs(t.temperature - base_for(bases, t.algo)), t.reaction_delay,
+                                         abs(t.elo - target)))
     return min(valid, key=lambda t: abs(t.elo - target))
 
 
-def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, workers: int | None = None,
-              delays=DELAYS, temperatures=TEMPERATURES, max_frames_per_game: int = MAX_FRAMES_PER_GAME,
-              on_trials: Callable[[list[Trial]], None] | None = None) -> tuple[list[Trial], dict[str, Trial]]:
-    """Measures the whole grid, hands it to `on_trials` (to record it), then
-    chooses the tiers. The grid is recorded even when no tier can be chosen."""
+def measure_grid(models: dict[str, Layers], n_points: int, seed: int = 2024, workers: int | None = None,
+                 delays=DELAYS, temperatures=None, max_frames_per_game: int = MAX_FRAMES_PER_GAME,
+                 algos: dict[str, str] | None = None) -> list[Trial]:
+    """Measures every (model, delay, temperature). A model's temperatures are
+    `temperatures` if given, else its algorithm's grid (TEMPERATURES_BY_ALGO);
+    `algos` maps a model name to dqn or ppo (default dqn)."""
     check_points(n_points)
-    delays, temperatures = tuple(delays), tuple(temperatures)  # iterators are read once
-    if not models or not delays or not temperatures:
+    algos = dict(algos or {})
+    delays = tuple(delays)  # iterators are read once
+    temperatures = None if temperatures is None else tuple(temperatures)
+    if not models or not delays or temperatures == ():
         raise ValueError("calibrate needs at least one model, delay and temperature")
-    tasks = [
-        (name, layers, d, t, n_points, seed, max_frames_per_game)
-        for (name, layers), d, t in itertools.product(models.items(), delays, temperatures)
-    ]
+    tasks = []
+    for name, layers in models.items():
+        algo = algos.get(name, "dqn")
+        grid = temperatures if temperatures is not None else TEMPERATURES_BY_ALGO[algo]
+        tasks += [(name, layers, d, t, n_points, seed, max_frames_per_game, algo)
+                  for d, t in itertools.product(delays, grid)]
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        trials = list(pool.map(_measure_task, tasks))
+        return list(pool.map(_measure_task, tasks))
+
+
+def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, workers: int | None = None,
+              delays=DELAYS, temperatures=None, max_frames_per_game: int = MAX_FRAMES_PER_GAME,
+              on_trials: Callable[[list[Trial]], None] | None = None, algos: dict[str, str] | None = None,
+              bases: dict[str, float] = DQN_BASE) -> tuple[list[Trial], dict[str, Trial]]:
+    """Measures the whole grid, hands it to `on_trials` (to record it), then
+    chooses the tiers under `bases`. The grid is recorded even when no tier can be chosen."""
+    trials = measure_grid(models, n_points, seed, workers, delays, temperatures, max_frames_per_game, algos)
     if on_trials is not None:
         on_trials(trials)
-    return trials, choose_tiers(trials)
+    return trials, choose_tiers(trials, bases)
 
 
-def choose_tiers(trials: list[Trial]) -> dict[str, Trial]:
+def choose_tiers(trials: list[Trial], bases: dict[str, float] = DQN_BASE) -> dict[str, Trial]:
     """The trial for every tier: the closest to each target Elo, and for the
-    champion the strongest without knobs. Invalid trials are never chosen."""
-    unmodified = [t for t in trials if t.valid and t.reaction_delay == 0 and t.temperature == 0]
+    champion the strongest without knobs (no delay, its algorithm's base
+    temperature). Invalid trials are never chosen."""
+    unmodified = [t for t in trials
+                  if t.valid and t.reaction_delay == 0 and t.temperature == base_for(bases, t.algo)]
     chosen = {}
     for tier, target in TARGET_ELO.items():
         try:
-            chosen[tier] = pick(trials, target)
-        except ValueError:
+            chosen[tier] = pick(trials, target, bases=bases)
+        except ValueError as e:
+            if "base temperature" in str(e):
+                raise
             raise ValueError(f"tier {tier}: no valid trial (every combination left rallies undecided)") from None
     if not unmodified:
         raise ValueError("tier champion: no valid trial without knobs")
@@ -304,10 +379,8 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
         staging = Path(tmp)
         for tier, t in chosen.items():
             model_id, display = TIER_WEB[tier]
-            # The temperature grid is for Q-values: calibration handles DQN models only
-            # until it gets per-algorithm grids (docs/ppo-integration-plan.md 4); main() refuses PPO runs.
             deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
-                          t.temperature, t.reaction_delay, algo="dqn")
+                          t.temperature, t.reaction_delay, algo=t.algo)
         # The tier set replaces whatever the web app listed before.
         _swap_in(staging, web_dir)
 
@@ -352,10 +425,11 @@ def log_grid(trials: list[Trial]) -> None:
     mlflow.log_metrics({"grid/invalid_trials": sum(not t.valid for t in trials),
                         "grid/capped_games": sum(t.capped_games for t in trials)})
     for t in sorted(trials, key=lambda t: (t.model, t.reaction_delay, t.temperature)):
-        print(f"{t.model:>8} delay={t.reaction_delay:>2} temp={t.temperature:.2f}  "
+        print(f"{t.model:>8} {t.algo} delay={t.reaction_delay:>2} temp={t.temperature:.2f}  "
               f"weak={t.weak_share:.2f} strong={t.strong_share:.2f} elo={t.elo:6.0f}"
               + ("" if t.valid else f"  INVALID: weak {t.weak_points}/{t.weak_points_requested}, "
-                 f"strong {t.strong_points}/{t.strong_points_requested} rallies, {t.retries} retries"))
+                 f"strong {t.strong_points}/{t.strong_points_requested} rallies, {t.retries} retries")
+              + (f"  ({t.excluded_rallies} looping rallies left out)" if t.excluded_rallies else ""))
     print()
 
 
@@ -421,81 +495,157 @@ def _registry_version(source: ModelSource) -> str:
     return str(int(client.get_model_version(REGISTERED_MODEL, version).version))
 
 
+def parse_named(items: list[str] | None, what: str) -> dict[str, str]:
+    """NAME=VALUE pairs of a repeatable option; a name may appear once."""
+    out: dict[str, str] = {}
+    for item in items or ():
+        name, sep, value = item.partition("=")
+        if not sep or not name or not value:
+            raise ValueError(f"{what} expects NAME=VALUE, got {item!r}")
+        if name in out:
+            raise ValueError(f"{what}: {name} given twice")
+        out[name] = value
+    return out
+
+
+def base_sets(algos: dict[str, str], ppo_bases) -> list[tuple[str, dict[str, float]]]:
+    """(label, bases) to choose the tiers under. DQN alone has one base and no
+    label (the artifact names stay calibration/chosen.json ...). With PPO there
+    is one set per PPO base, labelled base_t0 / base_t1 when there are several."""
+    if "ppo" not in algos.values():
+        return [("", dict(DQN_BASE))]
+    ppo_bases = tuple(dict.fromkeys(ppo_bases))
+    if not ppo_bases:
+        raise ValueError("no PPO base temperature")
+    many = len(ppo_bases) > 1
+    return [(f"base_t{temperature_label(b)}" if many else "", {**DQN_BASE, "ppo": b}) for b in ppo_bases]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
                         help="name=uri of an ONNX model, e.g. stage2=models:/volley-agent/3 (repeatable)")
+    parser.add_argument("--model-algo", action="append", metavar="NAME=ALGO",
+                        help="dqn or ppo for a model whose run has no algo tag (must agree with the tag if both)")
+    parser.add_argument("--ppo-base", type=float, action="append", choices=PPO_BASES,
+                        help="knob-free temperature of PPO models: 0 (argmax) or 1 (trained distribution). "
+                        "Repeatable; default both, each with its own tiers. --deploy needs exactly one")
     parser.add_argument("--points", type=int, default=300, help="rallies per bot for each combination")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--deploy", action="store_true", help="publish the 4 tiers to the web app")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
+    parser.add_argument("--experiment", help="MLflow experiment of the calibration run (default: volley-dqn)")
     args = parser.parse_args(argv)
     if args.points <= 0:
         parser.error("--points must be positive")
+    try:
+        sources = parse_named(args.model, "--model")
+        algo_args = parse_named(args.model_algo, "--model-algo")
+    except ValueError as e:
+        parser.error(str(e))
+    unknown = sorted(set(algo_args) - set(sources))
+    if unknown:
+        parser.error(f"--model-algo names no --model: {', '.join(unknown)}")
 
     import mlflow
 
-    from .tracking import REGISTERED_MODEL, setup_mlflow
+    from .tracking import EXPERIMENT, REGISTERED_MODEL, setup_mlflow
 
-    setup_mlflow()
-    sources = dict(m.split("=", 1) for m in args.model)
+    setup_mlflow(args.experiment or EXPERIMENT)
     resolved, onnx_files, models = {}, {}, {}
     for name, uri in sources.items():
-        # The temperature grid is for DQN Q-values; PPO calibration is not implemented
-        # yet (docs/ppo-integration-plan.md 4). A run tagged ppo disagrees with "dqn".
+        # The run's algo tag decides the grid and the base; --model-algo must agree with it.
         try:
-            resolved[name] = resolve_model_source(uri, "dqn")
+            resolved[name] = resolve_model_source(uri, algo_args.get(name))
         except ValueError as e:
             parser.error(f"--model {name}: {e}")
+    algos = {name: r.algo for name, r in resolved.items()}
+    sets = base_sets(algos, args.ppo_base or PPO_BASES)
+    if args.deploy and len(sets) != 1:
+        parser.error("--deploy with a PPO model needs exactly one --ppo-base (0 or 1): the web app plays one")
+    for name in sources:
         onnx_files[name], model = _load_onnx(resolved[name].download_uri)
         models[name] = onnx_to_mlp(model)
 
     with mlflow.start_run(run_name="calibration"):
         mlflow.log_params({"points": args.points, **{f"model.{k}": v for k, v in sources.items()},
-                           **{f"target.{k}": v for k, v in TARGET_ELO.items()}})
-        trials, chosen = calibrate(models, args.points, workers=args.workers, on_trials=log_grid)
-        mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, "calibration/chosen.json")
-        for tier, t in chosen.items():
-            # The grid picks the setting; the shown Elo comes from a larger re-measurement.
-            # A copy, so two tiers that picked the same trial keep their own results.
-            chosen[tier] = t = replace(t)
-            grid_elo = t.elo
-            v = verify_elo(models[t.model], t.reaction_delay, t.temperature, args.points, workers=args.workers)
-            t.elo, t.valid, t.retries, t.capped_games = v.elo, v.valid, v.retries, v.capped_games
-            t.weak_points, t.weak_points_requested = v.weak_points, v.weak_points_requested
-            t.strong_points, t.strong_points_requested = v.strong_points, v.strong_points_requested
-            target = TARGET_ELO.get(tier, math.nan)
-            print(f"{tier:>8}: {t.model} delay={t.reaction_delay} temp={t.temperature} "
-                  f"elo={t.elo:.0f} (grid {grid_elo:.0f}, target {target:.0f})"
-                  + ("" if v.valid else f"  INVALID: weak {v.weak_points}/{v.weak_points_requested}, "
-                     f"strong {v.strong_points}/{v.strong_points_requested} rallies, "
-                     f"{v.capped_games} capped games, {v.retries} retries"))
-            metrics = {f"{tier}/grid_elo": grid_elo, f"{tier}/reaction_delay": t.reaction_delay,
-                       f"{tier}/temperature": t.temperature, f"{tier}/valid": float(v.valid),
-                       f"{tier}/retries": v.retries, f"{tier}/capped_games": v.capped_games,
-                       f"{tier}/bot_weak/points": v.weak_points,
-                       f"{tier}/bot_weak/points_requested": v.weak_points_requested,
-                       f"{tier}/bot_strong/points": v.strong_points,
-                       f"{tier}/bot_strong/points_requested": v.strong_points_requested}
-            if v.valid:
-                metrics[f"{tier}/elo"] = v.elo
-            mlflow.log_metrics(metrics)
-        mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, "calibration/chosen_verified.json")
+                           **{f"algo.{k}": v for k, v in algos.items()},
+                           **{f"target.{k}": v for k, v in TARGET_ELO.items()},
+                           "ppo_bases": ",".join(f"{b['ppo']:g}" for _, b in sets if "ppo" in b) or "none"})
+        trials = measure_grid(models, args.points, workers=args.workers, algos=algos)
+        log_grid(trials)
+        verified: dict[tuple[str, int, float], Verification] = {}  # one re-measurement per setting
+        results: dict[str, dict[str, Trial]] = {}
+        for label, bases in sets:
+            prefix = f"{label}/" if label else ""
+            try:
+                chosen = choose_tiers(trials, bases)
+            except ValueError as e:
+                if len(sets) == 1:
+                    raise
+                print(f"{label}: {e}")
+                mlflow.set_tag(f"{label}.error", str(e)[:250])
+                continue
+            mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, f"calibration/{prefix}chosen.json")
+            if label:
+                print(f"--- {label}: PPO base temperature {bases['ppo']:g} ---")
+            for tier, t in chosen.items():
+                # The grid picks the setting; the shown Elo comes from a larger re-measurement.
+                # A copy, so two tiers that picked the same trial keep their own results.
+                chosen[tier] = t = replace(t)
+                grid_elo = t.elo
+                key = (t.model, t.reaction_delay, t.temperature)
+                if key not in verified:
+                    verified[key] = verify_elo(models[t.model], t.reaction_delay, t.temperature, args.points,
+                                               workers=args.workers)
+                v = verified[key]
+                t.elo, t.valid, t.retries, t.capped_games = v.elo, v.valid, v.retries, v.capped_games
+                t.weak_points, t.weak_points_requested = v.weak_points, v.weak_points_requested
+                t.strong_points, t.strong_points_requested = v.strong_points, v.strong_points_requested
+                t.excluded_rallies = v.excluded_rallies
+                target = TARGET_ELO.get(tier, math.nan)
+                print(f"{tier:>8}: {t.model} ({t.algo}) delay={t.reaction_delay} temp={t.temperature} "
+                      f"elo={t.elo:.0f} (grid {grid_elo:.0f}, target {target:.0f})"
+                      + (f", {v.excluded_rallies} looping rallies left out" if v.excluded_rallies else "")
+                      + ("" if v.valid else f"  INVALID: weak {v.weak_points}/{v.weak_points_requested}, "
+                         f"strong {v.strong_points}/{v.strong_points_requested} rallies, "
+                         f"{v.capped_games} capped games, {v.retries} retries"))
+                metrics = {f"{tier}/grid_elo": grid_elo, f"{tier}/reaction_delay": t.reaction_delay,
+                           f"{tier}/temperature": t.temperature, f"{tier}/valid": float(v.valid),
+                           f"{tier}/retries": v.retries, f"{tier}/capped_games": v.capped_games,
+                           f"{tier}/excluded_rallies": v.excluded_rallies,
+                           f"{tier}/bot_weak/points": v.weak_points,
+                           f"{tier}/bot_weak/points_requested": v.weak_points_requested,
+                           f"{tier}/bot_strong/points": v.strong_points,
+                           f"{tier}/bot_strong/points_requested": v.strong_points_requested}
+                if v.valid:
+                    metrics[f"{tier}/elo"] = v.elo
+                mlflow.log_metrics({prefix + k: val for k, val in metrics.items()})
+            mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, f"calibration/{prefix}chosen_verified.json")
+            results[label] = chosen
+        if not results:
+            raise SystemExit("no PPO base gave a full set of tiers")
 
         if not args.deploy:
             return
+        (chosen,) = results.values()
         # Every version an alias will point to is settled and checked before a web file changes.
         versions = {}
         for t in chosen.values():
             if t.model not in versions:
                 versions[t.model] = _registry_version(resolved[t.model])
+        # Printed before anything changes, so a partly applied alias update can be finished by hand.
+        for tier, t in chosen.items():
+            print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
+                  f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
         deploy_tiers(chosen, sources, onnx_files, args.web_dir)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
             source, version = sources[t.model], versions[t.model]
             client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
             client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
-                {"reaction_delay": t.reaction_delay, "temperature": t.temperature, "elo": round(t.elo)}))
+                {"algo": t.algo, "reaction_delay": t.reaction_delay, "temperature": t.temperature,
+                 "elo": round(t.elo)}))
             print(f"deployed {tier}: {TIER_WEB[tier][1]} <- {source} (v{version})")
 
 
