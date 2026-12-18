@@ -321,6 +321,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--snapshot-freq", type=int, default=100_000, help="pool only")
     args = parser.parse_args(argv)
+    if args.eval_points <= 0:
+        parser.error("--eval-points must be positive")
     resolve_algo_args(parser, args)
     eval_temperatures = parse_temperatures(args.eval_temperatures)
     if args.select_temperature not in eval_temperatures:

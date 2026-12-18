@@ -10,7 +10,16 @@ from stable_baselines3.common.vec_env import DummyVecEnv
 from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE
 
 from volley_ml import evaluate
-from volley_ml.calibrate import Trial, choose_tiers, deploy_tiers, measure, pick, play_vs_bot, verify_elo
+from volley_ml.calibrate import (
+    Trial,
+    calibrate,
+    choose_tiers,
+    deploy_tiers,
+    measure,
+    pick,
+    play_vs_bot,
+    verify_elo,
+)
 from volley_ml.dqn import DoubleDQN
 from volley_ml.env import VolleyEnv
 from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult, evaluate_policy, play_points
@@ -47,8 +56,35 @@ def mlflow_tmp(tmp_path, monkeypatch):
 # --- play_points / evaluate_policy -------------------------------------------------
 
 
-def test_match_result_defaults_stay_complete():
-    assert MatchResult("bot-weak", 3, 2).complete
+def test_result_without_requested_rallies_is_not_complete():
+    assert not MatchResult("bot-weak", 0, 0, 0, 0).complete
+    assert not MatchResult("bot-weak", 3, 2).complete  # nothing requested
+    assert MatchResult("bot-weak", 3, 2, 5, 0).complete
+
+
+def test_zero_rallies_are_rejected_at_every_entry_point():
+    with pytest.raises(ValueError):
+        evaluate_policy(lambda s: idle, n_points=0)
+    with pytest.raises(ValueError):
+        measure("m", random_layers(), 0, 0.0, n_points=0, seed=1)
+    with pytest.raises(ValueError):
+        verify_elo(random_layers(), 0, 0.0, n_points=0, seeds=(1,), workers=1)
+    with pytest.raises(ValueError):
+        calibrate({"a": random_layers()}, n_points=0, workers=1, delays=(0,), temperatures=(0.0,))
+    assert not play_points(idle, RuleBotOpponent(BOT_WEAK), n_points=0).complete
+
+
+@pytest.mark.parametrize("module, argv", [("train", ["--eval-points", "0"]), ("calibrate", ["--model", "a=x", "--points", "0"]),
+                                          ("evaluate", ["m.zip", "--points", "0"])])
+def test_cli_rejects_zero_rallies(module, argv, monkeypatch, capsys):
+    import importlib
+    import sys
+
+    mod = importlib.import_module(f"volley_ml.{module}")
+    monkeypatch.setattr(sys, "argv", ["prog", *argv])
+    with pytest.raises(SystemExit):
+        mod.main()
+    assert "must be positive" in capsys.readouterr().err
 
 
 def test_play_points_reports_an_exhausted_budget():
@@ -147,7 +183,27 @@ def test_verify_elo_is_invalid_when_games_are_capped():
 def test_verify_elo_valid_run():
     v = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
     assert v.valid and v.retries == 0 and v.capped_games == 0
-    assert v.points == v.points_requested == 16
+    assert v.weak_points == v.weak_points_requested == 8
+    assert v.strong_points == v.strong_points_requested == 8
+
+
+def test_trial_and_verification_keep_per_bot_counts():
+    t = measure("m", random_layers(), 0, 0.0, n_points=20, seed=1, max_frames_per_game=300)
+    assert (t.weak_points_requested, t.strong_points_requested) == (20, 20)
+    assert t.weak_points < 20 and t.strong_points < 20
+    v = verify_elo(random_layers(2), 0, 0.0, n_points=20, seeds=(1, 2), workers=1, max_frames_per_game=300)
+    assert (v.weak_points_requested, v.strong_points_requested) == (40, 40)
+    assert v.weak_points < 40 and v.strong_points < 40
+
+
+def test_grid_is_handed_over_before_choosing_fails():
+    recorded = []
+    with pytest.raises(ValueError, match="no valid trial"):
+        calibrate({"a": random_layers()}, n_points=20, workers=1, delays=(0,), temperatures=(0.0,),
+                  max_frames_per_game=300, on_trials=recorded.append)
+    assert len(recorded) == 1 and len(recorded[0]) == 1
+    t = recorded[0][0]
+    assert not t.valid and t.retries == 2 and t.weak_points_requested == 20
 
 
 def test_deploy_refuses_before_touching_the_web_app(tmp_path):
@@ -160,6 +216,17 @@ def test_deploy_refuses_before_touching_the_web_app(tmp_path):
         "champion": Trial("m", 0, 0.0, 0, 0, math.nan, valid=False),
     }
     with pytest.raises(ValueError, match="champion"):
+        deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web)
+    assert (web / "old.bin").exists() and (web / "manifest.json").exists()
+
+
+def test_deploy_refuses_a_valid_flag_without_finite_elo(tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "manifest.json").write_text(json.dumps({"models": []}), encoding="utf-8")
+    (web / "old.bin").write_bytes(b"x")
+    chosen = {"easy": Trial("m", 4, 0.0, 0.5, 0.5, math.nan, valid=True)}
+    with pytest.raises(ValueError, match="easy"):
         deploy_tiers(chosen, {"m": "runs:/x/onnx"}, {}, web)
     assert (web / "old.bin").exists() and (web / "manifest.json").exists()
 

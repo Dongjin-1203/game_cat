@@ -53,7 +53,9 @@ class MatchResult:
 
     @property
     def complete(self) -> bool:
-        return self.points >= self.points_requested and self.capped_games == 0
+        """Every requested rally decided. A result that asked for no rally is
+        never complete: it carries no information and must not count as valid."""
+        return self.points_requested > 0 and self.points >= self.points_requested and self.capped_games == 0
 
 
 def play_points(
@@ -117,6 +119,12 @@ def elo_from_results(results: list[MatchResult], anchors: dict[str, float] = ANC
     return (lo + hi) / 2
 
 
+def check_points(n_points: int) -> None:
+    """Rallies requested per bot must be positive: 0 would give no result to judge."""
+    if n_points <= 0:
+        raise ValueError(f"rallies per bot must be positive, got {n_points}")
+
+
 def evaluate_policy(
     make_policy: Callable[[int], Policy],
     n_points: int = 60,
@@ -133,6 +141,7 @@ def evaluate_policy(
     after retries (`{prefix}/retries`). An invalid evaluation logs only its
     completion counts: no point share and no Elo.
     """
+    check_points(n_points)
     for attempt in range(max_retries + 1):
         s = seed + attempt * RETRY_SEED_STEP
         policy = make_policy(s)
@@ -198,6 +207,8 @@ def main() -> None:
     parser.add_argument("--anchor-gap", action="store_true", help="measure bot-strong vs bot-weak instead")
     args = parser.parse_args()
 
+    if args.points <= 0:
+        parser.error("--points must be positive")
     if args.anchor_gap:
         print(f"bot-strong - bot-weak per-point Elo gap: {measure_anchor_gap(args.points):.0f}")
         return

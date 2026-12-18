@@ -26,8 +26,9 @@ import argparse
 import itertools
 import json
 import math
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +46,7 @@ from volley_core import (
 from volley_core import constants as C
 
 from .env import FRAME_SKIP
-from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, elo_from_results
+from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
 from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp
 from .policies import choose_action
 
@@ -152,23 +153,31 @@ class Trial:
     # False when some requested rally was never decided, even after retries.
     valid: bool = True
     retries: int = 0
-    capped_games: int = 0
+    capped_games: int = 0  # over all attempts
+    # Decided / requested rallies per bot in the last attempt.
+    weak_points: int = 0
+    weak_points_requested: int = 0
+    strong_points: int = 0
+    strong_points_requested: int = 0
 
 
 def measure(model: str, layers: Layers, reaction_delay: int, temperature: float, n_points: int,
             seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Trial:
     # The same seed for every combination (common random numbers) makes their
     # differences less noisy than their absolute values.
+    check_points(n_points)
     capped = 0
     for attempt in range(MAX_EVAL_RETRIES + 1):
         s = seed + attempt * RETRY_SEED_STEP
         weak = play_vs_bot(layers, temperature, reaction_delay, BOT_WEAK, n_points, s, max_frames_per_game)
         strong = play_vs_bot(layers, temperature, reaction_delay, BOT_STRONG, n_points, s + 1, max_frames_per_game)
         capped += weak.capped_games + strong.capped_games
-        if weak.complete and strong.complete:
-            elo = elo_from_results([weak, strong])
-            return Trial(model, reaction_delay, temperature, weak.share, strong.share, elo, True, attempt, capped)
-    return Trial(model, reaction_delay, temperature, weak.share, strong.share, math.nan, False, attempt, capped)
+        valid = weak.complete and strong.complete
+        if valid:
+            break
+    return Trial(model, reaction_delay, temperature, weak.share, strong.share,
+                 elo_from_results([weak, strong]) if valid else math.nan, valid, attempt, capped,
+                 weak.points, weak.points_requested, strong.points, strong.points_requested)
 
 
 def _measure_task(args) -> Trial:
@@ -188,8 +197,11 @@ class Verification:
     valid: bool
     retries: int
     capped_games: int  # over all attempts
-    points: int  # decided rallies of the last attempt, both bots
-    points_requested: int
+    # Decided / requested rallies per bot in the last attempt, summed over seeds.
+    weak_points: int
+    weak_points_requested: int
+    strong_points: int
+    strong_points_requested: int
 
 
 def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points: int,
@@ -198,6 +210,7 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
     """Re-measures one setting over many seeds (games within a seed are
     correlated, so one 300-point sample can be off by ~50 Elo near steep knobs).
     Invalid if any seed against either bot leaves a rally undecided after the retries."""
+    check_points(n_points)
     capped = 0
     for attempt in range(MAX_EVAL_RETRIES + 1):
         shift = attempt * RETRY_SEED_STEP
@@ -206,15 +219,15 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
         with ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_play_task, tasks))
         capped += sum(r.capped_games for r in results)
-        points = sum(r.points for r in results)
-        requested = sum(r.points_requested for r in results)
-        if all(r.complete for r in results):
-            pooled = []
-            for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
-                rs = [r for r, t in zip(results, tasks) if t[3] == level]
-                pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs)))
-            return Verification(elo_from_results(pooled), True, attempt, capped, points, requested)
-    return Verification(math.nan, False, attempt, capped, points, requested)
+        valid = all(r.complete for r in results)
+        if valid:
+            break
+    counts, pooled = [], []
+    for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
+        rs = [r for r, t in zip(results, tasks) if t[3] == level]
+        counts += [sum(r.points for r in rs), sum(r.points_requested for r in rs)]
+        pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs)))
+    return Verification(elo_from_results(pooled) if valid else math.nan, valid, attempt, capped, *counts)
 
 
 def pick(trials: list[Trial], target: float, tolerance: float = TOLERANCE) -> Trial:
@@ -229,13 +242,19 @@ def pick(trials: list[Trial], target: float, tolerance: float = TOLERANCE) -> Tr
 
 
 def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, workers: int | None = None,
-              delays=DELAYS, temperatures=TEMPERATURES) -> tuple[list[Trial], dict[str, Trial]]:
+              delays=DELAYS, temperatures=TEMPERATURES, max_frames_per_game: int = MAX_FRAMES_PER_GAME,
+              on_trials: Callable[[list[Trial]], None] | None = None) -> tuple[list[Trial], dict[str, Trial]]:
+    """Measures the whole grid, hands it to `on_trials` (to record it), then
+    chooses the tiers. The grid is recorded even when no tier can be chosen."""
+    check_points(n_points)
     tasks = [
-        (name, layers, d, t, n_points, seed)
+        (name, layers, d, t, n_points, seed, max_frames_per_game)
         for (name, layers), d, t in itertools.product(models.items(), delays, temperatures)
     ]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         trials = list(pool.map(_measure_task, tasks))
+    if on_trials is not None:
+        on_trials(trials)
     return trials, choose_tiers(trials)
 
 
@@ -259,7 +278,7 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
                  web_dir: Path) -> None:
     """Replaces the web app's model set with the chosen tiers. Refuses before
     deleting anything if a tier's verification is invalid."""
-    invalid = [tier for tier, t in chosen.items() if not t.valid]
+    invalid = [tier for tier, t in chosen.items() if not (t.valid and math.isfinite(t.elo))]
     if invalid:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
     # The tier set replaces whatever the web app listed before.
@@ -270,6 +289,21 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
         model_id, display = TIER_WEB[tier]
         deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], web_dir,
                       t.temperature, t.reaction_delay)
+
+
+def log_grid(trials: list[Trial]) -> None:
+    """Records every grid trial (per-bot completion counts included) in the active MLflow run."""
+    import mlflow
+
+    mlflow.log_dict({"trials": [asdict(t) for t in trials]}, "calibration/trials.json")
+    mlflow.log_metrics({"grid/invalid_trials": sum(not t.valid for t in trials),
+                        "grid/capped_games": sum(t.capped_games for t in trials)})
+    for t in sorted(trials, key=lambda t: (t.model, t.reaction_delay, t.temperature)):
+        print(f"{t.model:>8} delay={t.reaction_delay:>2} temp={t.temperature:.2f}  "
+              f"weak={t.weak_share:.2f} strong={t.strong_share:.2f} elo={t.elo:6.0f}"
+              + ("" if t.valid else f"  INVALID: weak {t.weak_points}/{t.weak_points_requested}, "
+                 f"strong {t.strong_points}/{t.strong_points_requested} rallies, {t.retries} retries"))
+    print()
 
 
 def _load_onnx(uri: str):
@@ -307,6 +341,8 @@ def main() -> None:
     parser.add_argument("--deploy", action="store_true", help="publish the 4 tiers to the web app")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
     args = parser.parse_args()
+    if args.points <= 0:
+        parser.error("--points must be positive")
 
     import mlflow
 
@@ -322,31 +358,30 @@ def main() -> None:
     with mlflow.start_run(run_name="calibration"):
         mlflow.log_params({"points": args.points, **{f"model.{k}": v for k, v in sources.items()},
                            **{f"target.{k}": v for k, v in TARGET_ELO.items()}})
-        trials, chosen = calibrate(models, args.points, workers=args.workers)
-        mlflow.log_dict({"trials": [asdict(t) for t in trials]}, "calibration/trials.json")
+        trials, chosen = calibrate(models, args.points, workers=args.workers, on_trials=log_grid)
         mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, "calibration/chosen.json")
-        invalid = [t for t in trials if not t.valid]
-        mlflow.log_metrics({"grid/invalid_trials": len(invalid),
-                            "grid/capped_games": sum(t.capped_games for t in trials)})
-        for t in sorted(trials, key=lambda t: (t.model, t.reaction_delay, t.temperature)):
-            print(f"{t.model:>8} delay={t.reaction_delay:>2} temp={t.temperature:.2f}  "
-                  f"weak={t.weak_share:.2f} strong={t.strong_share:.2f} elo={t.elo:6.0f}"
-                  + ("" if t.valid else "  INVALID (rallies left undecided)"))
-        print()
         for tier, t in chosen.items():
             # The grid picks the setting; the shown Elo comes from a larger re-measurement.
+            # A copy, so two tiers that picked the same trial keep their own results.
+            chosen[tier] = t = replace(t)
             grid_elo = t.elo
             v = verify_elo(models[t.model], t.reaction_delay, t.temperature, args.points, workers=args.workers)
             t.elo, t.valid, t.retries, t.capped_games = v.elo, v.valid, v.retries, v.capped_games
+            t.weak_points, t.weak_points_requested = v.weak_points, v.weak_points_requested
+            t.strong_points, t.strong_points_requested = v.strong_points, v.strong_points_requested
             target = TARGET_ELO.get(tier, math.nan)
             print(f"{tier:>8}: {t.model} delay={t.reaction_delay} temp={t.temperature} "
                   f"elo={t.elo:.0f} (grid {grid_elo:.0f}, target {target:.0f})"
-                  + ("" if v.valid else f"  INVALID: {v.points}/{v.points_requested} rallies, "
+                  + ("" if v.valid else f"  INVALID: weak {v.weak_points}/{v.weak_points_requested}, "
+                     f"strong {v.strong_points}/{v.strong_points_requested} rallies, "
                      f"{v.capped_games} capped games, {v.retries} retries"))
             metrics = {f"{tier}/grid_elo": grid_elo, f"{tier}/reaction_delay": t.reaction_delay,
                        f"{tier}/temperature": t.temperature, f"{tier}/valid": float(v.valid),
                        f"{tier}/retries": v.retries, f"{tier}/capped_games": v.capped_games,
-                       f"{tier}/points": v.points, f"{tier}/points_requested": v.points_requested}
+                       f"{tier}/bot_weak/points": v.weak_points,
+                       f"{tier}/bot_weak/points_requested": v.weak_points_requested,
+                       f"{tier}/bot_strong/points": v.strong_points,
+                       f"{tier}/bot_strong/points_requested": v.strong_points_requested}
             if v.valid:
                 metrics[f"{tier}/elo"] = v.elo
             mlflow.log_metrics(metrics)

@@ -91,11 +91,12 @@ def test_sampling_uses_only_its_own_generator():
     np.random.seed(1)
     random.seed(1)
     torch.manual_seed(1)
-    before = (np.random.get_state()[1].copy(), random.getstate(), torch.get_rng_state().clone())
+    before = (np.random.get_state(legacy=False), random.getstate(), torch.get_rng_state().clone())
     policy = make_policy(net, 1.0, seed=5)
     actions = [policy(np.zeros(OBS_SIZE, dtype=np.float32)) for _ in range(200)]
     assert len(set(actions)) > 1
-    assert (np.random.get_state()[1] == before[0]).all()
+    # The whole state (key, position, cached gaussian), not only the key vector.
+    np.testing.assert_equal(np.random.get_state(legacy=False), before[0])
     assert random.getstate() == before[1]
     assert torch.equal(torch.get_rng_state(), before[2])
     again = make_policy(net, 1.0, seed=5)

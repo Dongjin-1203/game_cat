@@ -28,8 +28,8 @@
 | 규칙 | 구현 |
 |---|---|
 | 1. 반드시 돌아오기 | `play_vs_bot()`은 경기 하나가 `max_frames_per_game`(기본 10분)에 걸리면 다음 경기로 넘어가지 않고 바로 돌아온다. 호출 전체 프레임 한도(요청 랠리 × 경기당 상한)도 둔다. `play_points()`는 결정 한도가 다 되면 상한 1로 표시한다 |
-| 2. 기록 | `MatchResult`에 `points_requested`, `capped_games`, `complete`. MLflow에 `eval/bot_*/points_requested`, `.../capped_games`, `eval/valid`, `eval/retries`. 보정은 `trials.json`의 `valid`/`retries`/`capped_games`, 단계별 `{tier}/valid`, `/retries`, `/capped_games`, `/points`, `/points_requested`, `grid/invalid_trials` |
-| 3. 무효 판정 | 한 봇이라도 덜 끝났거나 상한 경기가 있으면 무효. 학습 평가는 Elo와 점유율을 기록하지 않고 `best.zip`을 바꾸지 않는다. `measure()`는 `Trial.valid=False`, `pick()`과 챔피언 후보는 유효한 것만 쓰고 후보가 없으면 오류. `verify_elo()`가 무효인 단계가 있으면 `--deploy`는 파일을 지우기 전에 멈추고 레지스트리 별칭도 바꾸지 않는다(`deploy_tiers()`) |
+| 2. 기록 | `MatchResult`에 `points_requested`, `capped_games`, `complete`. MLflow에 `eval/bot_*/points_requested`, `.../capped_games`, `eval/valid`, `eval/retries`. 보정은 마지막 시도의 봇별 완료·요청 랠리 수와 재시도 횟수를 그리드(`trials.json`의 `weak_points`, `weak_points_requested`, `strong_*`, `valid`, `retries`, `capped_games`)와 최종 검증(단계별 `{tier}/bot_weak/points`, `.../points_requested`, `{tier}/bot_strong/...`, `/valid`, `/retries`, `/capped_games`) 모두에 남긴다. 그리드는 단계를 고르기 전에 기록하므로, 고를 후보가 없어 오류로 끝나도 `trials.json`과 `grid/invalid_trials`, `grid/capped_games`가 남는다 |
+| 3. 무효 판정 | 한 봇이라도 덜 끝났거나 상한 경기가 있으면 무효. 요청 랠리가 0인 결과도 완료로 보지 않고, 평가·학습·보정 진입점은 0 이하의 랠리 수를 오류로 거부한다(`--eval-points`, `--points`). 학습 평가는 Elo와 점유율을 기록하지 않고 `best.zip`을 바꾸지 않는다. `measure()`는 `Trial.valid=False`, `pick()`과 챔피언 후보는 유효한 것만 쓰고 후보가 없으면 오류. `verify_elo()`가 무효이거나 Elo가 유한한 값이 아닌 단계가 있으면 `--deploy`는 파일을 지우기 전에 멈추고 레지스트리 별칭도 바꾸지 않는다(`deploy_tiers()`) |
 | 4. 재평가 | 시드를 1,000,000씩 옮겨 같은 랠리 수로 최대 2번 다시 잰다(`MAX_EVAL_RETRIES`, `RETRY_SEED_STEP`). 학습 평가, `measure()`, `verify_elo()` 모두 같은 규칙 |
 | 6. 유효 평가가 없는 학습 | `best.zip`, ONNX, 등록을 건너뛰고 `sb3/last.zip`과 태그 `best=none`을 남긴다(`finish_run()`) |
 
