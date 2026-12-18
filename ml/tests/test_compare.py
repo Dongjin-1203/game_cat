@@ -344,3 +344,134 @@ def test_match_cli_records_one_match_per_temperature(mlflow_tmp, monkeypatch, tm
     assert [r["temperature"] for r in results] == [0.0, 1.0]  # PPO default: both
     assert run.data.params["challenger_algo"] == "ppo"
     assert "t1/win_rate" in run.data.metrics
+
+
+# --- champion replacement gate and registration order (PR #6 review) -------------------
+
+
+def web_with_champion(tmp_path):
+    """A web dir holding the four tiers, the champion a fixed tiny DQN."""
+    web = tmp_path / "web"
+    for i, tier in enumerate(TIERS):
+        torch.manual_seed(100 + i)
+        net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+        model_id, display = cal.TIER_WEB[tier]
+        deploy_to_web(export_onnx(net, tmp_path / f"old-{tier}.onnx"), model_id, display, tier, 1000.0 + i,
+                      "old", web, algo="dqn")
+    return web
+
+
+def snapshot(web):
+    return {f.name: f.read_bytes() for f in sorted(web.iterdir())}
+
+
+def fake_gate(monkeypatch, web, candidate_elo, valid=True):
+    """One knob-free trial per model; verify_elo gives the current champion 1700 and
+    anything else `candidate_elo` (invalid when `valid` is False)."""
+    from volley_ml.export import layers_sha256
+
+    incumbent = layers_sha256(read_web_model("volley-champion", web)[0])
+
+    def grid(models, n_points, workers=None, algos=None):
+        return [Trial(n, 0, 0.0, 0.5, 0.5, 1000.0, algo=(algos or {}).get(n, "dqn")) for n in models]
+
+    def verify(layers, delay, temperature, n_points, **kwargs):
+        if layers_sha256(layers) == incumbent:
+            return cal.Verification(1700.0, True, 0, 0, 4, 4, 4, 4)
+        return cal.Verification(candidate_elo if valid else math.nan, valid, 2 * (not valid), 0, 4, 4, 4, 4)
+
+    monkeypatch.setattr(cal, "measure_grid", grid)
+    monkeypatch.setattr(cal, "verify_elo", verify)
+
+
+def play_match(monkeypatch, uri, web, outcome=lambda g: 1):
+    """A real volley-match record (scripted games) of `uri` against the web champion; its run id."""
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(compare, "play_game", lambda a, b, seed, game, max_frames: outcome(game))
+    compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
+                        "--run-name", "match"])
+    return mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'match'",
+                              output_format="list")[0].info.run_id
+
+
+def no_versions():
+    return not mlflow.MlflowClient().search_model_versions("name='volley-agent'")
+
+
+def test_deploy_keeps_the_current_champion_without_a_match(mlflow_tmp, monkeypatch, tmp_path):
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    web = web_with_champion(tmp_path)
+    before = snapshot(web)
+    old_entry = read_web_model("volley-champion", web)[1]
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    fake_gate(monkeypatch, web, 1800.0)
+    cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    after = snapshot(web)
+    assert after["volley-champion.bin"] == before["volley-champion.bin"]
+    assert read_web_model("volley-champion", web)[1] == old_entry
+    assert after["volley-easy.bin"] != before["volley-easy.bin"]
+    client = mlflow.MlflowClient()
+    assert client.get_model_version_by_alias(REGISTERED_MODEL, "easy")
+    with pytest.raises(mlflow.exceptions.MlflowException):
+        client.get_model_version_by_alias(REGISTERED_MODEL, "champion")
+
+
+def test_deploy_replaces_the_champion_after_a_higher_elo_and_a_won_match(mlflow_tmp, monkeypatch, tmp_path):
+    from volley_ml.export import layers_sha256
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    web = web_with_champion(tmp_path)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    match = play_match(monkeypatch, uri, web)
+    fake_gate(monkeypatch, web, 1800.0)
+    cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--champion-match", match])
+    candidate = load_model_spec("c", uri)
+    assert layers_sha256(read_web_model("volley-champion", web)[0]) == layers_sha256(candidate.layers)
+    assert mlflow.MlflowClient().get_model_version_by_alias(REGISTERED_MODEL, "champion")
+
+
+@pytest.mark.parametrize("case", ["capped", "below_55", "lower_elo", "other_challenger", "too_few_games"])
+def test_champion_stays_and_nothing_registers_unless_both_conditions_hold(mlflow_tmp, monkeypatch, tmp_path, case):
+    web = web_with_champion(tmp_path)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    outcome = {"capped": lambda g: CAPPED if g % 10 == 0 else 1,  # 40 of 400 capped, every attempt
+               "below_55": lambda g: int(g % 2 == 0)}.get(case, lambda g: 1)
+    played_by = log_onnx_run(mlflow_tmp, "dqn") if case == "other_challenger" else uri
+    match = play_match(monkeypatch, played_by, web, outcome)
+    if case == "too_few_games":
+        compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
+                            "--run-name", "short", "--games", "100"])
+        match = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'short'",
+                                   output_format="list")[0].info.run_id
+    fake_gate(monkeypatch, web, 1600.0 if case == "lower_elo" else 1800.0)
+    before = snapshot(web)
+    with pytest.raises(ValueError):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web),
+                  "--champion-match", match])
+    assert snapshot(web) == before
+    assert no_versions()
+
+
+def test_invalid_verification_registers_nothing(mlflow_tmp, monkeypatch, tmp_path):
+    web = web_with_champion(tmp_path)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    fake_gate(monkeypatch, web, 1800.0, valid=False)
+    before = snapshot(web)
+    with pytest.raises(ValueError, match="invalid verification"):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    assert snapshot(web) == before
+    assert no_versions()
+
+
+def test_invalid_verification_registers_nothing_on_a_first_deploy(mlflow_tmp, monkeypatch, tmp_path):
+    web = tmp_path / "empty-web"
+    web.mkdir()
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    monkeypatch.setattr(cal, "measure_grid", lambda models, n, workers=None, algos=None: [
+        Trial(m, 0, 0.0, 0.5, 0.5, 1000.0) for m in models])
+    monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(math.nan, False, 2, 3, 1, 4, 4, 4))
+    with pytest.raises(ValueError, match="invalid verification"):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    assert not list(web.iterdir())
+    assert no_versions()

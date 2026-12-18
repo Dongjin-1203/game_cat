@@ -206,6 +206,18 @@ def read_web_model(model_id: str, web_dir: Path = WEB_MODELS_DIR) -> tuple[list[
     return layers, entry
 
 
+def layers_sha256(layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
+    """Fingerprint of a model's weights in the web .bin layout (the sha256 of the
+    .bin file deploy_to_web() writes), to tell which model a match was played by."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for w, b in layers:
+        h.update(np.asarray(w, dtype="<f4").tobytes(order="C"))
+        h.update(np.asarray(b, dtype="<f4").tobytes())
+    return h.hexdigest()
+
+
 # Values the training run's `algo` tag has had. Runs before PPO tagged Double DQN as "double-dqn".
 TAG_ALGO = {"dqn": "dqn", "double-dqn": "dqn", "ppo": "ppo"}
 

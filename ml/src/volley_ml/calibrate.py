@@ -60,7 +60,16 @@ from volley_core import constants as C
 
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
-from .export import WEB_MODELS_DIR, ModelSource, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
+from .export import (
+    WEB_MODELS_DIR,
+    ModelSource,
+    deploy_to_web,
+    layers_sha256,
+    mlp_forward,
+    onnx_to_mlp,
+    read_web_model,
+    resolve_model_source,
+)
 from .policies import choose_action, temperature_label
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
@@ -96,6 +105,10 @@ MAX_FRAMES_PER_GAME = 60 * 60 * 10
 # Share of the requested rallies that may be left out because their game hit
 # MAX_FRAMES_PER_GAME (same 5% as the champion match, docs/ppo-integration-plan.md 5-1).
 MAX_CAPPED_SHARE = 0.05
+# Champion replacement (docs/design.md 4-2): a higher verified Elo than the current
+# champion AND at least this share of CHAMPION_GAMES won against it (volley-match).
+CHAMPION_GAMES = 400
+CHAMPION_WIN_RATE = 0.55
 
 
 def capped_allowance(n_units: int, share: float = MAX_CAPPED_SHARE) -> int:
@@ -364,15 +377,28 @@ def choose_tiers(trials: list[Trial], bases: dict[str, float] = DQN_BASE) -> dic
     return chosen
 
 
-def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
-                 web_dir: Path) -> None:
-    """Replaces the web app's model set with the chosen tiers, all or nothing.
-    Refuses before touching anything if a tier's verification is invalid; every
-    tier is converted and checked in a staging folder before an old file moves,
-    and a failed move puts the old set back (_swap_in)."""
+def check_valid(chosen: dict[str, Trial]) -> None:
+    """Every tier to publish needs a valid verification with a finite Elo."""
     invalid = [tier for tier, t in chosen.items() if not (t.valid and math.isfinite(t.elo))]
     if invalid:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
+
+
+def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
+                 web_dir: Path, keep_champion: bool = False) -> None:
+    """Replaces the web app's model set with the chosen tiers, all or nothing.
+    With `keep_champion` the current champion (its .bin and manifest entry) is
+    carried over unchanged and `chosen` must not hold a champion tier.
+    Refuses before touching anything if a tier's verification is invalid; every
+    tier is converted and checked in a staging folder before an old file moves,
+    and a failed move puts the old set back (_swap_in)."""
+    check_valid(chosen)
+    champion_id = TIER_WEB["champion"][0]
+    kept_entry = None
+    if keep_champion:
+        if "champion" in chosen:
+            raise ValueError("keep_champion with a new champion tier")
+        _, kept_entry = read_web_model(champion_id, web_dir)
     web_dir.parent.mkdir(parents=True, exist_ok=True)
     # Next to web_dir, so the files are moved within one file system.
     with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
@@ -381,6 +407,12 @@ def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: 
             model_id, display = TIER_WEB[tier]
             deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
                           t.temperature, t.reaction_delay, algo=t.algo)
+        if kept_entry is not None:
+            shutil.copy2(web_dir / f"{champion_id}.bin", staging / f"{champion_id}.bin")
+            manifest_path = staging / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["models"].append(kept_entry)
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         # The tier set replaces whatever the web app listed before.
         _swap_in(staging, web_dir)
 
@@ -521,6 +553,56 @@ def base_sets(algos: dict[str, str], ppo_bases) -> list[tuple[str, dict[str, flo
     return [(f"base_t{temperature_label(b)}" if many else "", {**DQN_BASE, "ppo": b}) for b in ppo_bases]
 
 
+def current_champion(web_dir: Path):
+    """(layers, manifest entry) of the champion the web app plays now, or None."""
+    champion_id = TIER_WEB["champion"][0]
+    manifest = web_dir / "manifest.json"
+    if not manifest.exists() or not (web_dir / f"{champion_id}.bin").exists():
+        return None
+    try:
+        return read_web_model(champion_id, web_dir)
+    except ValueError:
+        return None
+
+
+def check_champion_match(run_id: str, candidate: Trial, candidate_layers: Layers, incumbent_layers: Layers,
+                         incumbent_entry: dict) -> dict:
+    """The volley-match record (MLflow run `run_id`) that allows `candidate` to
+    replace the current champion: played by this very model (weights) at the
+    candidate's temperature and delay, against the current champion's weights
+    and knobs, over CHAMPION_GAMES games, valid, and won at CHAMPION_WIN_RATE.
+    Raises ValueError otherwise."""
+    import mlflow
+
+    run = mlflow.get_run(run_id)
+    p = run.data.params
+    checks = [
+        (p.get("challenger_sha256") == layers_sha256(candidate_layers), "was not played by the champion candidate"),
+        (p.get("champion_sha256") == layers_sha256(incumbent_layers), "was not played against the current champion"),
+        (p.get("champion_temperature") is not None
+         and float(p["champion_temperature"]) == float(incumbent_entry["temperature"])
+         and int(p.get("champion_reaction_delay", -1)) == int(incumbent_entry["reactionDelay"]),
+         "used other knobs for the current champion"),
+        (int(p.get("challenger_reaction_delay", -1)) == candidate.reaction_delay,
+         "used another reaction delay for the candidate"),
+    ]
+    for ok, problem in checks:
+        if not ok:
+            raise ValueError(f"champion match {run_id} {problem}")
+    results = json.loads(mlflow.artifacts.load_text(f"runs:/{run_id}/match/results.json"))["results"]
+    rows = [r for r in results if float(r["temperature"]) == candidate.temperature]
+    if not rows:
+        raise ValueError(f"champion match {run_id} has no match at temperature {candidate.temperature:g}")
+    r = rows[0]
+    if r["games"] < CHAMPION_GAMES:
+        raise ValueError(f"champion match {run_id}: {r['games']} games, {CHAMPION_GAMES} needed")
+    if not r["valid"]:
+        raise ValueError(f"champion match {run_id} is invalid ({r['capped']} of {r['games']} games capped)")
+    if not r["win_rate"] >= CHAMPION_WIN_RATE:
+        raise ValueError(f"champion match {run_id}: win rate {r['win_rate']:.3f} < {CHAMPION_WIN_RATE}")
+    return r
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
@@ -534,6 +616,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--workers", type=int)
     parser.add_argument("--deploy", action="store_true", help="publish the 4 tiers to the web app")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
+    parser.add_argument("--champion-match", metavar="RUN_ID",
+                        help="MLflow run of a volley-match the champion candidate won against the current "
+                        "champion. Without it --deploy keeps the current champion")
     parser.add_argument("--experiment", help="MLflow experiment of the calibration run (default: volley-dqn)")
     args = parser.parse_args(argv)
     if args.points <= 0:
@@ -629,6 +714,34 @@ def main(argv: list[str] | None = None) -> None:
         if not args.deploy:
             return
         (chosen,) = results.values()
+        chosen = dict(chosen)
+        # The champion is replaced only with a higher verified Elo AND a won champion match
+        # (docs/design.md 4-2); otherwise the current one stays, file, entry and alias.
+        incumbent = current_champion(args.web_dir)
+        keep_champion = False
+        if incumbent is None:
+            if args.champion_match:
+                raise ValueError("--champion-match given but the web app has no current champion")
+        elif not args.champion_match:
+            print("keeping the current champion: no --champion-match (docs/design.md 4-2)")
+            keep_champion = True
+            del chosen["champion"]
+        else:
+            candidate = chosen["champion"]
+            check_valid({"champion": candidate})
+            inc_layers, inc_entry = incumbent
+            inc = verify_elo(inc_layers, int(inc_entry["reactionDelay"]), float(inc_entry["temperature"]),
+                             args.points, workers=args.workers)
+            if not inc.valid:
+                raise ValueError("the current champion's verification is invalid: cannot compare Elo")
+            if not candidate.elo > inc.elo:
+                raise ValueError(f"champion candidate Elo {candidate.elo:.0f} is not above the current "
+                                 f"champion's {inc.elo:.0f}")
+            r = check_champion_match(args.champion_match, candidate, models[candidate.model], inc_layers, inc_entry)
+            print(f"champion replaced: Elo {candidate.elo:.0f} > {inc.elo:.0f}, match {r['wins']}-{r['losses']} "
+                  f"({r['win_rate']:.3f})")
+        # Nothing is registered for a tier that cannot be published.
+        check_valid(chosen)
         # Every version an alias will point to is settled and checked before a web file changes.
         versions = {}
         for t in chosen.values():
@@ -638,7 +751,7 @@ def main(argv: list[str] | None = None) -> None:
         for tier, t in chosen.items():
             print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
                   f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
-        deploy_tiers(chosen, sources, onnx_files, args.web_dir)
+        deploy_tiers(chosen, sources, onnx_files, args.web_dir, keep_champion=keep_champion)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
             source, version = sources[t.model], versions[t.model]

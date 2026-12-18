@@ -34,6 +34,8 @@ import numpy as np
 from volley_core import init, is_terminal, step, winner
 
 from .calibrate import (
+    CHAMPION_GAMES,
+    CHAMPION_WIN_RATE,
     MAX_CAPPED_SHARE,
     MAX_FRAMES_PER_GAME,
     Layers,
@@ -44,14 +46,12 @@ from .calibrate import (
     verify_elo,
 )
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP
-from .export import WEB_MODELS_DIR, onnx_to_mlp, read_web_model, resolve_model_source
+from .export import WEB_MODELS_DIR, layers_sha256, onnx_to_mlp, read_web_model, resolve_model_source
 from .policies import ALGOS, check_algo, check_temperature, temperature_label
 
 # The temperatures a model is measured at when none are given. A deployed PPO may
 # act by argmax or by its trained distribution (undecided), so both are measured.
 DEFAULT_TEMPERATURES = {"dqn": (0.0,), "ppo": (0.0, 1.0)}
-CHAMPION_GAMES = 400
-CHAMPION_WIN_RATE = 0.55
 MATCH_SEED = 4_000
 EXPERIMENT = "volley-compare"
 
@@ -308,7 +308,11 @@ def match_main(argv: list[str] | None = None) -> None:
         mlflow.log_params({"games": args.games, "seed": args.seed, "challenger": args.challenger,
                            "challenger_algo": challenger.algo, "champion": args.champion,
                            "champion_algo": champion.algo, "champion_temperature": champion.temperatures[0],
-                           "champion_reaction_delay": champion.reaction_delay})
+                           "champion_reaction_delay": champion.reaction_delay,
+                           "challenger_reaction_delay": challenger.reaction_delay,
+                           # Which weights played: volley-calibrate --champion-match checks these.
+                           "challenger_sha256": layers_sha256(challenger.layers),
+                           "champion_sha256": layers_sha256(champion.layers)})
         champ = Player(champion.name, champion.layers, champion.temperatures[0], champion.reaction_delay)
         results = []
         for t in challenger.temperatures:

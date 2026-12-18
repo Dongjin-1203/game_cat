@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import mlflow
 import numpy as np
@@ -284,8 +285,12 @@ def small_onnx(tmp_path, name, seed):
 def deploy_run_artifact(mlflow_tmp, monkeypatch, uri):
     from volley_ml import calibrate as cal
 
+    import tempfile
+
     fake_measurements(monkeypatch)
-    web = mlflow_tmp / "web"
+    # A fresh web dir each time: with a champion already there, --deploy would keep
+    # it and its alias (champion replacement needs a won match, test_compare.py).
+    web = Path(tempfile.mkdtemp(dir=mlflow_tmp)) / "web"
     cal.main(["--model", f"candidate={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
     client = mlflow.MlflowClient()
     (version,) = {client.get_model_version_by_alias("volley-agent", t).version for t in TIERS}
