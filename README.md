@@ -38,11 +38,25 @@ uv run volley-train --algo ppo --opponent weak --steps 400000 --init-from runs:/
 # 이어서 학습할 때 --seed를 생략하면 체크포인트에 저장된 시드를 그대로 쓴다(예전 명령과 같은 결과). 실제로 쓴 시드가
 # MLflow 태그·파라미터 seed에 남는다. --seed N을 주면 그 시드로 바꾼다. --seed <체크포인트 시드>는 생략한 것과 같다
 # (새 모델은 --seed 생략 시 0)
+# 2단계 비교(DQN·PPO, 개발 일지 2026-12-18_ppo-stage3-compare): 1단계 최고 모델에서 상대 풀로 85만 스텝 더.
+# 상대 풀의 스냅샷은 --snapshot-temperature로 행동한다(DQN 기본 0 = argmax, PPO 기본 1 = 학습된 확률대로 표집).
+# 학습이 끝난 시점의 모델도 sb3/last.zip·onnx_last로 남는다(같은 스텝 예산 비교용, 등록하지 않음)
+uv run volley-train --algo ppo --opponent pool --steps 850000 --seed 0 --init-from runs:/<run_id>/sb3/best_t1.zip \
+  --touch-reward 0.05 --anneal-frac 0.5 --eval-points 100
 # 실행 예시: 약한 봇 + 강한 봇 상대로 이어서 학습 (일지의 실험에는 쓰지 않음)
 uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # http://localhost:5000
 # 난이도 4단계 보정 후 웹 상대 목록에 배포 (apps/web/public/models/)
 uv run volley-calibrate --model stage1=runs:/<run_id>/onnx --model stage2=models:/volley-agent/<version> --deploy
+# 온도 격자는 알고리즘마다 다르다(DQN 0~0.3, PPO 0~5). DQN과 PPO를 한 번에 넣을 수 있고, 모델의 algo는 실행 태그에서
+# 읽는다(태그가 없으면 --model-algo NAME=ppo). PPO의 기준 온도(손잡이 없는 상태)는 아직 정하지 않아, 기본으로
+# --ppo-base 0(argmax)과 1(학습된 확률) 각각으로 단계를 고른다(calibration/base_t0/, base_t1/). --deploy는 하나만 받는다
+uv run volley-calibrate --model dqn=runs:/<run_id>/onnx_last --model ppo=runs:/<run_id>/onnx_last
+# 배포 모델과 같은 측정(verify_elo: 시드 8개 x 봇마다 300랠리)으로 여러 모델 비교. PPO는 기본으로 T=0과 T=1을 모두 잰다.
+# web:<id>는 웹에 배포된 모델(.bin과 manifest의 손잡이)이다
+uv run volley-verify --model champion=web:volley-champion --model ppo-s0=runs:/<run_id>/onnx_last
+# 챔피언 교체 대결(400경기, 승률 55% 이상). 10분 상한에 걸린 경기는 빼고 세며, 5%(20경기)를 넘으면 시드를 바꿔 다시 한다
+uv run volley-match --challenger runs:/<run_id>/onnx_last --challenger-temperature 1   # 상대 기본값: web:volley-champion
 # 모델 하나만 올릴 때
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 # manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)
