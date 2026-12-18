@@ -488,6 +488,7 @@ def test_every_registry_reference_resolves_to_the_run(mlflow_tmp, capsys, form):
     model_uri = f"models:/volley-raw{ref}" if ref.startswith("@") else f"models:/volley-raw/{ref}"
     source = export.resolve_model_source(model_uri, None)
     assert (source.run_id, source.algo) == (run_id, "ppo")
+    assert source.download_uri == f"models:/volley-raw/{version}"  # pinned to the version that was checked
     web = mlflow_tmp / "web"
     with pytest.raises(SystemExit):
         export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(web)])

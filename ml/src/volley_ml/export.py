@@ -213,21 +213,35 @@ class ModelSource:
     uri: str
     run_id: str | None
     algo: str
+    # For a models:/ URI naming a registered model: that model and the numeric
+    # version an alias or stage pointed to when the source was resolved.
+    registry_name: str | None = None
+    registry_version: str | None = None
+
+    @property
+    def download_uri(self) -> str:
+        """The URI to fetch the files from. A registry reference is pinned to the
+        version that was checked, so a moved alias or stage cannot swap the file."""
+        if self.registry_version is not None:
+            return f"models:/{self.registry_name}/{self.registry_version}"
+        return self.uri
 
 
-def _registry_run_id(model_uri: str) -> str | None:
-    """The source run of a models:/ URI, resolved the way MLflow resolves it to
-    download it: a version number, @alias, stage (Production, latest, ...) or a
-    logged-model id all end at one model version."""
+def _registry_ref(model_uri: str) -> tuple[str | None, str | None, str | None]:
+    """(run id, registered model name, numeric version) of a models:/ URI, resolved
+    the way MLflow resolves it to download it: a version number, @alias or stage
+    (Production, latest, ...) all end at one model version. A logged-model id has
+    a run but no registry version."""
     import mlflow
     from mlflow.store.artifact.utils.models import get_model_name_and_version
 
     client = mlflow.MlflowClient()
     ref = get_model_name_and_version(client, model_uri)
     if len(ref) == 1:  # models:/<logged model id>
-        return client.get_logged_model(ref[0]).source_run_id
+        return client.get_logged_model(ref[0]).source_run_id, None, None
     name, version = ref
-    return client.get_model_version(name, version).run_id
+    mv = client.get_model_version(name, version)
+    return mv.run_id, name, str(int(mv.version))
 
 
 def _local_path(model_uri: str) -> Path | None:
@@ -249,7 +263,8 @@ def resolve_model_source(model_uri: str, algo: str | None) -> ModelSource:
 
     - runs:/<run_id>/... : the run in the URI
     - models:/<name>/<version>, models:/<name>@<alias>, models:/<name>/<stage>,
-      models:/<logged model id> : the run of the model version MLflow resolves
+      models:/<logged model id> : the run of the model version MLflow resolves,
+      and for a registered model its numeric version (ModelSource.download_uri)
     - a local path or file: URI : no run, so --algo must say what it is
     Any other scheme is refused. A run's `algo` tag must agree with `algo` when
     both exist (resolve_algo). Anything that cannot be settled raises ValueError,
@@ -269,11 +284,12 @@ def resolve_model_source(model_uri: str, algo: str | None) -> ModelSource:
 
     import mlflow
 
+    name = version = None
     try:
         if model_uri.startswith("runs:/"):
             run_id = model_uri[len("runs:/"):].split("/", 1)[0]
         elif model_uri.startswith("models:/"):
-            run_id = _registry_run_id(model_uri)
+            run_id, name, version = _registry_ref(model_uri)
         else:
             raise ValueError(f"{model_uri}: unsupported URI; use runs:/, models:/ or a local path")
         if not run_id:
@@ -281,7 +297,7 @@ def resolve_model_source(model_uri: str, algo: str | None) -> ModelSource:
         tag = mlflow.get_run(run_id).data.tags.get("algo")
     except MlflowException as e:
         raise ValueError(f"{model_uri}: cannot resolve its training run ({e.message})") from None
-    return ModelSource(model_uri, run_id, resolve_algo(algo, tag))
+    return ModelSource(model_uri, run_id, resolve_algo(algo, tag), name, version)
 
 
 def resolve_temperature(algo: str, temperature: float | None) -> float:
@@ -323,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
         temperature = resolve_temperature(algo, args.temperature)
     except ValueError as e:
         parser.error(str(e))
-    local = Path(mlflow.artifacts.download_artifacts(args.model_uri))
+    local = Path(mlflow.artifacts.download_artifacts(source.download_uri))
     onnx_file = local if local.is_file() else next(local.rglob("*.onnx"))
 
     elo = args.elo

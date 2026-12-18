@@ -26,6 +26,8 @@ import argparse
 import itertools
 import json
 import math
+import os
+import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -47,7 +49,7 @@ from volley_core import constants as C
 
 from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, check_points, elo_from_results
-from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
+from .export import WEB_MODELS_DIR, ModelSource, deploy_to_web, mlp_forward, onnx_to_mlp, resolve_model_source
 from .policies import choose_action
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
@@ -288,21 +290,28 @@ def choose_tiers(trials: list[Trial]) -> dict[str, Trial]:
 
 def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
                  web_dir: Path) -> None:
-    """Replaces the web app's model set with the chosen tiers. Refuses before
-    deleting anything if a tier's verification is invalid."""
+    """Replaces the web app's model set with the chosen tiers, all or nothing.
+    Refuses before touching anything if a tier's verification is invalid; every
+    tier is converted and checked in a staging folder before an old file goes."""
     invalid = [tier for tier, t in chosen.items() if not (t.valid and math.isfinite(t.elo))]
     if invalid:
         raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
-    # The tier set replaces whatever the web app listed before.
-    web_dir.mkdir(parents=True, exist_ok=True)
-    for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"]:
-        f.unlink(missing_ok=True)
-    for tier, t in chosen.items():
-        model_id, display = TIER_WEB[tier]
-        # The temperature grid is for Q-values: calibration handles DQN models only
-        # until it gets per-algorithm grids (docs/ppo-integration-plan.md 4); main() refuses PPO runs.
-        deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], web_dir,
-                      t.temperature, t.reaction_delay, algo="dqn")
+    web_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Next to web_dir, so the files are moved within one file system.
+    with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
+        staging = Path(tmp)
+        for tier, t in chosen.items():
+            model_id, display = TIER_WEB[tier]
+            # The temperature grid is for Q-values: calibration handles DQN models only
+            # until it gets per-algorithm grids (docs/ppo-integration-plan.md 4); main() refuses PPO runs.
+            deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], staging,
+                          t.temperature, t.reaction_delay, algo="dqn")
+        # The tier set replaces whatever the web app listed before.
+        web_dir.mkdir(exist_ok=True)
+        for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"]:
+            f.unlink(missing_ok=True)
+        for f in staging.iterdir():
+            os.replace(f, web_dir / f.name)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -329,24 +338,28 @@ def _load_onnx(uri: str):
     return path, onnx.load(str(path), load_external_data=True)
 
 
-def _registry_version(source: str) -> str:
-    """Model Registry version for a source URI, registering run artifacts once."""
+def _registry_version(source: ModelSource) -> str:
+    """Numeric version of REGISTERED_MODEL to point a tier alias at, registering
+    run artifacts once. A models:/ URI uses the version resolve_model_source()
+    settled (an alias or stage such as Production is not a version)."""
     import mlflow
 
     from .tracking import REGISTERED_MODEL
 
-    if source.startswith(f"models:/{REGISTERED_MODEL}/"):
-        return source.rsplit("/", 1)[1]
     client = mlflow.MlflowClient()
-    if source.startswith("runs:/"):
-        run_id = source.split("/")[1]
-        existing = client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{run_id}'")
+    version = None
+    if source.registry_name == REGISTERED_MODEL:
+        version = source.registry_version
+    elif source.uri.startswith("runs:/"):
+        existing = client.search_model_versions(f"name='{REGISTERED_MODEL}' and run_id='{source.run_id}'")
         if existing:
-            return str(min(int(v.version) for v in existing))
-    return mlflow.register_model(source, REGISTERED_MODEL).version
+            version = str(min(int(v.version) for v in existing))
+    if version is None:
+        version = mlflow.register_model(source.download_uri, REGISTERED_MODEL).version
+    return str(int(client.get_model_version(REGISTERED_MODEL, version).version))
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
                         help="name=uri of an ONNX model, e.g. stage2=models:/volley-agent/3 (repeatable)")
@@ -354,7 +367,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int)
     parser.add_argument("--deploy", action="store_true", help="publish the 4 tiers to the web app")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.points <= 0:
         parser.error("--points must be positive")
 
@@ -364,15 +377,15 @@ def main() -> None:
 
     setup_mlflow()
     sources = dict(m.split("=", 1) for m in args.model)
-    onnx_files, models = {}, {}
+    resolved, onnx_files, models = {}, {}, {}
     for name, uri in sources.items():
         # The temperature grid is for DQN Q-values; PPO calibration is not implemented
         # yet (docs/ppo-integration-plan.md 4). A run tagged ppo disagrees with "dqn".
         try:
-            resolve_model_source(uri, "dqn")
+            resolved[name] = resolve_model_source(uri, "dqn")
         except ValueError as e:
             parser.error(f"--model {name}: {e}")
-        onnx_files[name], model = _load_onnx(uri)
+        onnx_files[name], model = _load_onnx(resolved[name].download_uri)
         models[name] = onnx_to_mlp(model)
 
     with mlflow.start_run(run_name="calibration"):
@@ -409,11 +422,15 @@ def main() -> None:
 
         if not args.deploy:
             return
+        # Every version an alias will point to is settled and checked before a web file changes.
+        versions = {}
+        for t in chosen.values():
+            if t.model not in versions:
+                versions[t.model] = _registry_version(resolved[t.model])
         deploy_tiers(chosen, sources, onnx_files, args.web_dir)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
-            source = sources[t.model]
-            version = _registry_version(source)
+            source, version = sources[t.model], versions[t.model]
             client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
             client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
                 {"reaction_delay": t.reaction_delay, "temperature": t.temperature, "elo": round(t.elo)}))
