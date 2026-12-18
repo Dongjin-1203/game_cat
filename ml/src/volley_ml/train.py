@@ -18,8 +18,16 @@ Every evaluation measures each of --eval-temperatures (0 = argmax, 1 = PPO's
 trained distribution) and each of --select-temperatures keeps its own best
 checkpoint: with one (the DQN default) it is sb3/best.zip and onnx; with several
 (the PPO default, 0 and 1) they are sb3/best_t<T>.zip and onnx_t<T>.
-With --register the ONNX model becomes a new version of the registered model
-"volley-agent" in the MLflow Model Registry (one select temperature only).
+The model at the end of training is kept too, as sb3/last.zip and onnx_last,
+so runs can be compared at the same step budget, not only at their best
+evaluation. With --register the best ONNX model becomes a new version of the
+registered model "volley-agent" in the MLflow Model Registry (one select
+temperature only).
+
+In the opponent pool (--opponent pool) frozen snapshots act at
+--snapshot-temperature: argmax (0) for DQN, sampled from the trained
+distribution (1) for PPO by default, so a PPO snapshot plays the policy that
+was trained rather than its argmax.
 A run whose evaluations were all invalid (rallies that never end, see
 evaluate.py) has no best checkpoint: it logs sb3/last.zip and the tag best=none,
 and exports and registers nothing.
@@ -68,6 +76,11 @@ TRAIN_LOG_KEYS = (
 def make_env_fn(opponent: str, max_decisions: int, touch_reward: float, seed: int):
     def _init():
         if opponent == "pool":
+            import torch
+
+            # Snapshots run one tiny forward pass per decision in every env
+            # process; torch's default thread pool per process only oversubscribes the CPU.
+            torch.set_num_threads(1)
             pool = OpponentPool(make_bots("mix"), seed=seed)
             env = VolleyEnv(pool.sample, max_decisions=max_decisions, touch_reward=touch_reward, pool=pool)
         else:
@@ -301,6 +314,9 @@ ALGO_DEFAULTS = {"dqn": DQN_DEFAULTS, "ppo": PPO_DEFAULTS}
 # trained distribution (T=1) is not decided (docs/ppo-integration-plan.md 7, #1),
 # so PPO measures both and keeps a best checkpoint for each.
 EVAL_DEFAULTS = {"dqn": ("0", "0"), "ppo": ("0,1", "0,1")}
+# How pool snapshots act: a DQN snapshot by argmax (as before), a PPO snapshot
+# by sampling its trained distribution, the policy PPO actually learns.
+SNAPSHOT_TEMPERATURE = {"dqn": 0.0, "ppo": 1.0}
 
 
 def _flag(key: str) -> str:
@@ -323,6 +339,8 @@ def resolve_algo_args(parser: argparse.ArgumentParser, args: argparse.Namespace)
         args.eval_temperatures = eval_default
     if args.select_temperatures is None:
         args.select_temperatures = select_default
+    if args.snapshot_temperature is None:
+        args.snapshot_temperature = SNAPSHOT_TEMPERATURE[args.algo]
 
 
 def build_hyper(args: argparse.Namespace) -> dict[str, Any]:
@@ -409,7 +427,7 @@ def parse_temperatures(text: str) -> tuple[float, ...]:
 # and best/best_t<T> markers). --tag cannot set them.
 RESERVED_TAGS = {
     "algo", "algo_variant", "opponent", "rules_version", "seed", "steps", "n_envs",
-    "touch_reward", "anneal_frac", "eval_points", "init_from",
+    "touch_reward", "anneal_frac", "eval_points", "init_from", "snapshot_temperature",
 }  # fmt: skip
 
 
@@ -478,6 +496,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         "dqn default: 0 (best.zip), ppo: 0,1 (best_t0.zip, best_t1.zip)",
     )
     parser.add_argument("--snapshot-freq", type=int, default=100_000, help="pool only")
+    parser.add_argument(
+        "--snapshot-temperature",
+        type=float,
+        help="pool only: how frozen snapshots act (0 = argmax). dqn default: 0, ppo: 1",
+    )
     args = parser.parse_args(argv)
     if args.eval_points <= 0:
         parser.error("--eval-points must be positive")
@@ -493,6 +516,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error("--select-temperatures must be a subset of --eval-temperatures")
     if len(set(select_temperatures)) != len(select_temperatures):
         parser.error("--select-temperatures must be distinct")
+    try:
+        args.snapshot_temperature = check_temperature(args.snapshot_temperature)
+    except ValueError as e:
+        parser.error(f"--snapshot-temperature: {e}")
     if args.register and len(select_temperatures) != 1:
         parser.error("--register needs exactly one --select-temperatures value")
     try:
@@ -530,6 +557,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             "eval_points": args.eval_points,
             "init_from": args.init_from or "none",
         }
+        if args.opponent == "pool":
+            tags["snapshot_temperature"] = args.snapshot_temperature
         if args.algo == "dqn":
             tags["algo_variant"] = "double-dqn"
         mlflow.set_tags({**extra_tags, **tags})  # parse_tags keeps the two apart; ours win regardless
@@ -546,6 +575,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             eval_temperatures=eval_temperatures,
             select_temperatures=select_temperatures,
             eval_max_decisions=args.eval_max_decisions,
+            snapshot_temperature=args.snapshot_temperature,
         )
         model.learn(total_timesteps=args.steps, callback=callback, progress_bar=False)
         venv.close()
@@ -560,8 +590,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 def finish_run(model: Any, callback: MlflowCallback, out_dir: Path, algo: str, register: bool, obs_size: int) -> None:
     """Logs each best checkpoint and its ONNX export (best.zip -> onnx, or
-    best_t<T>.zip -> onnx_t<T>). When no evaluation was valid, logs only the
-    last checkpoint (so the run can be continued) and the tag best=none; a
+    best_t<T>.zip -> onnx_t<T>), and the model at the end of training
+    (last.zip -> onnx_last, never registered). When no evaluation was valid,
+    logs only last.zip (so the run can be continued) and the tag best=none; a
     select temperature without a valid evaluation gets the tag <name>=none."""
     import mlflow
     import onnx
@@ -569,9 +600,9 @@ def finish_run(model: Any, callback: MlflowCallback, out_dir: Path, algo: str, r
     from .export import export_onnx
 
     found = [b for b in callback.best.values() if b.metrics]
+    model.save(out_dir / "last.zip")
+    mlflow.log_artifact(str(out_dir / "last.zip"), artifact_path="sb3")
     if not found:
-        model.save(out_dir / "last.zip")
-        mlflow.log_artifact(str(out_dir / "last.zip"), artifact_path="sb3")
         mlflow.set_tag("best", "none")
         print("WARNING: no valid evaluation in this run; skipping best.zip, ONNX export and registration", flush=True)
         return
@@ -592,6 +623,14 @@ def finish_run(model: Any, callback: MlflowCallback, out_dir: Path, algo: str, r
             input_example=np.zeros((1, obs_size), dtype=np.float32),
             save_as_external_data=False,
         )
+    # The model at the step budget, for comparisons at equal steps (not a deploy candidate by itself).
+    onnx_path = export_onnx(score_net(model), out_dir / "last.onnx")
+    mlflow.onnx.log_model(
+        onnx.load(str(onnx_path)),
+        name="onnx_last",
+        input_example=np.zeros((1, obs_size), dtype=np.float32),
+        save_as_external_data=False,
+    )
 
 
 def _rules_version() -> int:
