@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 
 import mlflow
 import numpy as np
@@ -338,8 +339,10 @@ def test_training_with_valid_evaluation_exports(mlflow_tmp):
     run = mlflow.search_runs(experiment_names=["volley-dqn"], output_format="list")[0]
     assert "best" not in run.data.tags
     files = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "sb3")}
-    assert files == {"sb3/best.zip"}
+    assert files == {"sb3/best.zip", "sb3/last.zip"}
     assert run.data.metrics["best/valid"] == 1
+    # The final model is exported too (comparisons at equal steps), but never registered.
+    assert list(Path(mlflow.artifacts.download_artifacts(f"runs:/{run.info.run_id}/onnx_last")).rglob("*.onnx"))
 
 
 @pytest.mark.parametrize(

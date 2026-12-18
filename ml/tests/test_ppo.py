@@ -20,7 +20,7 @@ from volley_ml import export, train
 from volley_ml.dqn import DoubleDQN
 from volley_ml.env import VolleyEnv
 from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, resolve_algo
-from volley_ml.opponents import RuleBotOpponent
+from volley_ml.opponents import OpponentPool, RuleBotOpponent
 from volley_ml.policies import check_relu, score_net
 from volley_ml.train import MlflowCallback, build_model, checkpoint_algo
 
@@ -542,3 +542,32 @@ def test_deploy_to_web_refuses_a_non_finite_temperature(tmp_path):
         deploy_to_web(onnx_path, "x", "x", "easy", None, "t", web_dir=tmp_path / "web", temperature=float("inf"),
                       algo="dqn")
     assert not (tmp_path / "web").exists()
+
+
+# --- opponent pool: snapshot temperature (docs/ppo-integration-plan.md 6, step 3) --------------
+
+
+@pytest.mark.parametrize(("algo", "expected"), [("dqn", 0.0), ("ppo", 1.0)])
+def test_snapshot_temperature_defaults_by_algo(algo, expected):
+    parser = argparse.ArgumentParser()
+    args = argparse.Namespace(algo=algo, eval_temperatures=None, select_temperatures=None, snapshot_temperature=None,
+                              **{k: None for d in train.ALGO_DEFAULTS.values() for k in d})
+    train.resolve_algo_args(parser, args)
+    assert args.snapshot_temperature == expected
+
+
+def test_pool_snapshots_act_at_the_snapshot_temperature(mlflow_tmp, monkeypatch):
+    seen = []
+    real = OpponentPool.add_snapshot
+
+    def record(self, net, name, temperature=0.0):
+        seen.append(temperature)
+        return real(self, net, name, temperature)
+
+    monkeypatch.setattr(OpponentPool, "add_snapshot", record)
+    train.main(ppo_args("--run-name", "pool", "--opponent", "pool", "--snapshot-freq", "64"))
+    assert seen and set(seen) == {1.0}
+    run = mlflow.search_runs(experiment_names=["volley-ppo"], output_format="list")[0]
+    assert run.data.tags["snapshot_temperature"] == "1.0"
+    sb3 = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "sb3")}
+    assert "sb3/last.zip" in sb3

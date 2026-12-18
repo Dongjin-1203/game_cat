@@ -185,6 +185,27 @@ def deploy_to_web(
     return target
 
 
+def read_web_model(model_id: str, web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict]:
+    """The layers and manifest entry of a model deploy_to_web() wrote (the inverse
+    of its .bin layout), e.g. the deployed champion to play a challenger against."""
+    manifest = json.loads((web_dir / "manifest.json").read_text(encoding="utf-8"))
+    entries = [m for m in manifest["models"] if m["id"] == model_id]
+    if not entries:
+        raise ValueError(f"{model_id}: not in {web_dir / 'manifest.json'}")
+    entry = entries[0]
+    raw = np.fromfile(web_dir / f"{model_id}.bin", dtype="<f4")
+    layers, offset = [], 0
+    for n_in, n_out in entry["layers"]:
+        w = raw[offset:offset + n_in * n_out].reshape(n_out, n_in)
+        offset += n_in * n_out
+        b = raw[offset:offset + n_out]
+        offset += n_out
+        layers.append((w.astype(np.float32), b.astype(np.float32)))
+    if offset != raw.size:
+        raise ValueError(f"{model_id}.bin has {raw.size} floats, the manifest's layers need {offset}")
+    return layers, entry
+
+
 # Values the training run's `algo` tag has had. Runs before PPO tagged Double DQN as "double-dqn".
 TAG_ALGO = {"dqn": "dqn", "double-dqn": "dqn", "ppo": "ppo"}
 

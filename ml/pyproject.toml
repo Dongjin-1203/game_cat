@@ -25,6 +25,8 @@ volley-train = "volley_ml.train:main"
 volley-eval = "volley_ml.evaluate:main"
 volley-export = "volley_ml.export:main"
 volley-calibrate = "volley_ml.calibrate:main"
+volley-verify = "volley_ml.compare:verify_main"
+volley-match = "volley_ml.compare:match_main"
 
 [tool.uv.sources]
 volley-core = { path = "../game_core_py", editable = true }

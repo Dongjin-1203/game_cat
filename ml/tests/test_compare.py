@@ -1,0 +1,346 @@
+"""PR 3 of docs/ppo-integration-plan.md: per-algorithm calibration (grids, base
+temperatures, Trial.algo), looping rallies left out of the deployed
+measurement, and the champion match (rule 5 of 5-1)."""
+
+import json
+import math
+
+import mlflow
+import numpy as np
+import pytest
+import torch
+from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE
+
+from volley_ml import calibrate as cal
+from volley_ml import compare
+from volley_ml.calibrate import (
+    MAX_CAPPED_SHARE,
+    TEMPERATURES_BY_ALGO,
+    Trial,
+    base_sets,
+    capped_allowance,
+    choose_tiers,
+    measure_grid,
+    pick,
+    play_vs_bot,
+    verify_elo,
+)
+from volley_ml.compare import CAPPED, Player, head_to_head, load_model_spec, play_game
+from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult
+from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, read_web_model
+
+TIERS = ("easy", "normal", "hard", "champion")
+
+
+def random_layers(seed=0, hidden=16):
+    rng = np.random.default_rng(seed)
+    return [
+        (rng.normal(size=(hidden, OBS_SIZE)).astype(np.float32), rng.normal(size=hidden).astype(np.float32)),
+        (rng.normal(size=(9, hidden)).astype(np.float32), rng.normal(size=9).astype(np.float32)),
+    ]
+
+
+class InProcessPool:
+    """ProcessPoolExecutor stand-in, so monkeypatched module functions are used."""
+
+    def __init__(self, max_workers=None):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def map(self, fn, tasks):
+        return [fn(t) for t in tasks]
+
+
+# --- looping rallies left out ------------------------------------------------------
+
+
+def test_allowance_is_five_percent_rounded_down():
+    assert MAX_CAPPED_SHARE == 0.05
+    assert [capped_allowance(n) for n in (4, 20, 300, 400)] == [0, 1, 15, 20]
+
+
+def test_play_vs_bot_goes_on_after_a_tolerated_capped_game():
+    # 2000 frames decide a few rallies but never a whole game, so every game is capped.
+    r = play_vs_bot(random_layers(), 0.0, 0, BOT_STRONG, n_points=20, seed=3, max_frames_per_game=2000,
+                    max_capped_games=50)
+    assert r.complete and r.points == 20
+    assert 1 < r.capped_games <= 50 and r.max_capped_games == 50
+
+
+def test_play_vs_bot_stops_one_capped_game_past_the_allowance():
+    r = play_vs_bot(random_layers(), 0.0, 0, BOT_STRONG, n_points=100, seed=3, max_frames_per_game=2000,
+                    max_capped_games=2)
+    assert r.capped_games == 3 and not r.complete
+    assert 0 < r.points < 100
+
+
+def test_default_play_vs_bot_still_returns_at_the_first_capped_game():
+    r = play_vs_bot(random_layers(), 0.0, 0, BOT_STRONG, n_points=100, seed=3, max_frames_per_game=2000)
+    assert r.capped_games == 1 and not r.complete
+
+
+def test_match_result_tolerates_only_its_allowance():
+    assert MatchResult("bot-weak", 15, 5, 20, 1, 1).complete
+    assert not MatchResult("bot-weak", 15, 5, 20, 2, 1).complete
+    assert not MatchResult("bot-weak", 15, 5, 20, 1).complete  # default: nothing tolerated
+
+
+def scripted_play(capped_by_seed):
+    """play_vs_bot stand-in: every rally decided, `capped_by_seed[seed]` games capped."""
+
+    def play(layers, temperature, delay, level, n_points, seed, max_frames, allowed):
+        capped = capped_by_seed.get(seed, 0)
+        if capped > allowed:
+            return MatchResult("bot-weak" if level == BOT_WEAK else "bot-strong", 1, 0, n_points, capped, allowed)
+        won = n_points // 2 if level == BOT_STRONG else n_points - 1
+        return MatchResult("bot-weak" if level == BOT_WEAK else "bot-strong", won, n_points - won, n_points,
+                           capped, allowed)
+
+    return play
+
+
+def test_verify_elo_leaves_out_looping_rallies_within_the_allowance(monkeypatch):
+    monkeypatch.setattr(cal, "ProcessPoolExecutor", InProcessPool)
+    # Seed 10 against the strong bot (seed + level) loops once; 1 of 20 rallies is the allowance.
+    monkeypatch.setattr(cal, "play_vs_bot", scripted_play({10 + BOT_STRONG: 1}))
+    v = verify_elo(random_layers(), 0, 0.0, n_points=20, seeds=(10, 20), workers=1)
+    assert v.valid and v.retries == 0 and math.isfinite(v.elo)
+    assert v.excluded_rallies == 1 and v.capped_games == 1
+
+
+def test_verify_elo_retries_when_a_task_loops_too_often(monkeypatch):
+    monkeypatch.setattr(cal, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(cal, "play_vs_bot", scripted_play({10 + BOT_STRONG: 2}))
+    v = verify_elo(random_layers(), 0, 0.0, n_points=20, seeds=(10, 20), workers=1)
+    # The retry moves every seed by RETRY_SEED_STEP, away from the scripted loop.
+    assert v.valid and v.retries == 1 and v.excluded_rallies == 0 and v.capped_games == 2
+
+
+def test_verify_elo_is_invalid_when_every_attempt_loops_too_often(monkeypatch):
+    monkeypatch.setattr(cal, "ProcessPoolExecutor", InProcessPool)
+    loops = {10 + BOT_STRONG + k * RETRY_SEED_STEP: 2 for k in range(3)}
+    monkeypatch.setattr(cal, "play_vs_bot", scripted_play(loops))
+    v = verify_elo(random_layers(), 0, 0.0, n_points=20, seeds=(10, 20), workers=1)
+    assert not v.valid and math.isnan(v.elo) and v.retries == 2 and v.excluded_rallies == 0
+
+
+# --- per-algorithm grids and bases -------------------------------------------------
+
+
+def test_measure_grid_uses_each_algorithms_temperatures():
+    trials = measure_grid({"d": random_layers(1), "p": random_layers(2)}, n_points=2, workers=1, delays=(0,),
+                          algos={"p": "ppo"})
+    by_model = {m: sorted(t.temperature for t in trials if t.model == m) for m in ("d", "p")}
+    assert by_model == {"d": sorted(TEMPERATURES_BY_ALGO["dqn"]), "p": sorted(TEMPERATURES_BY_ALGO["ppo"])}
+    assert {t.algo for t in trials if t.model == "p"} == {"ppo"}
+    assert {t.algo for t in trials if t.model == "d"} == {"dqn"}
+    assert max(TEMPERATURES_BY_ALGO["ppo"]) > 1  # PPO can be made more random than trained
+
+
+def ppo(delay, temperature, elo):
+    return Trial("p", delay, temperature, 0, 0, elo, algo="ppo")
+
+
+def test_pick_prefers_the_temperature_nearest_the_base():
+    trials = [ppo(0, 0.0, 1110.0), ppo(0, 2.0, 1100.0), ppo(6, 1.0, 1120.0), ppo(0, 1.5, 1105.0)]
+    assert pick(trials, 1100, bases={"ppo": 1.0}).temperature == 1.0  # the trained distribution, longer delay
+    assert pick(trials, 1100, bases={"ppo": 0.0}).temperature == 0.0
+    with pytest.raises(ValueError, match="base temperature"):
+        pick(trials, 1100)  # the default bases know only dqn
+
+
+def test_champion_is_knob_free_at_the_base():
+    trials = [ppo(0, 0.0, 1500.0), ppo(0, 1.0, 1400.0), ppo(4, 1.0, 1250.0), ppo(8, 1.0, 1100.0),
+              ppo(12, 1.0, 950.0), ppo(12, 0.0, 960.0), Trial("d", 0, 0.0, 0, 0, 1450.0)]
+    at1 = choose_tiers(trials, {"dqn": 0.0, "ppo": 1.0})
+    assert (at1["champion"].model, at1["champion"].temperature) == ("d", 0.0)  # 1450 > PPO's 1400 at T=1
+    at0 = choose_tiers(trials, {"dqn": 0.0, "ppo": 0.0})
+    assert (at0["champion"].model, at0["champion"].temperature) == ("p", 0.0)
+    assert at1["easy"].temperature == 1.0 and at0["easy"].temperature == 0.0
+
+
+def test_base_sets_label_one_set_per_ppo_base():
+    assert base_sets({"a": "dqn"}, (0.0, 1.0)) == [("", {"dqn": 0.0})]
+    assert base_sets({"a": "dqn", "b": "ppo"}, (0.0, 1.0)) == [
+        ("base_t0", {"dqn": 0.0, "ppo": 0.0}), ("base_t1", {"dqn": 0.0, "ppo": 1.0})]
+    assert base_sets({"b": "ppo"}, (1.0,)) == [("", {"dqn": 0.0, "ppo": 1.0})]
+
+
+# --- calibrate main with PPO --------------------------------------------------------
+
+
+def log_onnx_run(mlflow_tmp, algo):
+    """A run tagged `algo` (untagged if empty) logging a tiny ONNX model as onnx; returns its runs:/ URI."""
+    import onnx
+
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, mlflow_tmp / f"m-{algo}.onnx")
+    with mlflow.start_run() as run:
+        if algo:
+            mlflow.set_tag("algo", algo)
+        mlflow.onnx.log_model(onnx.load(str(path)), name="onnx", save_as_external_data=False)
+    return f"runs:/{run.info.run_id}/onnx"
+
+
+def fake_grid(monkeypatch, temperature_of):
+    """Every model gives one trial at delay 0; verify_elo returns a fixed valid Elo."""
+
+    def grid(models, n_points, workers=None, algos=None):
+        algos = algos or {}
+        return [Trial(n, 0, temperature_of[algos.get(n, "dqn")], 0.5, 0.5, 1000.0 + i, algo=algos.get(n, "dqn"))
+                for i, n in enumerate(models)]
+
+    monkeypatch.setattr(cal, "measure_grid", grid)
+    monkeypatch.setattr(cal, "verify_elo", lambda *a, **k: cal.Verification(1000.0, True, 0, 0, 4, 4, 4, 4))
+
+
+def test_calibrate_writes_one_set_of_tiers_per_ppo_base(mlflow_tmp, monkeypatch):
+    uri = log_onnx_run(mlflow_tmp, "ppo")
+    fake_grid(monkeypatch, {"ppo": 1.0})  # only base 1 has a knob-free trial
+    cal.main(["--model", f"p={uri}", "--points", "2", "--experiment", "test"])
+    run = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'calibration'",
+                             output_format="list")[0]
+    assert "base_t0.error" in run.data.tags  # no champion without knobs at T=0
+    chosen = json.loads(mlflow.artifacts.load_text(f"runs:/{run.info.run_id}/calibration/base_t1/chosen.json"))
+    assert {t["algo"] for t in chosen.values()} == {"ppo"}
+    assert run.data.metrics["base_t1/champion/elo"] == 1000.0
+    assert run.data.params["algo.p"] == "ppo"
+
+
+def test_deploy_with_ppo_needs_one_base(mlflow_tmp, monkeypatch, tmp_path):
+    uri = log_onnx_run(mlflow_tmp, "ppo")
+    web = tmp_path / "web"
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"p={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
+    assert not web.exists()
+
+
+def test_deploy_writes_the_ppo_algo_and_base_temperature(mlflow_tmp, monkeypatch, tmp_path):
+    from volley_ml.tracking import REGISTERED_MODEL
+
+    uri = log_onnx_run(mlflow_tmp, "ppo")
+    fake_grid(monkeypatch, {"ppo": 1.0})
+    web = tmp_path / "web"
+    cal.main(["--model", f"p={uri}", "--points", "2", "--ppo-base", "1", "--deploy", "--web-dir", str(web)])
+    manifest = json.loads((web / "manifest.json").read_text(encoding="utf-8"))
+    assert {(m["algo"], m["temperature"]) for m in manifest["models"]} == {("ppo", 1.0)}
+    client = mlflow.MlflowClient()
+    version = client.get_model_version_by_alias(REGISTERED_MODEL, "champion")
+    assert json.loads(version.tags["knobs.champion"])["algo"] == "ppo"
+
+
+def test_model_algo_must_agree_with_the_tag_and_name_a_model(mlflow_tmp):
+    uri = log_onnx_run(mlflow_tmp, "ppo")
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"p={uri}", "--model-algo", "p=dqn", "--points", "2"])
+    with pytest.raises(SystemExit):
+        cal.main(["--model", f"p={uri}", "--model-algo", "q=ppo", "--points", "2"])
+    untagged = log_onnx_run(mlflow_tmp, "")
+    with pytest.raises(SystemExit):  # no tag and no --model-algo
+        cal.main(["--model", f"u={untagged}", "--points", "2"])
+
+
+# --- web models and the champion match --------------------------------------------
+
+
+def test_read_web_model_inverts_deploy_to_web(tmp_path):
+    torch.manual_seed(0)
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, tmp_path / "m.onnx")
+    deploy_to_web(path, "m", "m", "hard", 1200.0, "test", tmp_path / "web", 1.0, 4, algo="ppo")
+    layers, entry = read_web_model("m", tmp_path / "web")
+    import onnx
+
+    expected = onnx_to_mlp(onnx.load(str(path)))
+    assert all(np.array_equal(w, w2) and np.array_equal(b, b2) for (w, b), (w2, b2) in zip(layers, expected))
+    spec = load_model_spec("m", "web:m", web_dir=tmp_path / "web")
+    assert (spec.algo, spec.temperatures, spec.reaction_delay) == ("ppo", (1.0,), 4)
+    with pytest.raises(ValueError, match="disagrees"):
+        load_model_spec("m", "web:m", algo="dqn", web_dir=tmp_path / "web")
+
+
+def test_play_game_is_reproducible_and_reports_caps():
+    a, b = Player("a", random_layers(1), 1.0), Player("b", random_layers(2), 1.0)
+    first = [play_game(a, b, seed=5, game=g) for g in range(4)]
+    assert first == [play_game(a, b, seed=5, game=g) for g in range(4)]
+    assert set(first) <= {0, 1}
+    assert play_game(a, b, seed=5, game=0, max_frames=100) == CAPPED
+
+
+def scripted_games(capped_games_by_seed, wins_of=lambda g: g % 3 != 0):
+    def play(a, b, seed, game, max_frames):
+        if game in capped_games_by_seed.get(seed, ()):
+            return CAPPED
+        return int(wins_of(game))
+
+    return play
+
+
+def test_head_to_head_leaves_out_capped_games_up_to_five_percent(monkeypatch):
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(compare, "play_game", scripted_games({7: {0}}))  # 1 of 20 is the allowance
+    a, b = Player("a", random_layers(1)), Player("b", random_layers(2))
+    r = head_to_head(a, b, n_games=20, seed=7, workers=2)
+    wins = sum(1 for g in range(1, 20) if g % 3 != 0)
+    assert r.valid and r.retries == 0 and r.capped == 1 and r.max_capped == 1
+    assert (r.wins, r.losses) == (wins, 19 - wins)
+    assert r.win_rate == pytest.approx(wins / 19)
+    assert r.passed == (wins / 19 >= 0.55)
+
+
+def test_head_to_head_replays_with_a_new_seed_when_too_many_games_cap(monkeypatch):
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(compare, "play_game", scripted_games({7: {0, 1}}))
+    r = head_to_head(Player("a", random_layers(1)), Player("b", random_layers(2)), n_games=20, seed=7, workers=2)
+    assert r.valid and r.retries == 1 and r.seed == 7 + RETRY_SEED_STEP
+    assert r.capped == 0 and r.capped_total == 2
+
+
+def test_head_to_head_is_invalid_when_every_attempt_caps(monkeypatch):
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    many = {7 + k * RETRY_SEED_STEP: {0, 1} for k in range(3)}
+    monkeypatch.setattr(compare, "play_game", scripted_games(many))
+    r = head_to_head(Player("a", random_layers(1)), Player("b", random_layers(2)), n_games=20, seed=7, workers=2)
+    assert not r.valid and not r.passed and math.isnan(r.win_rate)
+    assert r.retries == 2 and r.capped_total == 6
+
+
+def test_head_to_head_plays_every_game_once(monkeypatch):
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    seen = []
+
+    def play(a, b, seed, game, max_frames):
+        seen.append(game)
+        return 1
+
+    monkeypatch.setattr(compare, "play_game", play)
+    r = head_to_head(Player("a", random_layers(1)), Player("b", random_layers(2)), n_games=37, workers=3)
+    assert sorted(seen) == list(range(37))
+    assert r.wins == 37 and r.passed
+
+
+def test_head_to_head_real_games_finish():
+    r = head_to_head(Player("a", random_layers(1), 1.0), Player("b", random_layers(2), 1.0), n_games=4, workers=1)
+    assert r.wins + r.losses + r.capped == 4
+
+
+def test_match_cli_records_one_match_per_temperature(mlflow_tmp, monkeypatch, tmp_path):
+    uri = log_onnx_run(mlflow_tmp, "ppo")
+    torch.manual_seed(1)
+    champ = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    deploy_to_web(export_onnx(champ, tmp_path / "c.onnx"), "volley-champion", "c", "champion", 1700.0, "t",
+                  tmp_path / "web", algo="dqn")
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(compare, "play_game", scripted_games({}))
+    compare.match_main(["--challenger", uri, "--games", "20", "--web-dir", str(tmp_path / "web"),
+                        "--experiment", "test", "--workers", "2"])
+    run = mlflow.search_runs(experiment_names=["test"], output_format="list")[0]
+    results = json.loads(mlflow.artifacts.load_text(f"runs:/{run.info.run_id}/match/results.json"))["results"]
+    assert [r["temperature"] for r in results] == [0.0, 1.0]  # PPO default: both
+    assert run.data.params["challenger_algo"] == "ppo"
+    assert "t1/win_rate" in run.data.metrics
