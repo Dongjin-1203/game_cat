@@ -43,6 +43,7 @@ uv run volley-calibrate --model stage1=runs:/<run_id>/onnx --model stage2=models
 # 모델 하나만 올릴 때
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 # manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)
+# PPO는 배포 온도를 아직 정하지 않아 --temperature(0 = argmax, 1 = 학습된 확률)를 반드시 준다. DQN은 생략하면 0
 # PPO를 웹에 넣는 방식(단계 교체/별도 상대 추가)은 아직 정하지 않았다 (docs/ppo-integration-plan.md 4장)
 uv run --group dev pytest
 cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트롤러로 강한 봇과 대전해 Python 결과와 비교
