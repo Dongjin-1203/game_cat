@@ -63,6 +63,9 @@ uv run volley-match --challenger runs:/<run_id>/onnx_last --challenger-temperatu
 uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --champion-match <volley-match 실행 id>
 # 현 챔피언(manifest의 champion 항목과 그 file)을 읽어 확인하지 못하면 배포는 아무것도 바꾸지 않고 멈춘다.
 # 챔피언이 아직 없는 웹에 처음 배포할 때만 --first-champion을 준다
+# 챔피언 파일(volley-champion.bin)만 있고 manifest 항목이 없으면 손상된 폴더로 보고 어떤 배포도 하지 않는다.
+# 배포는 폴더 옆 .<폴더>.deploy.lock 잠금 안에서만 한다(volley-export와 공통). 다른 배포가 잡고 있으면 바로 거부한다.
+# 배포가 돌고 있지 않은데 잠금 파일이 남아 있으면 폴더를 확인한 뒤 그 파일을 지우고 다시 실행한다
 uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --first-champion
 # 모델 하나만 올릴 때. 챔피언(단계·id·현 챔피언의 파일)은 쓸 수 없다. 교체는 위 --champion-match로만 한다.
 # --id는 소문자·숫자·하이픈만(예: dqn-v1). 경로나 점, 대문자는 거부한다
