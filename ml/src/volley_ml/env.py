@@ -72,9 +72,9 @@ class VolleyEnv(gym.Env):
     def set_touch_reward(self, value: float) -> None:
         self.touch_reward = value
 
-    def add_snapshot(self, q_net: Any, name: str) -> None:
+    def add_snapshot(self, net: Any, name: str, temperature: float = 0.0) -> None:
         if self.pool is not None:
-            self.pool.add_snapshot(q_net, name)
+            self.pool.add_snapshot(net, name, temperature)
 
     def _obs(self) -> np.ndarray:
         assert self.state is not None

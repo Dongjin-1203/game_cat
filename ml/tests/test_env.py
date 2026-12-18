@@ -8,7 +8,7 @@ from volley_core import constants as C
 from volley_ml.env import VolleyEnv
 from volley_ml.evaluate import MatchResult, elo_from_results, play_points
 from volley_ml.export import deploy_to_web, export_onnx
-from volley_ml.opponents import OpponentPool, QNetOpponent, RuleBotOpponent, make_bots
+from volley_ml.opponents import NetOpponent, OpponentPool, RuleBotOpponent, make_bots
 
 
 def weak_env(**kw):
@@ -183,9 +183,9 @@ def test_pool_samples_snapshots_and_bots():
     assert names == {"bot-weak", "bot-strong", "self@0"}
 
 
-def test_qnet_opponent_plays():
+def test_net_opponent_plays():
     net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 9))
-    opp = QNetOpponent(net, "random-net")
+    opp = NetOpponent(net, "random-net")
     env = VolleyEnv(lambda _rng: opp, agent_side=0)
     env.reset(seed=0)
     for _ in range(50):

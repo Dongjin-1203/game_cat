@@ -8,7 +8,18 @@ from pathlib import Path
 
 ML_DIR = Path(__file__).resolve().parents[2]
 EXPERIMENT = "volley-dqn"
+# One experiment per algorithm by default; pass --experiment to volley-train to
+# put DQN and PPO runs of one comparison side by side.
+EXPERIMENTS = {"dqn": EXPERIMENT, "ppo": "volley-ppo"}
 REGISTERED_MODEL = "volley-agent"
+
+
+def experiment_name(algo: str, override: str | None = None) -> str:
+    if override:
+        return override
+    if algo not in EXPERIMENTS:
+        raise ValueError(f"unknown algo {algo!r}")
+    return EXPERIMENTS[algo]
 
 
 def setup_mlflow(experiment: str = EXPERIMENT) -> None:

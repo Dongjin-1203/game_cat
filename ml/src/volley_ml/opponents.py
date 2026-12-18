@@ -8,7 +8,6 @@ PlayerController).
 from __future__ import annotations
 
 import copy
-import random
 from typing import Protocol
 
 import numpy as np
@@ -22,6 +21,9 @@ from volley_core import (
     mirror_input,
     observe,
 )
+from volley_core import constants as C
+
+from .policies import choose_action
 
 
 class Opponent(Protocol):
@@ -44,29 +46,52 @@ class RuleBotOpponent:
         return bot_input(state, side, self.level)
 
 
-class QNetOpponent:
-    """A frozen Q-network. Decides every `frame_skip` frames, like the agent."""
+class NetOpponent:
+    """A frozen score network (policies.score_net). Decides every `frame_skip`
+    frames, like the agent, with policies.choose_action: argmax at temperature 0,
+    otherwise sampled from softmax(scores / temperature) with its own generator.
 
-    def __init__(self, q_net: torch.nn.Module, name: str, frame_skip: int = 4, epsilon: float = 0.0) -> None:
-        self.q_net = q_net.eval()
+    The decision cycle restarts with every rally, like the web controller
+    (ModelAgentController) and calibrate.WebAgent: the env skips the pause
+    between points without asking the opponent, so a new rally is detected by
+    the score having changed since the last frame.
+    """
+
+    def __init__(
+        self,
+        net: torch.nn.Module,
+        name: str,
+        frame_skip: int = 4,
+        temperature: float = 0.0,
+        rng: np.random.Generator | None = None,
+    ) -> None:
+        self.net = net.eval()
         self.name = name
         self.frame_skip = frame_skip
-        self.epsilon = epsilon
+        self.temperature = temperature
+        self.rng = rng if rng is not None else np.random.default_rng(0)
         self._input = 0
         self._counter = 0
+        self._score: tuple[int, int] | None = None
 
     def reset(self) -> None:
         self._input = 0
         self._counter = 0
+        self._score = None
 
     def act(self, state: GameState, side: int) -> int:
+        score = (state.score[0], state.score[1])
+        if state.phase == C.PHASE_PAUSE or score != self._score:
+            self._counter = 0
+        self._score = score
+        if state.phase == C.PHASE_PAUSE:
+            self._input = 0
+            return 0
         if self._counter % self.frame_skip == 0:
-            if self.epsilon > 0 and random.random() < self.epsilon:
-                action = random.randrange(9)
-            else:
-                obs = torch.as_tensor(np.asarray(observe(state, side), dtype=np.float32))[None]
-                with torch.no_grad():
-                    action = int(self.q_net(obs).argmax(dim=1)[0])
+            obs = torch.as_tensor(np.asarray(observe(state, side), dtype=np.float32))[None]
+            with torch.no_grad():
+                scores = self.net(obs)[0].numpy()
+            action = choose_action(scores, self.temperature, self.rng)
             self._input = mirror_input(action_to_input(action), side)
         self._counter += 1
         return self._input
@@ -76,17 +101,23 @@ class OpponentPool:
     """Samples an opponent per episode. Rule bots stay in the pool so the agent
     keeps beating the Elo anchors while it trains against past versions of itself."""
 
-    def __init__(self, bots: list[Opponent], max_snapshots: int = 10, bot_prob: float = 0.3) -> None:
+    def __init__(
+        self, bots: list[Opponent], max_snapshots: int = 10, bot_prob: float = 0.3, seed: int = 0
+    ) -> None:
         self.bots = bots
         self.snapshots: list[Opponent] = []
         self.max_snapshots = max_snapshots
         self.bot_prob = bot_prob
+        # Each snapshot gets a child generator, so sampling snapshots stay
+        # reproducible and never touch the env's or the learner's random state.
+        self._seeds = np.random.SeedSequence(seed)
 
-    def add_snapshot(self, q_net: torch.nn.Module, name: str) -> None:
-        frozen = copy.deepcopy(q_net).cpu()
+    def add_snapshot(self, net: torch.nn.Module, name: str, temperature: float = 0.0) -> None:
+        frozen = copy.deepcopy(net).cpu()
         for p in frozen.parameters():
             p.requires_grad_(False)
-        self.snapshots.append(QNetOpponent(frozen, name))
+        rng = np.random.default_rng(self._seeds.spawn(1)[0])
+        self.snapshots.append(NetOpponent(frozen, name, temperature=temperature, rng=rng))
         if len(self.snapshots) > self.max_snapshots:
             self.snapshots.pop(0)
 

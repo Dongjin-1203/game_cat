@@ -1,7 +1,7 @@
-"""ONNX export of the Q-network, and local "deploy" of a model to the web app.
+"""ONNX export of the score network, and local "deploy" of a model to the web app.
 
-- export_onnx(): SB3 DQN q_net -> ONNX (input "obs" [N,20] float32, output "q" [N,9]),
-  checked against PyTorch with onnxruntime.
+- export_onnx(): policies.score_net(model) (DQN Q-values or PPO logits) -> ONNX
+  (input "obs" [N,20] float32, output "q" [N,9]), checked against PyTorch with onnxruntime.
 - `volley-export`: pulls an ONNX model from MLflow (a run artifact or a registry
   URI such as models:/volley-agent@champion), extracts its MLP weights into
   apps/web/public/models/<id>.bin (verified against onnxruntime) and updates
@@ -35,12 +35,12 @@ class _QNetWrapper(torch.nn.Module):
         return self.q_net(obs)
 
 
-def export_onnx(q_net: torch.nn.Module, path: Path) -> Path:
-    """Writes the Q-network as ONNX and verifies it matches PyTorch."""
+def export_onnx(net: torch.nn.Module, path: Path) -> Path:
+    """Writes the score network as ONNX and verifies it matches PyTorch."""
     import onnxruntime as ort
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    module = _QNetWrapper(q_net).cpu().eval()
+    module = _QNetWrapper(net).cpu().eval()
     dummy = torch.zeros(1, OBS_SIZE, dtype=torch.float32)
     torch.onnx.export(
         module,
