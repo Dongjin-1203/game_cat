@@ -649,9 +649,10 @@ def export_cli(path, web, *extra):
     export.main([str(path), "--name", "x", "--algo", "dqn", "--elo", "1000", "--web-dir", str(web), *extra])
 
 
-def edit_champion(web, file=None, model_id=None):
+def edit_champion(web, file=None, model_id=None, **fields):
     """Moves the champion's file to `file` (its entry follows, as the web app would
-    load it) and/or renames its id; the manifest stays valid."""
+    load it), renames its id and/or sets other entry `fields` (e.g. temperature);
+    the manifest stays valid."""
     path = web / "manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
     (entry,) = [m for m in manifest["models"] if m["difficulty"] == "champion"]
@@ -660,6 +661,7 @@ def edit_champion(web, file=None, model_id=None):
         entry["file"] = f"/models/{file}"
     if model_id:
         entry["id"] = model_id
+    entry.update(fields)
     path.write_text(json.dumps(manifest), encoding="utf-8")
     return entry
 
@@ -765,7 +767,8 @@ def test_export_writes_other_tiers_and_a_first_champion_only_when_asked(mlflow_t
 def test_publish_decides_from_the_folder_it_writes(tmp_path):
     """Review 3: a first-champion decision for an empty folder A must not let B's
     champion be replaced. Nothing is handed over: each write judges its own target."""
-    from volley_ml.export import ChampionGuardError, layers_sha256, prepare_web_model, publish_web_models
+    from volley_ml.export import (ChampionGuardError, champion_identity, layers_sha256, prepare_web_model,
+                                  publish_web_models, read_champion)
 
     empty_a = tmp_path / "a"
     empty_a.mkdir()
@@ -780,26 +783,26 @@ def test_publish_decides_from_the_folder_it_writes(tmp_path):
         publish_web_models(web_b, [champ], champion="first")
     # An incumbent checked elsewhere (A's champion) does not open B either.
     publish_web_models(empty_a, [champ], champion="first")
-    a_sha = layers_sha256(read_web_model("volley-champion", empty_a)[0])
+    a_id = champion_identity(*read_champion(empty_a))
     with pytest.raises(ChampionGuardError):
-        publish_web_models(web_b, [champ], champion="replace", incumbent_sha256=a_sha)
+        publish_web_models(web_b, [champ], champion="replace", incumbent_id=a_id)
     assert snapshot(web_b) == before
     # The incumbent of B itself does.
-    b_sha = layers_sha256(read_web_model("volley-champion", web_b)[0])
-    publish_web_models(web_b, [champ], champion="replace", incumbent_sha256=b_sha)
+    b_id = champion_identity(*read_champion(web_b))
+    publish_web_models(web_b, [champ], champion="replace", incumbent_id=b_id)
     assert layers_sha256(read_web_model("volley-champion", web_b)[0]) == layers_sha256(champ.layers)
 
 
 def test_publish_refuses_when_the_champion_changed_after_the_gate(tmp_path):
-    from volley_ml.export import ChampionGuardError, layers_sha256, prepare_web_model, publish_web_models
+    from volley_ml.export import ChampionGuardError, champion_identity, prepare_web_model, publish_web_models
 
     web = web_with_champion(tmp_path)
-    checked = layers_sha256(read_web_model("volley-champion", web)[0])
+    checked = champion_identity(*read_web_model("volley-champion", web))
     (web / "volley-champion.bin").write_bytes((web / "volley-easy.bin").read_bytes())
     changed = snapshot(web)
     champ = prepare_web_model(candidate_onnx(tmp_path), "volley-champion", "c", "champion", 1.0, "t", algo="dqn")
     with pytest.raises(ChampionGuardError):
-        publish_web_models(web, [champ], champion="replace", incumbent_sha256=checked)
+        publish_web_models(web, [champ], champion="replace", incumbent_id=checked)
     assert snapshot(web) == changed
 
 
@@ -886,7 +889,7 @@ def test_first_deploy_needs_the_flag_and_no_champion(mlflow_tmp, monkeypatch, tm
 
 
 def test_deploy_tiers_judges_the_target_folder(tmp_path):
-    from volley_ml.export import ChampionGuardError, layers_sha256
+    from volley_ml.export import ChampionGuardError, champion_identity
 
     web = web_with_champion(tmp_path)
     before = snapshot(web)
@@ -897,12 +900,12 @@ def test_deploy_tiers_judges_the_target_folder(tmp_path):
     (tmp_path / "other").mkdir()
     other = web_with_champion(tmp_path / "other")
     (other / "volley-champion.bin").write_bytes((other / "volley-easy.bin").read_bytes())  # another champion
-    wrong = layers_sha256(read_web_model("volley-champion", other)[0])
+    wrong = champion_identity(*read_web_model("volley-champion", other))
     with pytest.raises(ChampionGuardError):
-        cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, incumbent_sha256=wrong)
+        cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, incumbent_id=wrong)
     without_champion = {t: v for t, v in chosen.items() if t != "champion"}
     with pytest.raises(ChampionGuardError):
-        cal.deploy_tiers(without_champion, {"m": "x"}, onnx_files, web, incumbent_sha256=wrong)
+        cal.deploy_tiers(without_champion, {"m": "x"}, onnx_files, web, incumbent_id=wrong)
     assert snapshot(web) == before
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".web-")]
 
@@ -1019,3 +1022,184 @@ def test_a_champion_changed_during_the_match_check_registers_nothing(mlflow_tmp,
     changed = snapshot(web)
     assert changed["volley-champion.bin"] == changed["volley-easy.bin"]  # only the outside change
     assert no_versions()
+
+
+# --- lock file errors and one champion identity (PR #6 review 5) -----------------------
+
+
+def test_champion_identity_covers_the_weights_and_every_play_knob(tmp_path):
+    from volley_ml.export import champion_identity
+
+    web = web_with_champion(tmp_path)
+    layers, entry = read_web_model("volley-champion", web)
+    base = champion_identity(layers, entry)
+    assert base == champion_identity(layers, {**entry, "temperature": 0, "elo": 1, "name": "other"})
+    for change in ({"temperature": 1.0}, {"reactionDelay": 3}, {"frameSkip": 2}, {"algo": "ppo"}):
+        assert champion_identity(layers, {**entry, **change}) != base, change
+    other = read_web_model("volley-easy", web)[0]
+    assert champion_identity(other, entry) != base
+    for broken in ({"temperature": None}, {"reactionDelay": 1.5}, {"frameSkip": 0}, {"algo": "sac"}):
+        with pytest.raises(ValueError):
+            champion_identity(layers, {**entry, **broken})
+    with pytest.raises(ValueError):
+        champion_identity(layers, {k: v for k, v in entry.items() if k != "reactionDelay"})
+
+
+def test_publish_refuses_the_checked_weights_put_back_at_another_temperature(tmp_path):
+    """The review's reproduction at the final decision: the match was played against
+    the champion at temperature 1; meanwhile the same weights were deployed at 0."""
+    from volley_ml.export import ChampionGuardError, champion_identity, prepare_web_model, publish_web_models
+
+    web = web_with_champion(tmp_path)
+    edit_champion(web, temperature=1.0)
+    recorded = champion_identity(*read_web_model("volley-champion", web))
+    edit_champion(web, temperature=0.0)  # same weights, other knob
+    changed = snapshot(web)
+    champ = prepare_web_model(candidate_onnx(tmp_path), "volley-champion", "c", "champion", 1.0, "t", algo="dqn")
+    with pytest.raises(ChampionGuardError, match="temperature"):
+        publish_web_models(web, [champ], champion="replace", incumbent_id=recorded)
+    chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS if tier != "champion"}
+    with pytest.raises(ChampionGuardError):  # a kept champion is held to the same identity
+        cal.deploy_tiers(chosen, {"m": "x"}, {"m": candidate_onnx(tmp_path)}, web, incumbent_id=recorded)
+    assert snapshot(web) == changed
+
+
+def test_a_champion_redeployed_at_another_temperature_during_the_check_registers_nothing(
+        mlflow_tmp, monkeypatch, tmp_path):
+    """The review's reproduction end to end: calibrate A checked a match played against
+    the champion at temperature 1; B puts the same weights back at temperature 0 before
+    A takes the lock. A is refused under the lock and registers nothing."""
+    from volley_ml.export import ChampionGuardError
+
+    web = web_with_champion(tmp_path)
+    edit_champion(web, temperature=1.0)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    match = play_match(monkeypatch, uri, web)
+    fake_gate(monkeypatch, web, 1800.0)
+    real_check = cal.check_champion_match
+
+    def check_then_redeploy(*args, **kwargs):
+        r = real_check(*args, **kwargs)
+        edit_champion(web, temperature=0.0)
+        return r
+
+    monkeypatch.setattr(cal, "check_champion_match", check_then_redeploy)
+    with pytest.raises(ChampionGuardError, match="not the one the replacement gate checked"):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--champion-match", match])
+    champion = read_web_model("volley-champion", web)[1]
+    assert champion["temperature"] == 0.0 and champion["source"] == "old"
+    assert no_versions()
+
+
+def test_a_match_against_other_champion_knobs_is_refused_at_the_check(mlflow_tmp, monkeypatch, tmp_path):
+    web = web_with_champion(tmp_path)
+    edit_champion(web, temperature=1.0)
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    monkeypatch.setattr(compare, "play_game", lambda a, b, seed, game, max_frames, start_jitter=0: 1)
+    compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
+                        "--run-name", "match", "--champion-temperature", "0"])
+    match = mlflow.search_runs(experiment_names=["test"], output_format="list")[0].info.run_id
+    fake_gate(monkeypatch, web, 1800.0)
+    before = snapshot(web)
+    with pytest.raises(ValueError, match="as it plays"):
+        cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--champion-match", match])
+    assert snapshot(web) == before and no_versions()
+
+
+def failing_fdopen(monkeypatch, fail_open):
+    """os.fdopen whose file fails on write (disk full), or that fails itself."""
+    import errno
+    import os
+
+    real = os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        if fail_open:
+            raise OSError(errno.EMFILE, "Too many open files")
+        f = real(fd, *args, **kwargs)
+
+        def write(_):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        f.write = write
+        return f
+
+    monkeypatch.setattr(os, "fdopen", fdopen)
+
+
+@pytest.mark.parametrize("fail_open", [False, True])
+def test_a_lock_whose_holder_line_cannot_be_written_is_removed(tmp_path, monkeypatch, fail_open):
+    from volley_ml.export import web_lock
+
+    web = web_with_champion(tmp_path)
+    before = snapshot(web)
+    lock = tmp_path / ".web.deploy.lock"
+    with monkeypatch.context() as m:
+        failing_fdopen(m, fail_open)
+        with pytest.raises(OSError):
+            deploy_to_web(candidate_onnx(tmp_path), "volley-easy", "e", "easy", 1.0, "t", web, algo="dqn")
+        with pytest.raises(OSError), web_lock(web):
+            pass
+    assert not lock.exists()
+    assert snapshot(web) == before
+    deploy_to_web(candidate_onnx(tmp_path), "volley-easy", "e", "easy", 1.0, "t", web, algo="dqn")
+    assert not lock.exists()
+
+
+def test_reading_a_lock_holder_closes_its_handle(tmp_path, monkeypatch):
+    """An open handle on the lock file keeps Windows from deleting it."""
+    import builtins
+
+    from volley_ml import export
+    from volley_ml.export import WebLockError, web_lock
+
+    web = web_with_champion(tmp_path)
+    opened = []
+
+    def tracking_open(*args, **kwargs):
+        f = builtins.open(*args, **kwargs)
+        opened.append(f)
+        return f
+
+    monkeypatch.setattr(export, "open", tracking_open, raising=False)
+    with web_lock(web):
+        with pytest.raises(WebLockError):  # reads the holder line of the held lock
+            deploy_to_web(candidate_onnx(tmp_path), "volley-easy", "e", "easy", 1.0, "t", web, algo="dqn")
+        assert opened and all(f.closed for f in opened)
+    assert all(f.closed for f in opened)
+    assert not (tmp_path / ".web.deploy.lock").exists()
+
+
+def test_a_lock_that_cannot_be_removed_is_reported_with_its_path(tmp_path, monkeypatch):
+    import pathlib
+
+    from volley_ml.export import WebLockError, web_lock
+
+    web = web_with_champion(tmp_path)
+    lock = tmp_path / ".web.deploy.lock"
+    real_unlink = pathlib.Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name.endswith(".deploy.lock"):
+            raise PermissionError(13, "The process cannot access the file because it is being used")
+        return real_unlink(self, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "unlink", unlink)
+        with pytest.raises(WebLockError) as e, web_lock(web):
+            pass
+        assert str(lock) in str(e.value) and "by hand" in str(e.value)
+    # A failed deploy keeps its own error; the lock problem is added to it.
+    real_unlink(lock)
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "unlink", unlink)
+        with pytest.raises(RuntimeError, match="deploy failed") as e, web_lock(web):
+            raise RuntimeError("deploy failed")
+        assert any(str(lock) in n and "by hand" in n for n in e.value.__notes__)
+    # The lock left behind refuses the next deploy until it is deleted.
+    with pytest.raises(WebLockError, match="delete"):
+        deploy_to_web(candidate_onnx(tmp_path), "volley-easy", "e", "easy", 1.0, "t", web, algo="dqn")
+    real_unlink(lock)
+    deploy_to_web(candidate_onnx(tmp_path), "volley-easy", "e", "easy", 1.0, "t", web, algo="dqn")
+    assert not lock.exists()

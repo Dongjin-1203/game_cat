@@ -63,6 +63,7 @@ from .export import (
     ModelSource,
     WebLock,
     WebModel,
+    champion_identity,
     check_web_deploy,
     layers_sha256,
     mlp_forward,
@@ -407,20 +408,20 @@ def tier_models(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: d
 
 
 def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
-                 web_dir: Path, *, first_champion: bool = False, incumbent_sha256: str | None = None,
+                 web_dir: Path, *, first_champion: bool = False, incumbent_id: str | None = None,
                  lock: WebLock | None = None) -> None:
     """Replaces the web app's model set in `web_dir` with the chosen tiers, all
     or nothing, through export.publish_web_models(), which decides about the
     champion from `web_dir` itself in the same call. A champion tier in
     `chosen` is the first champion (`first_champion`, `web_dir` has none) or
-    replaces the incumbent with weights `incumbent_sha256` that the gate checked;
+    replaces the incumbent whose export.champion_identity() is `incumbent_id`
+    (the one the gate's match recorded);
     without one that incumbent is carried over unchanged.
     Refuses before touching anything if a tier's verification is invalid or a
     tier fails to convert. Runs under `web_dir`'s deploy lock (`lock`, or taken
     by publish_web_models())."""
     models, mode = tier_models(chosen, sources, onnx_files, first_champion)
-    publish_web_models(web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256, replace_set=True,
-                       lock=lock)
+    publish_web_models(web_dir, models, champion=mode, incumbent_id=incumbent_id, replace_set=True, lock=lock)
 
 
 def log_grid(trials: list[Trial]) -> None:
@@ -528,23 +529,24 @@ def base_sets(algos: dict[str, str], ppo_bases) -> list[tuple[str, dict[str, flo
 
 
 def check_champion_match(run_id: str, candidate: Trial, candidate_layers: Layers, incumbent_layers: Layers,
-                         incumbent_entry: dict) -> dict:
+                         incumbent_entry: dict) -> tuple[dict, str]:
     """The volley-match record (MLflow run `run_id`) that allows `candidate` to
     replace the current champion: played by this very model (weights) at the
-    candidate's temperature and delay, against the current champion's weights
-    and knobs, over CHAMPION_GAMES games, valid, and won at CHAMPION_WIN_RATE.
-    Raises ValueError otherwise."""
+    candidate's temperature and delay, against the current champion exactly as
+    it plays (export.champion_identity(): weights and knobs), over
+    CHAMPION_GAMES games, valid, and won at CHAMPION_WIN_RATE. Returns the
+    match row and the champion identity the match recorded, the value the
+    final decision under the deploy lock compares with; raises ValueError
+    otherwise."""
     import mlflow
 
     run = mlflow.get_run(run_id)
     p = run.data.params
     checks = [
         (p.get("challenger_sha256") == layers_sha256(candidate_layers), "was not played by the champion candidate"),
-        (p.get("champion_sha256") == layers_sha256(incumbent_layers), "was not played against the current champion"),
-        (p.get("champion_temperature") is not None
-         and float(p["champion_temperature"]) == float(incumbent_entry["temperature"])
-         and int(p.get("champion_reaction_delay", -1)) == int(incumbent_entry["reactionDelay"]),
-         "used other knobs for the current champion"),
+        (p.get("champion_identity") == champion_identity(incumbent_layers, incumbent_entry),
+         "was not played against the current champion as it plays (weights and knobs: temperature, "
+         "reaction delay, frame skip, algo); a match recorded before champion identities cannot be used"),
         (int(p.get("challenger_reaction_delay", -1)) == candidate.reaction_delay,
          "used another reaction delay for the candidate"),
     ]
@@ -562,7 +564,7 @@ def check_champion_match(run_id: str, candidate: Trial, candidate_layers: Layers
         raise ValueError(f"champion match {run_id} is invalid ({r['capped']} of {r['games']} games capped)")
     if not r["win_rate"] >= CHAMPION_WIN_RATE:
         raise ValueError(f"champion match {run_id}: win rate {r['win_rate']:.3f} < {CHAMPION_WIN_RATE}")
-    return r
+    return r, p["champion_identity"]
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -702,13 +704,13 @@ def main(argv: list[str] | None = None) -> None:
                 raise ChampionGuardError("--champion-match given but the web app has no current champion")
             if not args.first_champion:
                 raise ChampionGuardError("the web app has no champion: a first deploy needs --first-champion")
-            incumbent_sha256 = None
+            incumbent_id = None
         elif args.first_champion:
             raise ChampionGuardError("--first-champion: the web app already has a champion")
         elif not args.champion_match:
             print("keeping the current champion: no --champion-match (docs/design.md 4-2)")
             del chosen["champion"]
-            incumbent_sha256 = layers_sha256(incumbent[0])
+            incumbent_id = champion_identity(*incumbent)
         else:
             candidate = chosen["champion"]
             check_valid({"champion": candidate})
@@ -720,8 +722,9 @@ def main(argv: list[str] | None = None) -> None:
             if not candidate.elo > inc.elo:
                 raise ValueError(f"champion candidate Elo {candidate.elo:.0f} is not above the current "
                                  f"champion's {inc.elo:.0f}")
-            r = check_champion_match(args.champion_match, candidate, models[candidate.model], inc_layers, inc_entry)
-            incumbent_sha256 = layers_sha256(inc_layers)
+            # The final decision (under the lock) compares the champion with what the match recorded.
+            r, incumbent_id = check_champion_match(args.champion_match, candidate, models[candidate.model],
+                                                   inc_layers, inc_entry)
             print(f"champion replaced: Elo {candidate.elo:.0f} > {inc.elo:.0f}, match {r['wins']}-{r['losses']} "
                   f"({r['win_rate']:.3f})")
         # Nothing is registered for a tier that cannot be published (check_valid in tier_models).
@@ -730,7 +733,7 @@ def main(argv: list[str] | None = None) -> None:
         # volley-export). Its champion is decided again now, after the match check and before
         # any registry version is created: a refused deploy registers nothing.
         with web_lock(args.web_dir) as lock:
-            check_web_deploy(args.web_dir, models, lock=lock, champion=mode, incumbent_sha256=incumbent_sha256,
+            check_web_deploy(args.web_dir, models, lock=lock, champion=mode, incumbent_id=incumbent_id,
                              replace_set=True)
             # Every version an alias will point to is settled and checked before a web file changes.
             versions = {}
@@ -741,8 +744,15 @@ def main(argv: list[str] | None = None) -> None:
             for tier, t in chosen.items():
                 print(f"plan {tier}: {REGISTERED_MODEL} v{versions[t.model]} ({sources[t.model]}, {t.algo}, "
                       f"delay {t.reaction_delay}, temperature {t.temperature:g}, elo {t.elo:.0f})")
-            publish_web_models(args.web_dir, models, champion=mode, incumbent_sha256=incumbent_sha256,
-                               replace_set=True, lock=lock)
+            try:
+                publish_web_models(args.web_dir, models, champion=mode, incumbent_id=incumbent_id,
+                                   replace_set=True, lock=lock)
+            except Exception as e:
+                listed = ", ".join(f"v{v}" for v in sorted(set(versions.values()), key=int))
+                e.add_note(f"the web models were not deployed and no alias was moved: {REGISTERED_MODEL} "
+                           f"{listed}, settled (registered where needed) for this deploy, are not deployed; "
+                           "a version registered here has no alias and can be deleted or reused by the next run")
+                raise
             client = mlflow.MlflowClient()
             for tier, t in chosen.items():
                 source, version = sources[t.model], versions[t.model]

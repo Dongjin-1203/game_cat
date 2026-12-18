@@ -51,8 +51,9 @@ from .calibrate import (
     parse_named,
     verify_elo,
 )
+from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP
-from .export import WEB_MODELS_DIR, layers_sha256, onnx_to_mlp, read_web_model, resolve_model_source
+from .export import WEB_MODELS_DIR, champion_identity, layers_sha256, onnx_to_mlp, read_web_model, resolve_model_source
 from .policies import ALGOS, check_algo, check_temperature, temperature_label
 
 # The temperatures a model is measured at when none are given. A deployed PPO may
@@ -354,7 +355,12 @@ def match_main(argv: list[str] | None = None) -> None:
                            "start_jitter": args.start_jitter,
                            # Which weights played: volley-calibrate --champion-match checks these.
                            "challenger_sha256": layers_sha256(challenger.layers),
-                           "champion_sha256": layers_sha256(champion.layers)})
+                           "champion_sha256": layers_sha256(champion.layers),
+                           # The champion as it played (weights and knobs): the only value
+                           # a champion replacement is decided by (export.champion_identity).
+                           "champion_identity": champion_identity(champion.layers, {
+                               "algo": champion.algo, "temperature": champion.temperatures[0],
+                               "reactionDelay": champion.reaction_delay, "frameSkip": FRAME_SKIP})})
         champ = Player(champion.name, champion.layers, champion.temperatures[0], champion.reaction_delay)
         results = []
         for t in challenger.temperatures:

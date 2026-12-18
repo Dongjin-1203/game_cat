@@ -18,8 +18,9 @@ touches the champion (the entry with difficulty "champion", docs/design.md
 4-2): a champion entry, or a target file that is the current champion's file
 (compared as files, not names). It is fail-closed: a current champion it
 cannot read and verify blocks the write. It replaces a champion only when the
-current one is the incumbent a passed volley-calibrate --champion-match gate
-checked (its weights' sha256), and writes a first champion only when asked to
+current one is exactly the incumbent a passed volley-calibrate --champion-match
+gate checked: its champion_identity() (weights and the knobs it plays with) is
+the one the match recorded. It writes a first champion only when asked to
 (--first-champion) and the folder has none. A set deploy writes into a staging
 folder it makes itself and checks the target again before moving files in.
 Model ids are single file names: lower-case letters, digits and single hyphens.
@@ -29,7 +30,9 @@ without a manifest, is a damaged folder: nothing is written there, a first
 champion included. The decision and the writing for one folder run under its
 deploy lock (web_lock(): a lock file created with O_EXCL next to the folder),
 shared by volley-export and volley-calibrate; a deploy that finds the lock
-taken is refused at once, without waiting.
+taken is refused at once, without waiting. A lock file this process created is
+removed even if writing its holder line fails; a lock it cannot remove is
+reported with its path, never left silently.
 """
 
 from __future__ import annotations
@@ -273,7 +276,7 @@ def _write_manifest(web_dir: Path, manifest: dict) -> None:
                                            encoding="utf-8")
 
 
-def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumbent_sha256: str | None,
+def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumbent_id: str | None,
                     replace_set: bool):
     """The champion decision of publish_web_models(), from `web_dir`'s own
     manifest and files. Returns its current champion (or None); raises
@@ -289,8 +292,10 @@ def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumb
     if champion in ("replace", "keep"):
         if current is None:
             raise ChampionGuardError(f"{web_dir} has no champion to {champion} (a first one needs --first-champion)")
-        if layers_sha256(current[0]) != incumbent_sha256:
-            raise ChampionGuardError(f"the champion in {web_dir} is not the one the replacement gate checked")
+        if champion_identity(*current) != incumbent_id:
+            raise ChampionGuardError(
+                f"the champion in {web_dir} is not the one the replacement gate checked (its weights or the "
+                "knobs it plays with, e.g. temperature or reaction delay, differ from the match's record)")
     if champion == "none":
         if new or hits:
             raise ChampionGuardError(
@@ -335,10 +340,38 @@ class WebLockError(ValueError):
     """Another deploy holds the web folder's lock (or a crashed one left it)."""
 
 
+def _read_holder(path: Path) -> str:
+    """The holder line of a lock file, read through a handle closed on return
+    (an open handle would keep Windows from deleting the file)."""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _release_lock(path: Path, token: str, written: bool) -> None:
+    """Removes the lock file this process created: always when its holder line
+    was never fully written (the file is ours, whatever it holds), else only if
+    it still holds our token (a lock deleted by hand and taken by another deploy
+    is left alone). Raises WebLockError, naming the file, if it cannot."""
+    try:
+        if not written or _read_holder(path) == token:
+            path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise WebLockError(
+            f"could not remove this deploy's lock file {path} ({e}). Until it is gone every deploy to its "
+            f"web folder is refused: make sure no deploy is running, then delete {path} by hand.") from e
+
+
 @contextmanager
 def web_lock(web_dir: Path) -> Iterator[WebLock]:
     """Exclusive deploy access to `web_dir`: creates its lock file with O_EXCL
-    and removes it on exit. Refuses at once (WebLockError) if the file exists."""
+    and removes it on exit. Refuses at once (WebLockError) if the file exists.
+
+    From the moment the file is created it is cleaned up: a failure while
+    writing the holder line removes it too. A lock that cannot be removed
+    raises WebLockError naming it; if the deploy itself failed, that error is
+    raised with the lock problem added as a note."""
     path = _lock_path(web_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     token = f"pid {os.getpid()} at {time.strftime('%Y-%m-%d %H:%M:%S')} ({uuid.uuid4().hex})"
@@ -346,56 +379,64 @@ def web_lock(web_dir: Path) -> Iterator[WebLock]:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         try:
-            holder = path.read_text(encoding="utf-8").strip()
+            holder = _read_holder(path).strip()
         except OSError:
             holder = "unknown holder"
         raise WebLockError(
             f"another deploy to {web_dir} holds its lock file {path} ({holder}); nothing was changed. "
             f"Wait for that deploy to finish and run again. If no deploy is running (a crashed one left the "
             f"file), check {web_dir} and delete {path} by hand before running again.") from None
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(token)
+    written = False
     try:
-        yield WebLock(path, token)
-    finally:
         try:
-            if path.read_text(encoding="utf-8") == token:
-                path.unlink()
-        except OSError:
-            pass
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            os.close(fd)
+            raise
+        with f:
+            f.write(token)
+        written = True
+        yield WebLock(path, token)
+    except BaseException as error:
+        try:
+            _release_lock(path, token, written)
+        except WebLockError as release_error:
+            error.add_note(str(release_error))
+        raise
+    _release_lock(path, token, written)
 
 
 def _require_lock(web_dir: Path, lock: WebLock) -> None:
     try:
-        held = _same_file(lock.path, _lock_path(web_dir)) and lock.path.read_text(encoding="utf-8") == lock.token
+        held = _same_file(lock.path, _lock_path(web_dir)) and _read_holder(lock.path) == lock.token
     except OSError:
         held = False
     if not held:
         raise WebLockError(f"the deploy lock of {web_dir} is not held by this deploy")
 
 
-def _check_request(models: list[WebModel], champion: str, incumbent_sha256: str | None) -> None:
+def _check_request(models: list[WebModel], champion: str, incumbent_id: str | None) -> None:
     if champion not in CHAMPION_MODES:
         raise ValueError(f"champion must be one of {CHAMPION_MODES}, got {champion!r}")
-    if (champion in ("replace", "keep")) != (incumbent_sha256 is not None):
-        raise ValueError("incumbent_sha256 goes with champion='replace' or 'keep', and only with them")
+    if (champion in ("replace", "keep")) != (incumbent_id is not None):
+        raise ValueError("incumbent_id goes with champion='replace' or 'keep', and only with them")
     ids = [check_model_id(m.model_id) for m in models]
     if len({i.casefold() for i in ids}) != len(ids):
         raise ValueError(f"model ids repeat: {ids}")
 
 
 def check_web_deploy(web_dir: Path, models: list[WebModel], *, lock: WebLock, champion: str = "none",
-                     incumbent_sha256: str | None = None, replace_set: bool = False) -> None:
+                     incumbent_id: str | None = None, replace_set: bool = False) -> None:
     """publish_web_models()'s decision without writing, under `web_dir`'s held
     lock: e.g. before registry versions are created for a deploy, so that a
     refused deploy registers nothing. publish_web_models() decides again."""
     _require_lock(web_dir, lock)
-    _check_request(models, champion, incumbent_sha256)
-    _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+    _check_request(models, champion, incumbent_id)
+    _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
 
 
 def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str = "none",
-                       incumbent_sha256: str | None = None, replace_set: bool = False,
+                       incumbent_id: str | None = None, replace_set: bool = False,
                        lock: WebLock | None = None) -> list[Path]:
     """Writes `models` into `web_dir`, the folder the web app serves, and is the
     only function that writes web model files. The champion decision is made in
@@ -404,8 +445,9 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
     - "none": nothing here may be a champion entry, or the current champion's
       id or file (compared with samefile / resolved, case-normalised paths);
     - "first": `web_dir` has no champion and exactly one model is one;
-    - "replace": `web_dir`'s champion has weights `incumbent_sha256` (the
-      incumbent the replacement gate checked) and exactly one model replaces it;
+    - "replace": `web_dir`'s champion has champion_identity() `incumbent_id`
+      (the incumbent the replacement gate's match recorded, weights and knobs)
+      and exactly one model replaces it;
     - "keep" (with `replace_set`): that same champion is carried over unchanged.
 
     Without `replace_set` each model's file and entry are written in place
@@ -417,13 +459,13 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
     The decision and the writing run under `web_dir`'s deploy lock: `lock` when
     the caller holds it already (volley-calibrate, which decides once more
     before registering), else taken here."""
-    _check_request(models, champion, incumbent_sha256)
+    _check_request(models, champion, incumbent_id)
     if lock is None:
         with web_lock(web_dir) as own:
-            return publish_web_models(web_dir, models, champion=champion, incumbent_sha256=incumbent_sha256,
+            return publish_web_models(web_dir, models, champion=champion, incumbent_id=incumbent_id,
                                       replace_set=replace_set, lock=own)
     _require_lock(web_dir, lock)
-    current = _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+    current = _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
 
     if not replace_set:
         manifest = read_manifest(web_dir)
@@ -453,10 +495,10 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
             shutil.copy2(kept_file, staging / kept_file.name)
             entries.append(kept_entry)
         _write_manifest(staging, {"models": entries})
-        if champion == "keep" and layers_sha256(read_champion(staging)[0]) != incumbent_sha256:
+        if champion == "keep" and champion_identity(*read_champion(staging)) != incumbent_id:
             raise ChampionGuardError("the champion carried over is not the checked one")
         # Decided again on the target right before the move: it may have changed meanwhile.
-        _judge_champion(web_dir, models, champion, incumbent_sha256, replace_set)
+        _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
         _swap_in(staging, web_dir)
     return [web_dir / f"{m.model_id}.bin" for m in models]
 
@@ -591,6 +633,34 @@ def layers_sha256(layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
         h.update(np.asarray(w, dtype="<f4").tobytes(order="C"))
         h.update(np.asarray(b, dtype="<f4").tobytes())
     return h.hexdigest()
+
+
+def champion_identity(layers: list[tuple[np.ndarray, np.ndarray]], knobs: dict) -> str:
+    """The one identity of a champion as it plays: what decides a match's result.
+    It covers the weights (layers_sha256) and their shapes, and the knobs the web
+    app plays them with, as manifest keys in `knobs`: temperature, reactionDelay,
+    frameSkip, and algo (dqn when absent, as in the web app). volley-match
+    records it for the champion it played; a replacement is allowed only while
+    the current champion's identity is exactly that record. This is the only
+    function that makes it: every champion comparison goes through it."""
+    import hashlib
+
+    try:
+        delay, skip = knobs["reactionDelay"], knobs["frameSkip"]
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (delay, skip)) or delay < 0 or skip < 1:
+            raise ValueError(f"reactionDelay {delay!r} / frameSkip {skip!r} are not a delay >= 0 and a skip >= 1")
+        fields = {
+            "weights": layers_sha256(layers),
+            "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
+            "algo": check_algo(knobs.get("algo", "dqn")),
+            "temperature": check_temperature(knobs["temperature"]),
+            "reactionDelay": delay,
+            "frameSkip": skip,
+        }
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"cannot identify the champion: {e!r}") from e
+    blob = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+    return "champion-v1:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 # Values the training run's `algo` tag has had. Runs before PPO tagged Double DQN as "double-dqn".
