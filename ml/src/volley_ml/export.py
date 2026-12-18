@@ -201,17 +201,56 @@ def resolve_algo(arg: str | None, tag: str | None) -> str:
     return algo
 
 
-def run_algo_tag(model_uri: str) -> str | None:
-    """The `algo` tag of the MLflow run that produced `model_uri`, if it can be found."""
+def source_run_id(model_uri: str) -> str | None:
+    """The MLflow run behind `model_uri`.
+
+    runs:/<id>/... names its run directly, so even a plain artifact (no model
+    metadata) is traced to it. models:/<name>/<version> and models:/<name>@<alias>
+    are resolved through the Model Registry. Other URIs fall back to the model
+    metadata; None when no run can be found.
+    """
     import mlflow
 
+    if model_uri.startswith("runs:/"):
+        run_id = model_uri[len("runs:/"):].split("/", 1)[0]
+        return run_id or None
+    if model_uri.startswith("models:/"):
+        ref = model_uri[len("models:/"):].split("/")
+        client = mlflow.MlflowClient()
+        if "@" in ref[0]:
+            name, alias = ref[0].split("@", 1)
+            return client.get_model_version_by_alias(name, alias).run_id or None
+        if len(ref) >= 2 and ref[1].isdigit():
+            return client.get_model_version(ref[0], ref[1]).run_id or None
     try:
         info = mlflow.models.get_model_info(model_uri)
     except Exception:  # noqa: BLE001 - a URI without model metadata has no run to read
         return None
-    if not info.run_id:
+    return info.run_id or None
+
+
+def run_algo_tag(model_uri: str) -> str | None:
+    """The `algo` tag of the MLflow run that produced `model_uri` (None when the
+    URI leads to no run, or the run has no such tag)."""
+    import mlflow
+
+    run_id = source_run_id(model_uri)
+    if run_id is None:
         return None
-    return mlflow.get_run(info.run_id).data.tags.get("algo")
+    return mlflow.get_run(run_id).data.tags.get("algo")
+
+
+def resolve_temperature(algo: str, temperature: float | None) -> float:
+    """DQN keeps the old default (0 = argmax). Whether a deployed PPO acts by
+    argmax (T=0) or by its trained distribution (T=1) is not decided yet, so a
+    PPO export must name the temperature."""
+    if temperature is not None:
+        if not temperature >= 0:
+            raise ValueError(f"--temperature must be >= 0, got {temperature}")
+        return temperature
+    if algo == "dqn":
+        return 0.0
+    raise ValueError("--temperature is required for a ppo model (0 = argmax, 1 = the trained distribution)")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -220,7 +259,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--id", required=True, help="model id used in the web app, e.g. dqn-v1")
     parser.add_argument("--name", required=True, help="display name, e.g. '훈련생 고양이'")
     parser.add_argument("--difficulty", default="normal", choices=["easy", "normal", "hard", "champion"])
-    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument(
+        "--temperature", type=float, help="softmax temperature used in the browser. dqn default: 0; required for ppo"
+    )
     parser.add_argument("--reaction-delay", type=int, default=0)
     parser.add_argument("--elo", type=float, help="override the Elo shown in the web app (e.g. a re-evaluation)")
     parser.add_argument(
@@ -236,6 +277,7 @@ def main(argv: list[str] | None = None) -> None:
     setup_mlflow()
     try:
         algo = resolve_algo(args.algo, run_algo_tag(args.model_uri))
+        temperature = resolve_temperature(algo, args.temperature)
     except ValueError as e:
         parser.error(str(e))
     local = Path(mlflow.artifacts.download_artifacts(args.model_uri))
@@ -243,9 +285,12 @@ def main(argv: list[str] | None = None) -> None:
 
     elo = args.elo
     try:
-        info = mlflow.models.get_model_info(args.model_uri)
-        if elo is None and info.run_id:
-            elo = mlflow.get_run(info.run_id).data.metrics.get("best/elo")
+        run_id = source_run_id(args.model_uri)
+        if elo is None and run_id:
+            # runs:/<id>/onnx_t1 is the export of best_t1.zip, so its Elo is best_t1/elo.
+            leaf = args.model_uri.rstrip("/").rsplit("/", 1)[-1]
+            best = "best" + leaf[len("onnx"):] if leaf.startswith("onnx") else "best"
+            elo = mlflow.get_run(run_id).data.metrics.get(f"{best}/elo")
     except Exception:  # noqa: BLE001 - Elo is optional metadata
         pass
 
@@ -257,11 +302,11 @@ def main(argv: list[str] | None = None) -> None:
         elo,
         args.model_uri,
         args.web_dir,
-        args.temperature,
+        temperature,
         args.reaction_delay,
         algo=algo,
     )
-    print(f"deployed {args.model_uri} ({algo}) -> {target}")
+    print(f"deployed {args.model_uri} ({algo}, temperature {temperature:g}) -> {target}")
 
 
 if __name__ == "__main__":

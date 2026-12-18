@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import tempfile
 import time
 import zipfile
@@ -97,11 +98,26 @@ class Best:
         return f"{self.name}.zip"
 
 
+def temperature_label(temperature: float) -> str:
+    """A name part for a temperature: distinct temperatures get distinct labels,
+    and only letters, digits and "_" are used (MLflow refuses "." in model names).
+    Whole numbers keep their plain form (0 -> "0", 1 -> "1"); others spell the
+    exact float with "p" for the point (0.5 -> "0p5", 0.12345671 -> "0p12345671")."""
+    if not math.isfinite(temperature) or temperature < 0:
+        raise ValueError(f"temperature must be a finite number >= 0, got {temperature!r}")
+    if temperature == int(temperature):
+        return str(int(temperature))
+    text = repr(temperature)
+    if "e" in text:
+        raise ValueError(f"temperature {text} is too small or too large to name; use a plain decimal")
+    return text.replace(".", "p")
+
+
 def eval_prefix(temperature: float, select_temperatures: Sequence[float]) -> str:
     """eval/ for the single select temperature, eval_t<T>/ for every other case."""
     if len(select_temperatures) == 1 and temperature == select_temperatures[0]:
         return "eval"
-    return f"eval_t{temperature:g}"
+    return f"eval_t{temperature_label(temperature)}"
 
 
 class MlflowCallback(BaseCallback):
@@ -147,6 +163,10 @@ class MlflowCallback(BaseCallback):
         self.snapshot_freq = snapshot_freq
         self.log_freq = log_freq
         self.eval_temperatures = tuple(eval_temperatures)  # read once, even from an iterator
+        if len(set(self.eval_temperatures)) != len(self.eval_temperatures):
+            raise ValueError("eval_temperatures must be distinct")
+        for t in self.eval_temperatures:
+            temperature_label(t)  # rejects negative, non-finite and unnameable values
         self.select_temperatures = tuple(select_temperatures)
         if not self.select_temperatures or len(set(self.select_temperatures)) != len(self.select_temperatures):
             raise ValueError("select_temperatures must be distinct and not empty")
@@ -154,7 +174,7 @@ class MlflowCallback(BaseCallback):
             raise ValueError("every select temperature must be one of eval_temperatures")
         many = len(self.select_temperatures) > 1
         self.best = {
-            t: Best(eval_prefix(t, self.select_temperatures), f"best_t{t:g}" if many else "best")
+            t: Best(eval_prefix(t, self.select_temperatures), f"best_t{temperature_label(t)}" if many else "best")
             for t in self.select_temperatures
         }
         self.snapshot_temperature = snapshot_temperature
@@ -377,6 +397,10 @@ def build_model(args: argparse.Namespace, venv: VecEnv) -> Any:
         if found != args.algo:
             raise ValueError(f"--init-from is a {found} checkpoint, cannot continue it with --algo {args.algo}")
         model = load_model(path, args.algo, env=venv, device="cpu", custom_objects=hyper)
+        # SB3 reseeds the model and the envs with the checkpoint's seed on load.
+        # --seed wins, so the run uses the seed it records.
+        model.seed = args.seed
+        model.set_random_seed(args.seed)
         if args.algo == "ppo":
             check_relu(model)
         return model
@@ -390,7 +414,18 @@ def build_model(args: argparse.Namespace, venv: VecEnv) -> Any:
 
 
 def parse_temperatures(text: str) -> tuple[float, ...]:
-    return tuple(float(x) for x in text.split(","))
+    temperatures = tuple(float(x) for x in text.split(","))
+    for t in temperatures:
+        temperature_label(t)
+    return temperatures
+
+
+# Tags volley-train writes itself (the run's algorithm and comparison conditions,
+# and best/best_t<T> markers). --tag cannot set them.
+RESERVED_TAGS = {
+    "algo", "algo_variant", "opponent", "rules_version", "seed", "steps", "n_envs",
+    "touch_reward", "anneal_frac", "eval_points", "init_from",
+}  # fmt: skip
 
 
 def parse_tags(items: Sequence[str] | None) -> dict[str, str]:
@@ -399,6 +434,8 @@ def parse_tags(items: Sequence[str] | None) -> dict[str, str]:
         key, sep, value = item.partition("=")
         if not sep or not key:
             raise ValueError(f"--tag expects KEY=VALUE, got {item!r}")
+        if key in RESERVED_TAGS or key == "best" or key.startswith(("best_", "mlflow.")):
+            raise ValueError(f"--tag {key}: reserved, volley-train records it from the run itself")
         tags[key] = value
     return tags
 
@@ -456,8 +493,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.eval_points <= 0:
         parser.error("--eval-points must be positive")
     resolve_algo_args(parser, args)
-    eval_temperatures = parse_temperatures(args.eval_temperatures)
-    select_temperatures = parse_temperatures(args.select_temperatures)
+    try:
+        eval_temperatures = parse_temperatures(args.eval_temperatures)
+        select_temperatures = parse_temperatures(args.select_temperatures)
+    except ValueError as e:
+        parser.error(f"temperatures: {e}")
+    if len(set(eval_temperatures)) != len(eval_temperatures):
+        parser.error("--eval-temperatures must be distinct")
     if any(t not in eval_temperatures for t in select_temperatures):
         parser.error("--select-temperatures must be a subset of --eval-temperatures")
     if len(set(select_temperatures)) != len(select_temperatures):
@@ -498,7 +540,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         }
         if args.algo == "dqn":
             tags["algo_variant"] = "double-dqn"
-        mlflow.set_tags({**tags, **extra_tags})
+        mlflow.set_tags({**extra_tags, **tags})  # parse_tags keeps the two apart; ours win regardless
         mlflow.log_params({**vars(args), "frame_skip": FRAME_SKIP})
 
         callback = MlflowCallback(

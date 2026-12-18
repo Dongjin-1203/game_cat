@@ -287,15 +287,22 @@ def test_export_writes_the_run_algo_and_keeps_other_entries(mlflow_tmp):
     (web / "manifest.json").write_text(json.dumps({"models": [old]}), encoding="utf-8")
     (web / "volley-easy.bin").write_bytes(b"old")
     uri = log_onnx_run(mlflow_tmp, {"algo": "ppo"})
-    export.main([uri, "--id", "ppo-test", "--name", "PPO", "--web-dir", str(web)])
+    export.main([uri, "--id", "ppo-test", "--name", "PPO", "--temperature", "1", "--web-dir", str(web)])
     models = json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"]
     assert models[0] == old and (web / "volley-easy.bin").read_bytes() == b"old"
     assert models[1]["id"] == "ppo-test" and models[1]["algo"] == "ppo"
+    assert models[1]["temperature"] == 1.0 and models[1]["source"] == uri
 
 
 @pytest.mark.parametrize(
     "tags, argv, message",
-    [({"algo": "ppo"}, ["--algo", "dqn"], "disagrees"), ({}, [], "no algo")],
+    [
+        ({"algo": "ppo"}, ["--algo", "dqn"], "disagrees"),
+        ({}, [], "no algo"),
+        # Until the deployed PPO temperature is decided, a PPO export must name it.
+        ({"algo": "ppo"}, [], "--temperature is required"),
+        ({}, ["--algo", "ppo"], "--temperature is required"),
+    ],
 )
 def test_export_refuses_a_wrong_or_missing_algo(mlflow_tmp, capsys, tags, argv, message):
     web = mlflow_tmp / "web"
@@ -311,3 +318,110 @@ def test_export_reads_legacy_double_dqn_tag(mlflow_tmp):
     uri = log_onnx_run(mlflow_tmp, {"algo": "double-dqn"})
     export.main([uri, "--id", "old-dqn", "--name", "x", "--web-dir", str(web)])
     assert json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]["algo"] == "dqn"
+
+
+def test_dqn_export_keeps_the_argmax_default(mlflow_tmp):
+    web = mlflow_tmp / "web"
+    uri = log_onnx_run(mlflow_tmp, {"algo": "dqn"})
+    export.main([uri, "--id", "d", "--name", "x", "--web-dir", str(web)])
+    assert json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]["temperature"] == 0.0
+
+
+def test_export_checks_the_run_tag_of_a_raw_onnx_artifact(mlflow_tmp, capsys):
+    """A plain artifact has no model metadata, but runs:/<id>/... still names its run."""
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    path = export_onnx(net, mlflow_tmp / "raw.onnx")
+    with mlflow.start_run() as run:
+        mlflow.set_tag("algo", "ppo")
+        mlflow.log_artifact(str(path))
+    uri = f"runs:/{run.info.run_id}/raw.onnx"
+    assert export.run_algo_tag(uri) == "ppo"
+    web = mlflow_tmp / "web"
+    with pytest.raises(SystemExit):
+        export.main([uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(web)])
+    assert "disagrees" in capsys.readouterr().err and not web.exists()
+    export.main([uri, "--id", "x", "--name", "x", "--temperature", "0", "--web-dir", str(web)])
+    assert json.loads((web / "manifest.json").read_text(encoding="utf-8"))["models"][0]["algo"] == "ppo"
+
+
+@pytest.mark.parametrize("ref", ["version", "alias"])
+def test_export_checks_the_run_tag_of_a_registered_model(mlflow_tmp, capsys, ref):
+    uri = log_onnx_run(mlflow_tmp, {"algo": "ppo"})
+    version = mlflow.register_model(uri, "volley-agent").version
+    client = mlflow.MlflowClient()
+    client.set_registered_model_alias("volley-agent", "candidate", version)
+    model_uri = f"models:/volley-agent/{version}" if ref == "version" else "models:/volley-agent@candidate"
+    assert export.run_algo_tag(model_uri) == "ppo"
+    with pytest.raises(SystemExit):
+        export.main([model_uri, "--id", "x", "--name", "x", "--algo", "dqn", "--web-dir", str(mlflow_tmp / "web")])
+    assert "disagrees" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["algo", "seed", "steps", "opponent", "touch_reward", "best", "best_t1", "mlflow.user"])
+def test_user_tags_cannot_overwrite_run_conditions(key, capsys):
+    with pytest.raises(SystemExit):
+        train.main(ppo_args("--tag", f"{key}=x"))
+    assert "reserved" in capsys.readouterr().err
+
+
+def test_run_tags_win_over_user_tags(mlflow_tmp, monkeypatch):
+    """Even if a reserved key got past parse_tags, the recorded value is the real one."""
+    monkeypatch.setattr(train, "parse_tags", lambda items: {"algo": "dqn", "seed": "999"})
+    train.main(ppo_args("--run-name", "forced", "--eval-freq", "1000000"))
+    tags = mlflow.search_runs(experiment_names=["volley-ppo"], output_format="list")[0].data.tags
+    assert (tags["algo"], tags["seed"]) == ("ppo", "0")
+
+
+# --- temperature names -------------------------------------------------------------
+
+
+def test_temperature_labels_are_distinct_and_mlflow_safe():
+    from volley_ml.train import temperature_label
+
+    assert [temperature_label(t) for t in (0.0, 1.0, 2.0, 0.5)] == ["0", "1", "2", "0p5"]
+    a, b = temperature_label(0.12345671), temperature_label(0.12345672)
+    assert a != b and a.replace("p", "").isdigit() and b.replace("p", "").isdigit()
+    for bad in (-1.0, float("nan"), float("inf"), 1e-7):
+        with pytest.raises(ValueError):
+            temperature_label(bad)
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "1e-7", "0,0"])
+def test_train_rejects_unusable_temperatures(value, capsys):
+    with pytest.raises(SystemExit):
+        train.main(ppo_args("--eval-temperatures", value, "--select-temperatures", value.split(",")[0]))
+    assert "temperature" in capsys.readouterr().err
+
+
+def test_close_fractional_temperatures_keep_separate_metrics_and_exports(mlflow_tmp):
+    temps = "0.12345671,0.12345672"
+    train.main(ppo_args("--run-name", "frac", "--eval-temperatures", temps, "--select-temperatures", temps))
+    run = mlflow.search_runs(experiment_names=["volley-ppo"], output_format="list")[0]
+    names = ["t0p12345671", "t0p12345672"]
+    for n in names:
+        assert f"eval_{n}/valid" in run.data.metrics
+    client = mlflow.MlflowClient()
+    sb3 = {a.path for a in client.list_artifacts(run.info.run_id, "sb3")}
+    exported = [n for n in names if run.data.tags.get(f"best_{n}") != "none"]
+    assert exported, "no valid evaluation at all"
+    for n in exported:
+        assert f"sb3/best_{n}.zip" in sb3
+        assert list(Path(mlflow.artifacts.download_artifacts(f"runs:/{run.info.run_id}/onnx_{n}")).rglob("*.onnx"))
+
+
+# --- continued training seed -----------------------------------------------------------
+
+
+def test_continued_training_uses_the_requested_seed(tmp_path):
+    """SB3 reseeds a loaded model with the checkpoint's seed; --seed must win."""
+    model = tiny_ppo(seed=3)
+    model.save(tmp_path / "ppo.zip")
+
+    def rollout(seed):
+        resumed = build_model(build_args("ppo", tmp_path / "ppo.zip", seed=seed, n_steps=64), weak_venv(0))
+        assert resumed.seed == seed
+        resumed.learn(64)
+        return resumed.rollout_buffer.actions.copy()
+
+    np.testing.assert_array_equal(rollout(29), rollout(29))
+    assert not np.array_equal(rollout(29), rollout(3))
