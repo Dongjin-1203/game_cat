@@ -1,0 +1,29 @@
+# Local MLflow tracking server: one store for every worktree on this PC.
+#   cd ml && docker compose up -d      ->  http://127.0.0.1:5000
+# The image is deploy/mlflow/Dockerfile, the same one Cloud Run runs.
+# Runs and artifacts live in the named volume game-cat-mlflow, outside the repo.
+# Artifacts go through the server (--serve-artifacts): clients only talk HTTP
+# and log artifact URIs of the form mlflow-artifacts:/..., as on the remote server.
+name: game-cat-mlflow
+
+services:
+  mlflow:
+    build: ../deploy/mlflow
+    image: game-cat-mlflow:local
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --serve-artifacts
+      - --artifacts-destination=/mlflow/artifacts
+    ports:
+      - "127.0.0.1:5000:5000"   # this PC only, never the LAN
+    volumes:
+      - mlflow-data:/mlflow
+    restart: unless-stopped
+
+volumes:
+  mlflow-data:
+    name: game-cat-mlflow

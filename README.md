@@ -40,7 +40,7 @@ uv run volley-train --algo ppo --opponent weak --steps 400000 --init-from runs:/
 # (새 모델은 --seed 생략 시 0)
 # 실행 예시: 약한 봇 + 강한 봇 상대로 이어서 학습 (일지의 실험에는 쓰지 않음)
 uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<run_id>/sb3/best.zip
-uv run mlflow ui --backend-store-uri sqlite:///mlflow.db                      # http://localhost:5000
+# 학습 기록은 아래 "MLflow 서버" 절의 서버 하나로 간다 (UI: http://127.0.0.1:5000)
 # 난이도 4단계 보정 후 웹 상대 목록에 배포 (apps/web/public/models/)
 uv run volley-calibrate --model stage1=runs:/<run_id>/onnx --model stage2=models:/volley-agent/<version> --deploy
 # 모델 하나만 올릴 때
@@ -54,6 +54,36 @@ uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련�
 uv run --group dev pytest
 cd ../apps/web && npm run check-model -- volley-hard 300 --knobs   # 웹 컨트롤러로 강한 봇과 대전해 Python 결과와 비교
 ```
+
+## MLflow 서버
+학습·보정·내보내기 명령은 모두 MLflow 추적 서버 하나에 기록한다. 주소는 환경변수 `MLFLOW_TRACKING_URI`이고, 비어 있으면 `http://127.0.0.1:5000`이다.
+서버가 응답하지 않으면 명령은 다른 곳(로컬 `mlflow.db`, `mlruns/`)에 몰래 기록하지 않고 켜는 법을 알려 주며 멈춘다.
+artifact(체크포인트, ONNX)는 서버가 받아 저장한다(`--serve-artifacts`). 클라이언트는 HTTP로만 주고받고, run의 artifact 경로는 `mlflow-artifacts:/...`가 된다.
+
+로컬 서버 (Docker Desktop 필요):
+```bash
+cd ml
+docker compose up -d          # http://127.0.0.1:5000 (이 PC에서만 열림)
+docker compose ps             # 상태 확인
+docker compose down           # 끄기 (기록은 볼륨에 남는다)
+```
+- 이미지는 `deploy/mlflow/Dockerfile`(공식 `ghcr.io/mlflow/mlflow` + PostgreSQL·GCS 드라이버)이다. 원격 서버도 같은 이미지를 쓴다. 서버 MLflow 버전은 이 파일에서, 클라이언트 버전은 `ml/pyproject.toml`에서 같은 값으로 고정한다.
+- 기록과 artifact는 Docker 볼륨 `game-cat-mlflow`에 있다(레포 밖). 작업 폴더(worktree)를 몇 개 만들어도 같은 서버에 모인다. `docker compose down -v`는 볼륨까지 지우므로 쓰지 않는다.
+- `restart: unless-stopped`라서 Docker Desktop이 켜지면 서버도 다시 켜진다. 로그인 때 자동으로 켜려면 Docker Desktop 설정의 "Start Docker Desktop when you sign in"이 켜져 있어야 한다.
+
+다른 서버로 바꾸기: 환경변수 하나만 바꾼다.
+```bash
+MLFLOW_TRACKING_URI=http://127.0.0.1:5001 uv run volley-train ...      # bash
+$env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5001"                      # PowerShell
+```
+
+원격 서버 (GCP): 배포는 별도 작업이며 이 레포에 배포 설정은 없다. 서비스 이름·프로젝트·리전과 접속 인증 방식은 아직 미정이다.
+배포 후에는 이 PC에서 프록시를 127.0.0.1:5000에 열고 그대로 학습하는 방식을 쓸 예정이다(로컬 서버는 끄고 연다).
+```bash
+gcloud run services proxy <service> --project <project> --region <region> --port 5000
+```
+
+기존 작업 폴더에 흩어진 `ml/mlflow.db`·`ml/mlruns/`의 기록을 이 서버로 옮기는 일은 최종 서버가 정해진 뒤 따로 한다.
 
 ## 강화학습 노트북 (ml/notebooks/)
 정책 기반 알고리즘을 `VolleyEnv`에서 PyTorch로 직접 구현한 공부 자료다. 실행 결과가 저장돼 있어 그냥 읽어도 된다.
