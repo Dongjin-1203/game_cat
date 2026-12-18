@@ -12,7 +12,12 @@ Two deterministic players can rally forever: a game that reaches
 MAX_FRAMES_PER_GAME is recorded as capped and left out of the win rate. If
 more than MAX_CAPPED_SHARE of the games are capped the match is invalid and
 is played again with a shifted seed, at most MAX_EVAL_RETRIES times
-(docs/ppo-integration-plan.md 5-1, rule 5).
+(docs/ppo-integration-plan.md 5-1, rule 5). Every serve of the match starts
+from a varied state (vary_serve, owner decision 2026-12-18): the players and
+the ball are moved within START_JITTER of their usual serve positions, drawn
+from the match seed. The rules and the players' behaviour stay as they are;
+only the states the match samples change. The web game and the training
+environment never do this, and --start-jitter 0 turns it off.
 
 A model is NAME=URI with URI one of runs:/..., models:/..., a local .onnx
 path, or web:<id> for a model already in the web app (its .bin and manifest
@@ -31,6 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
+from volley_core import constants as C
 from volley_core import init, is_terminal, step, winner
 
 from .calibrate import (
@@ -56,6 +62,19 @@ MATCH_SEED = 4_000
 EXPERIMENT = "volley-compare"
 
 CAPPED = -1  # outcome of a game stopped by the frame cap
+
+# How far (centi-px) vary_serve moves each player and the served ball from their
+# usual serve x: +-60 px. Every value stays a state the real game reaches:
+# - players stay on their own half, clear of the wall and the net
+#   (START_X +- 6000 = 4000..16000 and 64000..76000, inside the clamp range
+#   3200..36300 and 43700..76800 of core._min_x/_max_x);
+# - the ball stays above the server's half (4000..16000 / 64000..76000, at
+#   least BALL_R from the wall) at the usual serve height, with the serve speed
+#   the core already draws (+-BALL_SERVE_VX_RANGE);
+# - the server can still reach the serve: the two are at most 120 px apart,
+#   20 frames of walking (PLAYER_SPEED 6 px), and the ball takes about 31
+#   frames to fall from BALL_SERVE_Y to the server's hit circle.
+START_JITTER = 6000
 
 
 @dataclass
@@ -118,32 +137,48 @@ class Player:
     reaction_delay: int = 0
 
 
-def play_game(a: Player, b: Player, seed: int, game: int, max_frames: int = MAX_FRAMES_PER_GAME) -> int:
+def vary_serve(s, rng: np.random.Generator, jitter: int = START_JITTER) -> None:
+    """Moves both players and the ball of a serve that has not started (the
+    pause after a point, or a new game) by up to `jitter` from their usual x.
+    Only x changes; see START_JITTER for why every result is a reachable state."""
+    for side, p in enumerate(s.players):
+        p.x = C.START_X[side] + int(rng.integers(-jitter, jitter + 1))
+    s.ball.x = C.START_X[s.server] + int(rng.integers(-jitter, jitter + 1))
+
+
+def play_game(a: Player, b: Player, seed: int, game: int, max_frames: int = MAX_FRAMES_PER_GAME,
+              start_jitter: int = 0) -> int:
     """One game to the end, `a` on side game % 2 (sides alternate). 1 if `a`
     wins, 0 if `b` wins, CAPPED if the game reached `max_frames`. Each player
-    samples from a generator of its own, derived from (seed, game)."""
+    samples from a generator of its own, derived from (seed, game). With
+    `start_jitter` > 0 every serve starts from vary_serve(), drawn from a third
+    generator of (seed, game); 0 plays the game exactly as before."""
     side_a = game % 2
-    rng_a, rng_b = (np.random.default_rng(s) for s in np.random.SeedSequence([seed, game]).spawn(2))
+    rng_a, rng_b, rng_start = (np.random.default_rng(s) for s in np.random.SeedSequence([seed, game]).spawn(3))
     agent_a = WebAgent(a.layers, a.temperature, a.reaction_delay, rng_a)
     agent_b = WebAgent(b.layers, b.temperature, b.reaction_delay, rng_b)
     s = init(seed * 1000 + game)
+    if start_jitter:
+        vary_serve(s, rng_start, start_jitter)
     for _ in range(max_frames):
         if is_terminal(s):
             break
         ia = agent_a.next(s, side_a)
         ib = agent_b.next(s, 1 - side_a)
         if side_a == 0:
-            step(s, ia, ib)
+            events = step(s, ia, ib)
         else:
-            step(s, ib, ia)
+            events = step(s, ib, ia)
+        if start_jitter and events & C.EV_SCORE and not is_terminal(s):
+            vary_serve(s, rng_start, start_jitter)  # the next serve was just set up
     if not is_terminal(s):
         return CAPPED
     return int(winner(s) == side_a)
 
 
 def _play_games(args) -> list[int]:
-    a, b, seed, games, max_frames = args
-    return [play_game(a, b, seed, g, max_frames) for g in games]
+    a, b, seed, games, max_frames, start_jitter = args
+    return [play_game(a, b, seed, g, max_frames, start_jitter) for g in games]
 
 
 @dataclass
@@ -167,11 +202,12 @@ class HeadToHead:
 def head_to_head(challenger: Player, champion: Player, n_games: int = CHAMPION_GAMES, seed: int = MATCH_SEED,
                  workers: int | None = None, max_frames: int = MAX_FRAMES_PER_GAME,
                  max_capped_share: float = MAX_CAPPED_SHARE, min_win_rate: float = CHAMPION_WIN_RATE,
-                 max_retries: int = MAX_EVAL_RETRIES) -> HeadToHead:
+                 max_retries: int = MAX_EVAL_RETRIES, start_jitter: int = 0) -> HeadToHead:
     """Plays `n_games` games (the count bounds the match, so it always ends).
     Capped games are left out of the win rate; more than
     capped_allowance(n_games) of them makes the attempt invalid and the match is
-    played again with the seed moved by RETRY_SEED_STEP."""
+    played again with the seed moved by RETRY_SEED_STEP. `start_jitter` is
+    passed to play_game (volley-match uses START_JITTER)."""
     if n_games <= 0:
         raise ValueError(f"games must be positive, got {n_games}")
     max_capped = capped_allowance(n_games, max_capped_share)
@@ -179,7 +215,8 @@ def head_to_head(challenger: Player, champion: Player, n_games: int = CHAMPION_G
     capped_total = 0
     for attempt in range(max_retries + 1):
         s = seed + attempt * RETRY_SEED_STEP
-        tasks = [(challenger, champion, s, range(i, n_games, chunks), max_frames) for i in range(chunks)]
+        tasks = [(challenger, champion, s, range(i, n_games, chunks), max_frames, start_jitter)
+                 for i in range(chunks)]
         with ProcessPoolExecutor(max_workers=workers) as pool:
             outcomes = [o for part in pool.map(_play_games, tasks) for o in part]
         if len(outcomes) != n_games:
@@ -283,6 +320,8 @@ def match_main(argv: list[str] | None = None) -> None:
     parser.add_argument("--champion-temperature", type=float, help="default: dqn 0, web: its manifest value")
     parser.add_argument("--games", type=int, default=CHAMPION_GAMES)
     parser.add_argument("--seed", type=int, default=MATCH_SEED)
+    parser.add_argument("--start-jitter", type=int, default=START_JITTER,
+                        help=f"centi-px each serve's players and ball are moved by (default {START_JITTER}, 0: off)")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
     parser.add_argument("--experiment", default=EXPERIMENT)
@@ -291,6 +330,8 @@ def match_main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.games <= 0:
         parser.error("--games must be positive")
+    if not 0 <= args.start_jitter <= START_JITTER:
+        parser.error(f"--start-jitter must be within 0..{START_JITTER} (the range that keeps real-game states)")
 
     import mlflow
 
@@ -310,6 +351,7 @@ def match_main(argv: list[str] | None = None) -> None:
                            "champion_algo": champion.algo, "champion_temperature": champion.temperatures[0],
                            "champion_reaction_delay": champion.reaction_delay,
                            "challenger_reaction_delay": challenger.reaction_delay,
+                           "start_jitter": args.start_jitter,
                            # Which weights played: volley-calibrate --champion-match checks these.
                            "challenger_sha256": layers_sha256(challenger.layers),
                            "champion_sha256": layers_sha256(champion.layers)})
@@ -318,7 +360,7 @@ def match_main(argv: list[str] | None = None) -> None:
         for t in challenger.temperatures:
             name = f"{challenger.name}@T{t:g}"
             r = head_to_head(Player(name, challenger.layers, t, challenger.reaction_delay), champ, args.games,
-                             args.seed, args.workers)
+                             args.seed, args.workers, start_jitter=args.start_jitter)
             print(describe(r), flush=True)
             results.append({"temperature": t, **asdict(r)})
             key = f"t{temperature_label(t)}"

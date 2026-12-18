@@ -9,12 +9,28 @@ import mlflow
 import numpy as np
 import pytest
 import torch
-from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE
+from volley_core import BOT_STRONG, BOT_WEAK, OBS_SIZE, hash_state, init, is_terminal, step, winner
+from volley_core.constants import (
+    BALL_R,
+    COURT_W,
+    EV_HIT,
+    EV_SCORE,
+    IN_LEFT,
+    IN_RIGHT,
+    NET_HALF_W,
+    NET_X,
+    PHASE_PAUSE,
+    PLAYER_R,
+    PLAYER_SPEED,
+    POINT_PAUSE_FRAMES,
+    START_X,
+)
 
 from volley_ml import calibrate as cal
 from volley_ml import compare
 from volley_ml.calibrate import (
     MAX_CAPPED_SHARE,
+    MAX_FRAMES_PER_GAME,
     TEMPERATURES_BY_ALGO,
     Trial,
     base_sets,
@@ -25,7 +41,7 @@ from volley_ml.calibrate import (
     play_vs_bot,
     verify_elo,
 )
-from volley_ml.compare import CAPPED, Player, head_to_head, load_model_spec, play_game
+from volley_ml.compare import START_JITTER, CAPPED, Player, head_to_head, load_model_spec, play_game, vary_serve
 from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult
 from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, read_web_model
 
@@ -272,8 +288,148 @@ def test_play_game_is_reproducible_and_reports_caps():
     assert play_game(a, b, seed=5, game=0, max_frames=100) == CAPPED
 
 
+# --- varied serves (volley-match only) ----------------------------------------------
+
+
+def play_game_before_variation(a, b, seed, game, max_frames=MAX_FRAMES_PER_GAME):
+    """play_game as it was before start variation; (outcome, final state hash)."""
+    side_a = game % 2
+    rng_a, rng_b = (np.random.default_rng(s) for s in np.random.SeedSequence([seed, game]).spawn(2))
+    agent_a = cal.WebAgent(a.layers, a.temperature, a.reaction_delay, rng_a)
+    agent_b = cal.WebAgent(b.layers, b.temperature, b.reaction_delay, rng_b)
+    s = init(seed * 1000 + game)
+    for _ in range(max_frames):
+        if is_terminal(s):
+            break
+        ia = agent_a.next(s, side_a)
+        ib = agent_b.next(s, 1 - side_a)
+        if side_a == 0:
+            step(s, ia, ib)
+        else:
+            step(s, ib, ia)
+    outcome = CAPPED if not is_terminal(s) else int(winner(s) == side_a)
+    return outcome, hash_state(s)
+
+
+def play_recording(monkeypatch, *args, **kwargs):
+    """play_game(*args, **kwargs) and the hash of the state it ended in."""
+    states = []
+
+    def recording_init(seed):
+        states.append(init(seed))
+        return states[-1]
+
+    monkeypatch.setattr(compare, "init", recording_init)
+    outcome = play_game(*args, **kwargs)
+    monkeypatch.undo()
+    return outcome, hash_state(states[0])
+
+
+def test_play_game_without_variation_is_the_game_it_was(monkeypatch):
+    a, b = Player("a", random_layers(1), 1.0), Player("b", random_layers(2), 1.0)
+    for game, max_frames in ((0, MAX_FRAMES_PER_GAME), (1, MAX_FRAMES_PER_GAME), (2, 700)):
+        assert play_recording(monkeypatch, a, b, 5, game, max_frames, 0) == \
+            play_game_before_variation(a, b, 5, game, max_frames)
+
+
+def test_varied_games_repeat_with_their_seed_and_differ_from_unvaried_ones(monkeypatch):
+    a, b = Player("a", random_layers(1), 1.0), Player("b", random_layers(2), 1.0)
+    for game in range(3):
+        varied = play_recording(monkeypatch, a, b, 5, game, start_jitter=START_JITTER)
+        assert varied == play_recording(monkeypatch, a, b, 5, game, start_jitter=START_JITTER)
+        assert varied != play_recording(monkeypatch, a, b, 5, game, start_jitter=0)
+    assert play_recording(monkeypatch, a, b, 5, 0, start_jitter=START_JITTER) != \
+        play_recording(monkeypatch, a, b, 6, 0, start_jitter=START_JITTER)
+
+
+def test_every_serve_of_a_varied_game_is_varied(monkeypatch):
+    calls = []
+    original = compare.vary_serve
+
+    def spy(s, rng, jitter):
+        assert s.phase == PHASE_PAUSE and s.timer == POINT_PAUSE_FRAMES  # before the serve starts
+        original(s, rng, jitter)
+        calls.append(s.copy())
+
+    states = []
+    monkeypatch.setattr(compare, "vary_serve", spy)
+    monkeypatch.setattr(compare, "init", lambda seed: states.append(init(seed)) or states[-1])
+    a, b = Player("a", random_layers(1), 1.0), Player("b", random_layers(2), 1.0)
+    assert play_game(a, b, 5, 0, start_jitter=START_JITTER) in (0, 1)
+    assert len(calls) == sum(states[0].score)  # one per point played, the first serve included
+    for s in calls:
+        for side, p in enumerate(s.players):
+            assert abs(p.x - START_X[side]) <= START_JITTER
+        assert abs(s.ball.x - START_X[s.server]) <= START_JITTER
+    assert len({(s.players[0].x, s.players[1].x, s.ball.x) for s in calls}) > 1
+
+
+class FixedDraws:
+    def __init__(self, *values):
+        self.values = list(values)
+
+    def integers(self, lo, hi):
+        v = self.values.pop(0)
+        assert lo <= v < hi
+        return v
+
+
+@pytest.mark.parametrize("server", [0, 1])
+@pytest.mark.parametrize("player_off,ball_off", [(-START_JITTER, START_JITTER), (START_JITTER, -START_JITTER),
+                                                 (-START_JITTER, -START_JITTER), (START_JITTER, START_JITTER)])
+def test_varied_serves_stay_real_game_states_the_server_can_reach(server, player_off, ball_off):
+    s = init(3)
+    s.server = server
+    offsets = [player_off if side == server else -player_off for side in (0, 1)]
+    vary_serve(s, FixedDraws(*offsets, ball_off), START_JITTER)
+    for side, p in enumerate(s.players):
+        lo = PLAYER_R if side == 0 else NET_X + NET_HALF_W + PLAYER_R
+        hi = NET_X - NET_HALF_W - PLAYER_R if side == 0 else COURT_W - PLAYER_R
+        assert lo <= p.x <= hi
+    assert (s.ball.x < NET_X - NET_HALF_W - BALL_R) == (server == 0)
+    assert BALL_R <= s.ball.x <= COURT_W - BALL_R
+    # A server that walks to the ball touches it before it lands.
+    for _ in range(POINT_PAUSE_FRAMES + 200):
+        dx = s.ball.x - s.players[server].x
+        move = IN_RIGHT if dx > PLAYER_SPEED else IN_LEFT if dx < -PLAYER_SPEED else 0
+        events = step(s, *((move, 0) if server == 0 else (0, move)))
+        if events & EV_HIT:
+            assert s.touch_side == server
+            return
+        assert not events & EV_SCORE
+    pytest.fail("the serve was never touched")
+
+
+def test_match_cli_varies_serves_unless_turned_off(mlflow_tmp, monkeypatch, tmp_path):
+    uri = log_onnx_run(mlflow_tmp, "dqn")
+    torch.manual_seed(1)
+    champ = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    deploy_to_web(export_onnx(champ, tmp_path / "c.onnx"), "volley-champion", "c", "champion", 1700.0, "t",
+                  tmp_path / "web", algo="dqn")
+    monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
+    seen = []
+
+    def play(a, b, seed, game, max_frames, start_jitter=0):
+        seen.append(start_jitter)
+        return 1
+
+    monkeypatch.setattr(compare, "play_game", play)
+    base = ["--challenger", uri, "--games", "4", "--web-dir", str(tmp_path / "web"), "--experiment", "test",
+            "--workers", "2"]
+    compare.match_main(base + ["--run-name", "on"])
+    assert set(seen) == {START_JITTER}
+    seen.clear()
+    compare.match_main(base + ["--run-name", "off", "--start-jitter", "0"])
+    assert set(seen) == {0}
+    runs = {r.info.run_name: r for r in mlflow.search_runs(experiment_names=["test"], output_format="list")}
+    assert runs["on"].data.params["start_jitter"] == str(START_JITTER)
+    assert runs["off"].data.params["start_jitter"] == "0"
+    with pytest.raises(SystemExit):
+        compare.match_main(base + ["--start-jitter", str(START_JITTER + 1)])
+
+
 def scripted_games(capped_games_by_seed, wins_of=lambda g: g % 3 != 0):
-    def play(a, b, seed, game, max_frames):
+    def play(a, b, seed, game, max_frames, start_jitter=0):
         if game in capped_games_by_seed.get(seed, ()):
             return CAPPED
         return int(wins_of(game))
@@ -314,7 +470,7 @@ def test_head_to_head_plays_every_game_once(monkeypatch):
     monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
     seen = []
 
-    def play(a, b, seed, game, max_frames):
+    def play(a, b, seed, game, max_frames, start_jitter=0):
         seen.append(game)
         return 1
 
@@ -387,7 +543,7 @@ def fake_gate(monkeypatch, web, candidate_elo, valid=True):
 def play_match(monkeypatch, uri, web, outcome=lambda g: 1):
     """A real volley-match record (scripted games) of `uri` against the web champion; its run id."""
     monkeypatch.setattr(compare, "ProcessPoolExecutor", InProcessPool)
-    monkeypatch.setattr(compare, "play_game", lambda a, b, seed, game, max_frames: outcome(game))
+    monkeypatch.setattr(compare, "play_game", lambda a, b, seed, game, max_frames, start_jitter=0: outcome(game))
     compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
                         "--run-name", "match"])
     return mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'match'",
