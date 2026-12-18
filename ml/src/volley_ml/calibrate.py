@@ -10,6 +10,12 @@ combination against the rule-bot anchors, and picks the combination whose Elo
 is closest to each tier's target. The strongest model with no knobs is the
 champion tier.
 
+A game stopped by MAX_FRAMES_PER_GAME (a rally that never ends) makes the
+measurement incomplete. It is measured again with a shifted seed, at most
+MAX_EVAL_RETRIES times; a measurement still incomplete after that is invalid.
+Invalid trials are never picked, and --deploy refuses to touch the web app or
+the registry if any tier's verification is invalid.
+
     uv run volley-calibrate --model stage1=runs:/<id>/onnx --model stage2=models:/volley-agent/3
     uv run volley-calibrate ... --deploy   # also publish the 4 tiers to the web app
 """
@@ -39,8 +45,9 @@ from volley_core import (
 from volley_core import constants as C
 
 from .env import FRAME_SKIP
-from .evaluate import MatchResult, elo_from_results
+from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP, MatchResult, elo_from_results
 from .export import WEB_MODELS_DIR, deploy_to_web, mlp_forward, onnx_to_mlp
+from .policies import choose_action
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
 # (1 point of 16 vs a 1625 model). Within a first-to-15 match a ~55 Elo
@@ -63,15 +70,6 @@ TOLERANCE = 40.0
 MAX_FRAMES_PER_GAME = 60 * 60 * 10
 
 Layers = list[tuple[np.ndarray, np.ndarray]]
-
-
-def choose_action(q: np.ndarray, temperature: float, rng: np.random.Generator) -> int:
-    """Same rule as chooseAction() in controllers.ts."""
-    best = int(np.argmax(q))
-    if temperature <= 0:
-        return best
-    p = np.exp((q - q[best]) / temperature)
-    return int(rng.choice(len(q), p=p / p.sum()))
 
 
 class WebAgent:
@@ -104,18 +102,28 @@ class WebAgent:
 
 
 def play_vs_bot(layers: Layers, temperature: float, reaction_delay: int, level: int, n_points: int,
-                seed: int) -> MatchResult:
-    """Plays `n_points` rallies against a rule bot, alternating sides every game."""
+                seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> MatchResult:
+    """Plays `n_points` rallies against a rule bot, alternating sides every game.
+
+    A game that reaches `max_frames_per_game` ends the call at once, with the
+    rallies decided so far and capped_games=1 (not `complete`). Every other game
+    is played to its end, so the call always returns; a total frame budget
+    guards that too."""
+    name = "bot-weak" if level == BOT_WEAK else "bot-strong"
     rng = np.random.default_rng(seed)
     won = lost = 0
     game = 0
+    frames_left = max(1, n_points) * max_frames_per_game
     while won + lost < n_points:
         side = game % 2
         agent = WebAgent(layers, temperature, reaction_delay, rng)
         s = init(seed * 1000 + game)
-        for _ in range(MAX_FRAMES_PER_GAME):
+        for _ in range(max_frames_per_game):
             if is_terminal(s) or won + lost >= n_points:
                 break
+            if frames_left <= 0:
+                return MatchResult(name, won, lost, n_points, 1)
+            frames_left -= 1
             a = agent.next(s, side)
             b = bot_input(s, 1 - side, level)
             before = (s.score[0], s.score[1])
@@ -127,8 +135,10 @@ def play_vs_bot(layers: Layers, temperature: float, reaction_delay: int, level: 
                 won += 1
             elif s.score[1 - side] > before[1 - side]:
                 lost += 1
+        if not is_terminal(s) and won + lost < n_points:
+            return MatchResult(name, won, lost, n_points, 1)  # the game hit the frame cap
         game += 1
-    return MatchResult("bot-weak" if level == BOT_WEAK else "bot-strong", won, lost)
+    return MatchResult(name, won, lost, n_points, 0)
 
 
 @dataclass
@@ -139,15 +149,26 @@ class Trial:
     weak_share: float
     strong_share: float
     elo: float
+    # False when some requested rally was never decided, even after retries.
+    valid: bool = True
+    retries: int = 0
+    capped_games: int = 0
 
 
 def measure(model: str, layers: Layers, reaction_delay: int, temperature: float, n_points: int,
-            seed: int) -> Trial:
+            seed: int, max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Trial:
     # The same seed for every combination (common random numbers) makes their
     # differences less noisy than their absolute values.
-    weak = play_vs_bot(layers, temperature, reaction_delay, BOT_WEAK, n_points, seed)
-    strong = play_vs_bot(layers, temperature, reaction_delay, BOT_STRONG, n_points, seed + 1)
-    return Trial(model, reaction_delay, temperature, weak.share, strong.share, elo_from_results([weak, strong]))
+    capped = 0
+    for attempt in range(MAX_EVAL_RETRIES + 1):
+        s = seed + attempt * RETRY_SEED_STEP
+        weak = play_vs_bot(layers, temperature, reaction_delay, BOT_WEAK, n_points, s, max_frames_per_game)
+        strong = play_vs_bot(layers, temperature, reaction_delay, BOT_STRONG, n_points, s + 1, max_frames_per_game)
+        capped += weak.capped_games + strong.capped_games
+        if weak.complete and strong.complete:
+            elo = elo_from_results([weak, strong])
+            return Trial(model, reaction_delay, temperature, weak.share, strong.share, elo, True, attempt, capped)
+    return Trial(model, reaction_delay, temperature, weak.share, strong.share, math.nan, False, attempt, capped)
 
 
 def _measure_task(args) -> Trial:
@@ -161,26 +182,50 @@ def _play_task(args) -> MatchResult:
     return play_vs_bot(*args)
 
 
+@dataclass
+class Verification:
+    elo: float  # NaN when invalid
+    valid: bool
+    retries: int
+    capped_games: int  # over all attempts
+    points: int  # decided rallies of the last attempt, both bots
+    points_requested: int
+
+
 def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points: int,
-               seeds=VERIFY_SEEDS, workers: int | None = None) -> float:
+               seeds=VERIFY_SEEDS, workers: int | None = None,
+               max_frames_per_game: int = MAX_FRAMES_PER_GAME) -> Verification:
     """Re-measures one setting over many seeds (games within a seed are
-    correlated, so one 300-point sample can be off by ~50 Elo near steep knobs)."""
-    tasks = [(layers, temperature, reaction_delay, level, n_points, seed + level)
-             for level in (BOT_WEAK, BOT_STRONG) for seed in seeds]
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(_play_task, tasks))
-    pooled = []
-    for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
-        rs = [r for r, t in zip(results, tasks) if t[3] == level]
-        pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs)))
-    return elo_from_results(pooled)
+    correlated, so one 300-point sample can be off by ~50 Elo near steep knobs).
+    Invalid if any seed against either bot leaves a rally undecided after the retries."""
+    capped = 0
+    for attempt in range(MAX_EVAL_RETRIES + 1):
+        shift = attempt * RETRY_SEED_STEP
+        tasks = [(layers, temperature, reaction_delay, level, n_points, seed + shift + level, max_frames_per_game)
+                 for level in (BOT_WEAK, BOT_STRONG) for seed in seeds]
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_play_task, tasks))
+        capped += sum(r.capped_games for r in results)
+        points = sum(r.points for r in results)
+        requested = sum(r.points_requested for r in results)
+        if all(r.complete for r in results):
+            pooled = []
+            for level, name in ((BOT_WEAK, "bot-weak"), (BOT_STRONG, "bot-strong")):
+                rs = [r for r, t in zip(results, tasks) if t[3] == level]
+                pooled.append(MatchResult(name, sum(r.points_won for r in rs), sum(r.points_lost for r in rs)))
+            return Verification(elo_from_results(pooled), True, attempt, capped, points, requested)
+    return Verification(math.nan, False, attempt, capped, points, requested)
 
 
 def pick(trials: list[Trial], target: float, tolerance: float = TOLERANCE) -> Trial:
-    close = [t for t in trials if abs(t.elo - target) <= tolerance]
+    """Only valid trials compete; raises ValueError if there is none."""
+    valid = [t for t in trials if t.valid]
+    if not valid:
+        raise ValueError("no valid trial to pick from")
+    close = [t for t in valid if abs(t.elo - target) <= tolerance]
     if close:
         return min(close, key=lambda t: (t.temperature, t.reaction_delay, abs(t.elo - target)))
-    return min(trials, key=lambda t: abs(t.elo - target))
+    return min(valid, key=lambda t: abs(t.elo - target))
 
 
 def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, workers: int | None = None,
@@ -191,10 +236,40 @@ def calibrate(models: dict[str, Layers], n_points: int, seed: int = 2024, worker
     ]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         trials = list(pool.map(_measure_task, tasks))
-    unmodified = [t for t in trials if t.reaction_delay == 0 and t.temperature == 0]
-    chosen = {tier: pick(trials, target) for tier, target in TARGET_ELO.items()}
+    return trials, choose_tiers(trials)
+
+
+def choose_tiers(trials: list[Trial]) -> dict[str, Trial]:
+    """The trial for every tier: the closest to each target Elo, and for the
+    champion the strongest without knobs. Invalid trials are never chosen."""
+    unmodified = [t for t in trials if t.valid and t.reaction_delay == 0 and t.temperature == 0]
+    chosen = {}
+    for tier, target in TARGET_ELO.items():
+        try:
+            chosen[tier] = pick(trials, target)
+        except ValueError:
+            raise ValueError(f"tier {tier}: no valid trial (every combination left rallies undecided)") from None
+    if not unmodified:
+        raise ValueError("tier champion: no valid trial without knobs")
     chosen["champion"] = max(unmodified, key=lambda t: t.elo)
-    return trials, chosen
+    return chosen
+
+
+def deploy_tiers(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: dict[str, Path],
+                 web_dir: Path) -> None:
+    """Replaces the web app's model set with the chosen tiers. Refuses before
+    deleting anything if a tier's verification is invalid."""
+    invalid = [tier for tier, t in chosen.items() if not t.valid]
+    if invalid:
+        raise ValueError(f"not deploying: invalid verification for {', '.join(invalid)}")
+    # The tier set replaces whatever the web app listed before.
+    web_dir.mkdir(parents=True, exist_ok=True)
+    for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"]:
+        f.unlink(missing_ok=True)
+    for tier, t in chosen.items():
+        model_id, display = TIER_WEB[tier]
+        deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model], web_dir,
+                      t.temperature, t.reaction_delay)
 
 
 def _load_onnx(uri: str):
@@ -250,38 +325,44 @@ def main() -> None:
         trials, chosen = calibrate(models, args.points, workers=args.workers)
         mlflow.log_dict({"trials": [asdict(t) for t in trials]}, "calibration/trials.json")
         mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, "calibration/chosen.json")
+        invalid = [t for t in trials if not t.valid]
+        mlflow.log_metrics({"grid/invalid_trials": len(invalid),
+                            "grid/capped_games": sum(t.capped_games for t in trials)})
         for t in sorted(trials, key=lambda t: (t.model, t.reaction_delay, t.temperature)):
             print(f"{t.model:>8} delay={t.reaction_delay:>2} temp={t.temperature:.2f}  "
-                  f"weak={t.weak_share:.2f} strong={t.strong_share:.2f} elo={t.elo:6.0f}")
+                  f"weak={t.weak_share:.2f} strong={t.strong_share:.2f} elo={t.elo:6.0f}"
+                  + ("" if t.valid else "  INVALID (rallies left undecided)"))
         print()
         for tier, t in chosen.items():
             # The grid picks the setting; the shown Elo comes from a larger re-measurement.
             grid_elo = t.elo
-            t.elo = verify_elo(models[t.model], t.reaction_delay, t.temperature, args.points, workers=args.workers)
+            v = verify_elo(models[t.model], t.reaction_delay, t.temperature, args.points, workers=args.workers)
+            t.elo, t.valid, t.retries, t.capped_games = v.elo, v.valid, v.retries, v.capped_games
             target = TARGET_ELO.get(tier, math.nan)
             print(f"{tier:>8}: {t.model} delay={t.reaction_delay} temp={t.temperature} "
-                  f"elo={t.elo:.0f} (grid {grid_elo:.0f}, target {target:.0f})")
-            mlflow.log_metrics({f"{tier}/elo": t.elo, f"{tier}/grid_elo": grid_elo,
-                                f"{tier}/reaction_delay": t.reaction_delay, f"{tier}/temperature": t.temperature})
+                  f"elo={t.elo:.0f} (grid {grid_elo:.0f}, target {target:.0f})"
+                  + ("" if v.valid else f"  INVALID: {v.points}/{v.points_requested} rallies, "
+                     f"{v.capped_games} capped games, {v.retries} retries"))
+            metrics = {f"{tier}/grid_elo": grid_elo, f"{tier}/reaction_delay": t.reaction_delay,
+                       f"{tier}/temperature": t.temperature, f"{tier}/valid": float(v.valid),
+                       f"{tier}/retries": v.retries, f"{tier}/capped_games": v.capped_games,
+                       f"{tier}/points": v.points, f"{tier}/points_requested": v.points_requested}
+            if v.valid:
+                metrics[f"{tier}/elo"] = v.elo
+            mlflow.log_metrics(metrics)
         mlflow.log_dict({k: asdict(v) for k, v in chosen.items()}, "calibration/chosen_verified.json")
 
         if not args.deploy:
             return
-        # The tier set replaces whatever the web app listed before.
-        args.web_dir.mkdir(parents=True, exist_ok=True)
-        for f in [*args.web_dir.glob("*.bin"), args.web_dir / "manifest.json"]:
-            f.unlink(missing_ok=True)
+        deploy_tiers(chosen, sources, onnx_files, args.web_dir)
         client = mlflow.MlflowClient()
         for tier, t in chosen.items():
-            model_id, display = TIER_WEB[tier]
             source = sources[t.model]
-            deploy_to_web(onnx_files[t.model], model_id, display, tier, t.elo, source, args.web_dir,
-                          t.temperature, t.reaction_delay)
             version = _registry_version(source)
             client.set_registered_model_alias(REGISTERED_MODEL, tier, version)
             client.set_model_version_tag(REGISTERED_MODEL, version, f"knobs.{tier}", json.dumps(
                 {"reaction_delay": t.reaction_delay, "temperature": t.temperature, "elo": round(t.elo)}))
-            print(f"deployed {tier}: {display} <- {source} (v{version})")
+            print(f"deployed {tier}: {TIER_WEB[tier][1]} <- {source} (v{version})")
 
 
 if __name__ == "__main__":

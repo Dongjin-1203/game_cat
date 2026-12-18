@@ -70,5 +70,5 @@ def test_calibrate_returns_all_tiers():
 def test_verify_elo_runs_over_seeds():
     from volley_ml.calibrate import verify_elo
 
-    elo = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
-    assert 0 < elo < 3000
+    v = verify_elo(random_layers(2), 2, 0.1, n_points=4, seeds=(1, 2), workers=1)
+    assert v.valid and 0 < v.elo < 3000

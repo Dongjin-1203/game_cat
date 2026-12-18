@@ -4,6 +4,11 @@ Elo here is measured per point (each rally is one "game"), which gives far more
 samples per match than counting whole games. Anchors are the rule bots with
 fixed ratings (docs/design.md 4-2), so ratings stay comparable across training
 generations.
+
+Two deterministic players can rally forever, so an evaluation may stop before
+every requested rally is decided. Such a result is incomplete: it is measured
+again with a shifted seed (at most MAX_EVAL_RETRIES times) and, if it is still
+incomplete, reported as invalid with no Elo (docs/ppo-integration-plan.md 5-1).
 """
 
 from __future__ import annotations
@@ -13,17 +18,20 @@ import math
 from dataclasses import dataclass
 from typing import Callable
 
-import numpy as np
 from volley_core import BOT_STRONG, BOT_WEAK
 
 from .env import VolleyEnv
 from .opponents import Opponent, RuleBotOpponent
+from .policies import ALGOS, Policy, load_model, make_policy, score_net
 
 # Anchor ratings on the per-point scale. bot-strong is placed from measured
 # bot-vs-bot point share: measure_anchor_gap() gave +301 (RULES_VERSION 2).
 ANCHOR_ELO = {"bot-weak": 800.0, "bot-strong": 1100.0}
 
-Policy = Callable[[np.ndarray], int]
+# An incomplete evaluation is measured again this many times at most, each time
+# with the seed moved by RETRY_SEED_STEP.
+MAX_EVAL_RETRIES = 2
+RETRY_SEED_STEP = 1_000_000
 
 
 @dataclass
@@ -31,6 +39,9 @@ class MatchResult:
     opponent: str
     points_won: int
     points_lost: int
+    points_requested: int = 0
+    # Games stopped by a frame or decision limit with the rally still going.
+    capped_games: int = 0
 
     @property
     def points(self) -> int:
@@ -39,6 +50,10 @@ class MatchResult:
     @property
     def share(self) -> float:
         return self.points_won / self.points if self.points else 0.5
+
+    @property
+    def complete(self) -> bool:
+        return self.points >= self.points_requested and self.capped_games == 0
 
 
 def play_points(
@@ -49,8 +64,9 @@ def play_points(
     max_decisions: int = 30000,
 ) -> MatchResult:
     """Plays until `n_points` rallies are decided (or the decision budget runs out),
-    alternating the agent's side every episode."""
-    won = lost = decisions = 0
+    alternating the agent's side every episode. A result cut short by the budget
+    is not `complete`."""
+    won = lost = decisions = capped = 0
     episode = 0
     while won + lost < n_points and decisions < max_decisions:
         env = VolleyEnv(lambda _rng: opponent, agent_side=episode % 2, max_decisions=max_decisions)
@@ -64,8 +80,11 @@ def play_points(
             elif info["point"] < 0:
                 lost += 1
             done = terminated or truncated
+            capped += truncated and won + lost < n_points
         episode += 1
-    return MatchResult(opponent.name, won, lost)
+    if won + lost < n_points and not capped:
+        capped = 1  # the budget ran out mid-game
+    return MatchResult(opponent.name, won, lost, n_points, capped)
 
 
 def elo_from_results(results: list[MatchResult], anchors: dict[str, float] = ANCHOR_ELO) -> float:
@@ -98,17 +117,44 @@ def elo_from_results(results: list[MatchResult], anchors: dict[str, float] = ANC
     return (lo + hi) / 2
 
 
-def evaluate_policy(policy: Policy, n_points: int = 60, seed: int = 12345) -> dict[str, float]:
-    results = [
-        play_points(policy, RuleBotOpponent(BOT_WEAK), n_points, seed),
-        play_points(policy, RuleBotOpponent(BOT_STRONG), n_points, seed + 1000),
-    ]
-    metrics = {}
+def evaluate_policy(
+    make_policy: Callable[[int], Policy],
+    n_points: int = 60,
+    seed: int = 12345,
+    max_decisions: int = 30000,
+    max_retries: int = MAX_EVAL_RETRIES,
+    prefix: str = "eval",
+) -> dict[str, float]:
+    """Plays `n_points` rallies against each rule bot and fits one Elo.
+
+    make_policy(seed) builds the policy for one attempt; a sampling policy
+    seeds its own generator from it, so the result depends only on `seed`.
+    `{prefix}/valid` is 1 when every requested rally was decided, possibly
+    after retries (`{prefix}/retries`). An invalid evaluation logs only its
+    completion counts: no point share and no Elo.
+    """
+    for attempt in range(max_retries + 1):
+        s = seed + attempt * RETRY_SEED_STEP
+        policy = make_policy(s)
+        results = [
+            play_points(policy, RuleBotOpponent(BOT_WEAK), n_points, s, max_decisions),
+            play_points(policy, RuleBotOpponent(BOT_STRONG), n_points, s + 1000, max_decisions),
+        ]
+        valid = all(r.complete for r in results)
+        if valid:
+            break
+    metrics: dict[str, float] = {}
     for r in results:
-        key = r.opponent.replace("-", "_")
-        metrics[f"eval/{key}/point_share"] = r.share
-        metrics[f"eval/{key}/points"] = r.points
-    metrics["eval/elo"] = elo_from_results(results)
+        key = f"{prefix}/{r.opponent.replace('-', '_')}"
+        if valid:
+            metrics[f"{key}/point_share"] = r.share
+        metrics[f"{key}/points"] = r.points
+        metrics[f"{key}/points_requested"] = r.points_requested
+        metrics[f"{key}/capped_games"] = r.capped_games
+    metrics[f"{prefix}/valid"] = float(valid)
+    metrics[f"{prefix}/retries"] = attempt
+    if valid:
+        metrics[f"{prefix}/elo"] = elo_from_results(results)
     return metrics
 
 
@@ -137,9 +183,18 @@ def measure_anchor_gap(n_points: int = 400, seed: int = 7) -> float:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate a saved DQN model against the rule bots")
+    parser = argparse.ArgumentParser(description="Evaluate a saved model against the rule bots")
     parser.add_argument("model", nargs="?", help="path to an SB3 .zip model")
+    parser.add_argument("--algo", default="dqn", choices=ALGOS)
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        action="append",
+        help="0 = argmax, >0 = sample from softmax(scores / T); repeat to measure several. "
+        "Default 0 for dqn; required for ppo",
+    )
     parser.add_argument("--points", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=12345)
     parser.add_argument("--anchor-gap", action="store_true", help="measure bot-strong vs bot-weak instead")
     args = parser.parse_args()
 
@@ -148,13 +203,18 @@ def main() -> None:
         return
     if not args.model:
         parser.error("model path required")
+    temperatures = args.temperature
+    if temperatures is None:
+        if args.algo != "dqn":
+            parser.error("--temperature is required for ppo (0 = argmax, 1 = the trained distribution)")
+        temperatures = [0.0]
 
-    from stable_baselines3 import DQN
-
-    model = DQN.load(args.model, device="cpu")
-    metrics = evaluate_policy(lambda obs: int(model.predict(obs, deterministic=True)[0]), args.points)
-    for k, v in metrics.items():
-        print(f"{k}: {v:.3f}")
+    net = score_net(load_model(args.model, args.algo, device="cpu"))
+    for t in temperatures:
+        metrics = evaluate_policy(lambda s, t=t: make_policy(net, t, s), args.points, args.seed)
+        print(f"temperature {t:g}")
+        for k, v in metrics.items():
+            print(f"  {k}: {v:.3f}")
 
 
 if __name__ == "__main__":
