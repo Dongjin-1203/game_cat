@@ -57,6 +57,9 @@ uv run volley-calibrate --model dqn=runs:/<run_id>/onnx_last --model ppo=runs:/<
 uv run volley-verify --model champion=web:volley-champion --model ppo-s0=runs:/<run_id>/onnx_last
 # 챔피언 교체 대결(400경기, 승률 55% 이상). 10분 상한에 걸린 경기는 빼고 세며, 5%(20경기)를 넘으면 시드를 바꿔 다시 한다
 uv run volley-match --challenger runs:/<run_id>/onnx_last --challenger-temperature 1   # 상대 기본값: web:volley-champion
+# --deploy는 웹에 챔피언이 있으면 그대로 둔다. 바꾸려면 이긴 대결 기록을 준다(후보 Elo가 현 챔피언보다 높고, 같은 후보·온도로
+# 현 챔피언을 상대로 400경기 55% 이상, 유효한 대결일 때만 교체)
+uv run volley-calibrate --model c=runs:/<run_id>/onnx --deploy --champion-match <volley-match 실행 id>
 # 모델 하나만 올릴 때
 uv run volley-export models:/volley-agent/<version> --id dqn-v1 --name "훈련생 고양이" --difficulty normal
 # manifest의 algo(dqn/ppo)는 학습 실행의 MLflow 태그 algo에서 읽는다. 태그가 없으면 --algo로 준다 (둘이 다르면 오류)

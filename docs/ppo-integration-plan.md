@@ -1,7 +1,7 @@
 # PPO 2단계 계획: 기존 파이프라인에 넣기
 
 - 상태: 6장 1번(리팩터링)을 PR 1로 구현했다. 5-1의 규칙 1~4, 6과 8장의 결정 주기 문제도 함께 고쳤다. 구현 내용과 확인 결과는 `docs/devlog/2026-12-18_ppo-stage2-refactor.md`
-- 6장 2번은 PR 2(`docs/devlog/2026-12-18_ppo-stage2-train.md`), 3·4번(self-play 풀 학습, 알고리즘별 보정, `verify_elo` 비교, 챔피언 직접 대결)은 PR 3(`docs/devlog/2026-12-18_ppo-stage3-compare.md`)이다. 같은 스텝 예산에서 DQN이 PPO보다 높아 PPO는 채택하지 않았다
+- 6장 2번은 PR 2(`docs/devlog/2026-12-18_ppo-stage2-train.md`), 3·4번(self-play 풀 학습, 알고리즘별 보정, `verify_elo` 비교, 챔피언 직접 대결)은 PR 3(`docs/devlog/2026-12-18_ppo-stage3-compare.md`)이다. 2단계 끝 모델의 `verify_elo`는 세 시드 모두 DQN이 높았다. 다만 시작 체크포인트 스텝이 달라 누적 스텝이 시드마다 다르고(최대 20만) 2단계 상대는 각자의 스냅샷이라, 채택 확정은 오너 판단으로 남겼다
 - 확인 기준: `ml/src`는 `main`의 커밋 `003d324`(마지막 변경 `8a89f00`), SB3 2.9.2, torch 2.15.0
 - 표시: **[실행 확인]** 은 작은 모델로 직접 돌려 본 것, 나머지는 코드를 읽고 확인한 것이다
 
