@@ -1,0 +1,12 @@
+# 줄바꿈을 저장소와 작업 폴더 모두 LF로 고정한다. Windows(core.autocrlf=true)에서
+# 웹 API 타입(apps/web/src/lib/api/schema.d.ts)을 다시 만들어도 줄바꿈 차이로 CI 대조가 어긋나지 않게 한다(#32).
+* text=auto eol=lf
+
+# 바이너리
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
