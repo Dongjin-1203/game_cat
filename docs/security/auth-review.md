@@ -86,7 +86,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 1. 화면은 사용자가 L-01에서 **방금 직접 마친** 로그인(`POST /auth/google` 성공) 직후에만 `POST /me/guest-claims`를 부른다. 앱을 열 때나 다른 화면에서 "로그인 상태 + 게스트 쿠키 있음"만 보고 부르지 않는다(#25).
 2. 서버는 세션 쿠키와 게스트 쿠키를 둘 다 요구한다. 옮기는 게스트는 세션의 `claim_guest_id`(로그인 때 붙어 있던 게스트)뿐이고 지금 게스트 쿠키도 그 게스트여야 한다(#16). 추가로 세션이 만들어진 지 **10분 안**(`sessions.created_at`)일 때만 받고, 지났으면 409 `GUEST_MIGRATION_EXPIRED`로 거부한다. 로그인 CSRF가 성공해도 피해자가 나중에 접속했을 때 이전되지 않는다(R-05).
 3. 게스트 행을 잠그고(`SELECT … FOR UPDATE`) `linked_user_id`가 null일 때만 현재 사용자로 연결하고 `linked_at`을 채운다. 다른 사용자에게 연결돼 있으면 409 `GUEST_ALREADY_LINKED`, 같은 사용자면 `migrated_count: 0` 성공(멱등).
-4. 같은 트랜잭션에서 그 게스트 경기의 `matches.user_id`를 채우고(`guest_id`는 출처로 남김), 옮긴 경기가 있는 게임마다 Elo를 서버 `started_at` 순서로 다시 계산한다(오너 확정, #16 5절).
+4. 같은 트랜잭션에서 그 게스트 경기의 `matches.user_id`를 채우고(`guest_id`는 출처로 남김), 옮긴 경기가 있는 게임마다 Elo를 서버 `started_at` 순서로 다시 계산한다(오너 확정, #16 5절). 서버가 끝낸 게스트 `forfeit` 경기(30분 상한, 24시간 기한)는 지우지 않고 남아 있다가 이때 함께 옮겨지고, Elo와 `rated_match_count`에 패로 들어간다(#16 기록 이전 3·4번).
 5. 성공하면 게스트 쿠키를 지운다. 이후 이 브라우저의 게스트 경기는 새 게스트 토큰으로 시작한다.
 6. 실패하면 로그인은 유지하고 게스트 행은 그대로 둔다. 다음 로그인 직후에 다시 시도한다(L-01 명세).
 
@@ -121,9 +121,9 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 - 경로의 `match_id`가 없거나 경로의 게임과 다르면 404 `NOT_FOUND`. 주인이 다르면 409 `MATCH_OWNER_MISMATCH`(3절).
 - 서버는 `game_id`·규칙 버전·시드를 **경기 행에 기록된 값**으로 쓰고, 리플레이에 든 값은 대조만 한다. 다르면 422 `REPLAY_REJECTED`(`fields.replay` = `MISMATCH`).
 - **멱등 재시도:** 같은 `match_id`로 같은 내용을 다시 보내면 처음 결과를 200으로 그대로 준다(R-01 "다시 시도"가 저장 후 응답이 끊긴 경우에도 결과를 그릴 수 있음). 결과가 이미 정해진 경기에 다른 내용을 보내면 409 `MATCH_ALREADY_RECORDED`. 처음 저장이면 검증 후 `status`를 `completed` 또는 `forfeit`으로 바꾸고 `submitted_at`(서버 시각)을 적는다.
-- **포기:** 같은 경로에 `end_reason` = `forfeit`과 포기 시점까지의 리플레이를 싣는다. 회원 세션에서만 받는다. 게스트 포기는 422 `VALIDATION_ERROR`, `fields.end_reason` = `NOT_ALLOWED`(G-02, #16). 서버는 리플레이로 포기 시점 점수를 계산하고 남은 랠리는 Elo 계산에만 더한다.
+- **포기:** 같은 경로에 `end_reason` = `forfeit`과 포기 시점까지의 리플레이를 싣는다. 회원 세션에서만 받는다. 게스트가 30분(108,000틱) 전에 스스로 보낸 `forfeit`만 422 `VALIDATION_ERROR`, `fields.end_reason` = `NOT_ALLOWED`(G-02, #16, #25). 30분에 닿은 리플레이와 24시간 기한 초과는 서버가 끝내는 경우라 해당하지 않는다. 서버는 리플레이로 포기 시점 점수를 계산하고 남은 랠리는 Elo 계산에만 더한다.
 - **제출 기한:** `submit_deadline` = 서버 `started_at` + 24시간(확정, 오너 2026-12-23). 기한 안에 결과가 오지 않은 회원 경기는 `forfeit`(`result` = `loss`)으로 처리한다(질 것 같은 경기를 꺼서 Elo를 지키는 것 방지, 처리 세부는 #16 4절). 기한 뒤에 온 저장은 409 `MATCH_ALREADY_RECORDED`.
-- **플레이 시간 상한:** 한 경기의 플레이 시간이 30분이 되면 그 경기는 `forfeit`(`result` = `loss`)으로 끝난다(확정, 오너 2026-12-23).
+- **플레이 시간 상한:** 한 경기의 플레이 시간이 30분이 되면 그 경기는 `forfeit`(`result` = `loss`)으로 끝난다(확정, 오너 2026-12-23). 화면은 108,000틱에서 멈추고 `end_reason` = `completed`로 올린다. 서버는 리플레이가 108,000틱에 닿았는지로 판정해 요청 값과 관계없이 `forfeit`/`loss`로 정한다(브라우저 값을 믿지 않는다, #16 검증 2·6번, #25 G01-5). 이 경기의 `survived_ms`는 실제 플레이 시간으로 남지만, 최고 기록(`best_survived_ms`, `is_best_survival`)은 `completed` 경기만으로 구한다.
 - 검증 순서와 트랜잭션, GCS 업로드 실패 처리는 #16 4절을 따른다.
 
 ### 보안 검사
@@ -196,7 +196,8 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 리더보드 응답에 허용하는 칸(결정 PM 2026-12-23, 이름은 #16):
 
 - 공통: `rank`, `kind`(`user`/`ai`), `name`(닉네임 또는 AI 이름), `elo`, `is_me`.
-- 유저 행: 닉네임, `rated_match_count`, 승률, 최고 기록(`best_survived_ms`와 우승 여부, 확정 오너 2026-12-23). 순위는 Elo로 정한다.
+- 유저 행: `nickname`, `rated_match_count`, `win_rate`, `best_survived_ms`, `has_won_vs_ai`. 순위는 Elo로 정한다(확정, 오너 2026-12-23). `best_survived_ms`는 `completed` 경기 중 최고 버틴 시간이다(`forfeit` 경기는 넣지 않는다). `has_won_vs_ai`(boolean)는 그 회원이 그 게임 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지이고, 최고 기록 경기의 승패가 아니다. 지금은 특정 AI 필터가 없어 그 게임의 모든 AI가 기준이다(#16, #25와 같음).
+- 내 순위 카드(`GET /games/{game_id}/leaderboard/me`): `game_id`, `rank`, `elo`, `rated_match_count`, `required_matches`, `has_won_vs_ai`, `above`. `has_won_vs_ai`는 유저 행과 같은 정의다.
 - AI 행: `opponent_id`, `name`, `difficulty`, `algorithm`, 유저 승률, `deployed_at`.
 - 이 밖의 칸(`user_id`, `google_sub`, `guest_id`, 내부 `deployment_id`, 가입일 등)은 넣지 않는다(R-17).
 
@@ -457,7 +458,7 @@ paths:
 | C-05 | 인증이 필요한 모든 경로에 401 `UNAUTHORIZED`, 경로에 자원 ID가 있는 경로에 404 `NOT_FOUND`가 있다(남의 것도 404). `/auth/google`의 실패는 401 `INVALID_CREDENTIALS`다 | 1-1 |
 | C-06 | 오류 스키마는 `{ code, message, fields? }`이고 입력값을 되돌려 주는 칸이 없다 | 1-1 |
 | C-07 | 시드는 경기 시작 응답으로만 나오고, 결과 저장은 경로의 `match_id`로 받으며 시드·`game_id`·규칙 버전·시각을 저장 요청에서 믿지 않는다(본문 `rules_version`은 `RULES_OUTDATED` 판정에만 쓰고 검증은 경기 행의 값으로 한다) | 1-1 |
-| C-08 | 결과 저장에 200(같은 내용 재전송은 처음 결과), 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 409 `RULES_OUTDATED`(본문 `rules_version`), 422 `REPLAY_REJECTED`(사유 `MISMATCH`·`UNSUPPORTED_VERSION`만), 422 `VALIDATION_ERROR`(게스트 `NOT_ALLOWED`)가 있고, 본문에 `client_result`가 없다. 경기 시작에는 `rules_version`·`RULES_OUTDATED`가 없다. 포기는 같은 경로의 `end_reason` = `forfeit`이고, 응답은 `end_reason` 없이 `status` = `forfeit`, `result` = `loss`다. 제출 기한(24시간, 확정)이 적혀 있다 | 1-1 |
+| C-08 | 결과 저장에 200(같은 내용 재전송은 처음 결과), 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 409 `RULES_OUTDATED`(본문 `rules_version`), 422 `REPLAY_REJECTED`(사유 `MISMATCH`·`UNSUPPORTED_VERSION`만), 422 `VALIDATION_ERROR`(게스트가 30분 전에 스스로 보낸 `forfeit`만 `NOT_ALLOWED`)가 있고, 본문에 `client_result`가 없다. 경기 시작에는 `rules_version`·`RULES_OUTDATED`가 없다. 포기는 같은 경로의 `end_reason` = `forfeit`이고, 응답은 `end_reason` 없이 `status` = `forfeit`, `result` = `loss`다. 제출 기한(24시간, 확정)이 적혀 있다 | 1-1 |
 | C-09 | 기록 이전은 로그인과 별도 경로(`POST /me/guest-claims`)이고 세션과 게스트 쿠키를 둘 다 요구하며, 로그인 때의 게스트만 옮기고 세션 생성 10분 뒤에는 거부한다 | 1-1 |
 | C-10 | 리플레이 조회는 `/games/{game_id}/me/...` 아래 본인 것만이고 리플레이 파일 주소(버킷 경로)를 공개하지 않는다 | 1-1 |
 | C-16 | 경로에 `game_id`가 있는 모든 API는 없는 값에 404 `NOT_FOUND`, 쿼리·본문의 `game_id`·`opponent_id`는 없는 값에 422 `VALIDATION_ERROR`(`UNKNOWN`)다 | 1-1 |
