@@ -10,8 +10,9 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "gen:api": "node scripts/gen-api.mjs",
-    "check:api": "node scripts/gen-api.mjs --check"
+    "api:types": "openapi-typescript ../../openapi.yaml --output src/lib/api/schema.d.ts",
+    "api:mock": "node scripts/gen-mock.mjs",
+    "api:mock:check": "node scripts/gen-mock.mjs --check"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

@@ -1,23 +1,22 @@
-// openapi.yaml에서 화면용 타입과 가데이터를 만든다. 손으로 고치지 않는다.
-//   npm run gen:api          → src/lib/api/schema.gen.ts, src/lib/api/examples.gen.ts 생성
-//   npm run gen:api -- --check → 생성 결과가 커밋된 파일과 다르면 실패(CI, 테스트용)
+// openapi.yaml 각 응답의 `examples`로 화면용 가데이터를 만든다. 손으로 고치지 않는다.
+//   npm run api:mock        → src/lib/api/examples.gen.ts 생성
+//   npm run api:mock:check  → 생성 결과가 커밋된 파일과 다르면 실패(테스트용)
 //
-// 가데이터는 openapi.yaml 각 응답의 `examples`를 그대로 옮긴다. 예시마다 응답 스키마 타입으로
-// `satisfies`를 붙이므로, 예시가 스키마와 어긋나면 타입 검사가 실패한다.
+// 타입은 `npm run api:types`가 만드는 src/lib/api/schema.d.ts 하나를 쓴다(CI openapi.yaml contract가 대조).
+// 예시마다 응답 스키마 타입으로 `satisfies`를 붙이므로, 예시가 스키마와 어긋나면 타입 검사가 실패한다.
+// openapi.yaml을 바꾸면 api:types와 api:mock을 둘 다 다시 돌린다.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import openapiTS, { astToString } from "openapi-typescript";
 import { parse } from "yaml";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(here, "..");
 export const SPEC_PATH = resolve(webRoot, "../../openapi.yaml");
-export const SCHEMA_OUT = resolve(webRoot, "src/lib/api/schema.gen.ts");
 export const EXAMPLES_OUT = resolve(webRoot, "src/lib/api/examples.gen.ts");
 
-const HEADER = "// 자동 생성 파일. 손으로 고치지 않는다. 원본: openapi.yaml, 명령: npm run gen:api\n";
+const HEADER = "// 자동 생성 파일. 손으로 고치지 않는다. 원본: openapi.yaml, 명령: npm run api:mock\n";
 
 /** `#/components/...` 참조를 따라간다. */
 function deref(spec, node) {
@@ -36,16 +35,11 @@ function schemaTypeName(schema) {
   return ref.slice("#/components/schemas/".length);
 }
 
-export async function generateSchema(specText) {
-  const ast = await openapiTS(specText);
-  return HEADER + astToString(ast);
-}
-
 export function generateExamples(specText) {
   const spec = parse(specText);
   const lines = [
     HEADER.trimEnd(),
-    'import type { components } from "./schema.gen";',
+    'import type { components } from "./schema";',
     "",
     'type S = components["schemas"];',
     "",
@@ -84,10 +78,7 @@ export function generateExamples(specText) {
 async function main() {
   const check = process.argv.includes("--check");
   const specText = readFileSync(SPEC_PATH, "utf8");
-  const outputs = [
-    [SCHEMA_OUT, await generateSchema(specText)],
-    [EXAMPLES_OUT, generateExamples(specText)],
-  ];
+  const outputs = [[EXAMPLES_OUT, generateExamples(specText)]];
   let stale = false;
   for (const [file, content] of outputs) {
     if (check) {
@@ -98,7 +89,7 @@ async function main() {
         current = "";
       }
       if (current.replace(/\r\n/g, "\n") !== content) {
-        console.error(`생성 결과와 다릅니다: ${file}. npm run gen:api를 실행하세요.`);
+        console.error(`생성 결과와 다릅니다: ${file}. npm run api:mock을 실행하세요.`);
         stale = true;
       }
     } else {

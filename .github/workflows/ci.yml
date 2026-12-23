@@ -88,7 +88,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      # 2단계 완료 판정 때 true로 바꾼다: 명세에만 있는 API(미구현)와 openapi.yaml 없음도 실패로 본다.
+      # 명세의 엔드포인트 14개가 모두 구현되면(2단계 완료 판정) true로 바꾼다.
+      # 그 전에도 구현한 엔드포인트는 필드·타입·security·422까지 어긋나면 실패한다(#32).
       OPENAPI_STRICT: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +100,30 @@ jobs:
           version: "0.13.1"
       - name: openapi.yaml 검증과 구현 대조
         run: uv run --project apps/api --locked python apps/api/scripts/check_openapi.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version-file: apps/web/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: 웹 자동 생성 타입과 openapi.yaml 대조
+        # 웹의 API 타입(apps/web/src/lib/api/schema.d.ts)은 openapi.yaml에서 자동 생성해 커밋한다.
+        # 다시 만들었을 때 커밋된 파일과 다르면 명세와 웹 타입이 어긋난 것이다.
+        if: ${{ !cancelled() }}
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run api:types
+          # 생성 파일을 커밋하지 않은 경우(다시 만든 파일이 untracked로 남음)와 내용이 다른 경우를 모두 잡는다.
+          if ! git ls-files --error-unmatch src/lib/api/schema.d.ts > /dev/null 2>&1 \
+            || ! git diff --exit-code --stat -- src/lib/api/ \
+            || [ -n "$(git status --porcelain -- src/lib/api/)" ]; then
+            git status --short -- src/lib/api/
+            echo "::error title=웹 API 타입 불일치::apps/web/src/lib/api/schema.d.ts가 openapi.yaml과 다르다. apps/web에서 'npm run api:types'를 실행해 커밋한다."
+            echo "- 실패: 웹 API 타입(apps/web/src/lib/api/schema.d.ts)이 openapi.yaml과 다르다" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "- 웹 API 타입이 openapi.yaml과 일치한다" >> "$GITHUB_STEP_SUMMARY"
 
   dev-env:
     name: dev environment (docker compose)

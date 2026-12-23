@@ -56,21 +56,21 @@ Docker 없이 돌릴 때(uv와 Node.js 26 필요):
 cd apps/api && uv sync && uv run ruff check . && uv run ruff format --check . && uv run pytest
 cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
+cd apps/web && npm run api:types   # openapi.yaml을 바꾸면 웹 API 타입을 다시 만들어 같이 커밋한다
+cd apps/web && npm run api:mock    # openapi.yaml 예시를 바꾸면 화면 가데이터(examples.gen.ts)도 다시 만들어 같이 커밋한다
 ```
 
-테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 psycopg가 실제로 접속할 DB 이름(쿼리의 `?dbname=` 포함)이 `_test`로 끝나야 하고, 개발용 `DATABASE_URL`과 같은 DB(host·port·DB 이름, 포트 생략은 5432)면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`·`--full-trace`를 붙여도 짧은 출력으로 바꾼다(`tests/test_no_password_in_output.py`가 확인).
+테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`은 판정할 수 없으면 거부한다(fail closed). DB 이름을 주소에 적어야 하고(`PGDATABASE`·사용자 이름에 맡기지 않는다) 그 이름이 `_test`로 끝나야 하며, 개발용 `DATABASE_URL`과 DB 이름이 같으면 호스트와 관계없이 안 된다. `service`·`PGSERVICE`, `hostaddr`·`PGHOSTADDR`, 여러 호스트, 호스트 없음, 소켓 경로도 거부한다. 주소에 없는 host·port는 libpq처럼 `PGHOST`·`PGPORT`로 채워 본다. 판정을 통과하면 실제로 접속해 `current_database()`가 `_test`로 끝나는지 한 번 더 본다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`·`--full-trace`를 붙여도 짧은 출력으로 바꾼다(`tests/test_no_password_in_output.py`가 확인). `--noconftest`는 이 안전장치를 함께 끄므로 쓰지 않고, assert와 오류 메시지에 DB 주소를 넣지 않는다(pytest가 비교 값을 그대로 찍는다).
 
 ## CI 검사
 | 검사 이름 | 하는 일 |
 | --- | --- |
 | `api (lint, test)` | ruff 린트·형식, pytest(테스트 전용 PostgreSQL) |
 | `web (lint, typecheck, test, build)` | ESLint, TypeScript, Vitest, Next.js 빌드 |
-| `openapi.yaml contract` | `openapi.yaml`이 있으면 형식을 검증하고 FastAPI 문서와 대조한다. 없으면 건너뛴다(1-1단계 전) |
+| `openapi.yaml contract` | `openapi.yaml` 형식을 검증하고 FastAPI 문서와 대조한다. 웹 API 타입(`apps/web/src/lib/api/schema.d.ts`)을 다시 만들어 커밋된 파일과 같은지 본다 |
 | `dev environment (docker compose)` | 깨끗한 클론에서 위 "로컬 실행"대로 띄워 응답과 컨테이너 테스트를 확인한다 |
 | `GitGuardian Security Checks` | 비밀값 검사. 레포에 설치된 GitGuardian 앱이 올린다 |
 
-`openapi.yaml` 대조가 지금 비교하는 것은 엔드포인트 목록(메서드·경로), 파라미터의 위치·이름·필수 여부, 요청 본문의 필수 여부와 content-type, 응답 상태 코드뿐이다. 구현에만 있는 API와 이 항목이 다른 API는 실패, 명세에만 있는 API(미구현)는 경고이고 `OPENAPI_STRICT`를 켜면 실패가 된다.
+`openapi.yaml` 대조는 엔드포인트(메서드·경로, `servers`의 `/api/v1` 포함)마다 파라미터(위치·이름·필수 여부·타입), 요청 본문(유무·필수 여부·content-type·스키마), 응답(상태 코드·content-type·스키마), `security`(스킴 정의)를 비교한다. 스키마는 필드 이름·필수 여부·타입(integer와 number 구분)·null 허용·format·enum·배열 항목·additionalProperties·anyOf/oneOf/allOf까지 보고, `$ref` 이름은 달라도 된다. FastAPI 기본 422(HTTPValidationError)는 명세의 422(Error)와 모양이 달라 실패한다. 구현에만 있는 API와 이 항목이 다른 API는 실패, 명세에만 있는 API(미구현)는 경고이고 `OPENAPI_STRICT`를 켜면 실패가 된다(14개가 모두 구현되면 켠다).
 
-path 수준 파라미터를 operation이 같은 `in`·`name`으로 다시 정의하면(OpenAPI 덮어쓰기) operation 쪽을 쓴다.
-
-아직 비교하지 않는 것(2단계 보강 항목): 요청·응답 스키마의 필드와 타입, 파라미터 타입, `security`(인증), 응답 content-type, 422 오류 응답, 응답 헤더, `default` 응답, `deprecated`. 그래서 지금 통과해도 "명세와 일치"라는 뜻은 아니다. DB healthcheck는 `psql`로 `select 1`을 실행해 사용자와 DB가 있는지까지 본다. API healthcheck에 DB 확인을 넣는 것은 2단계 보강 항목이다(지금 API healthcheck는 서버 응답만 본다).
+비교하지 않는 것: 설명·예시·기본값·제목, 값 제약(minLength·maximum·pattern 등), 응답 헤더, readOnly/writeOnly, `deprecated`. DB healthcheck는 `psql`로 `select 1`을 실행해 사용자와 DB가 있는지까지 본다. API healthcheck에 DB 확인을 넣는 것은 2단계 보강 항목이다(지금 API healthcheck는 서버 응답만 본다).

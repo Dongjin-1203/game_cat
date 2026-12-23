@@ -1,5 +1,5 @@
-// 화면이 쓰는 API 타입. 모두 openapi.yaml에서 생성한 schema.gen.ts의 별칭이다.
-import type { components } from "./schema.gen";
+// 화면이 쓰는 API 타입. 모두 openapi.yaml에서 생성한 schema.d.ts(npm run api:types)의 별칭이다.
+import type { components } from "./schema";
 
 type S = components["schemas"];
 

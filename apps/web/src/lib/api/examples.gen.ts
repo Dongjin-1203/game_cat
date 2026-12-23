@@ -1,5 +1,5 @@
-// 자동 생성 파일. 손으로 고치지 않는다. 원본: openapi.yaml, 명령: npm run gen:api
-import type { components } from "./schema.gen";
+// 자동 생성 파일. 손으로 고치지 않는다. 원본: openapi.yaml, 명령: npm run api:mock
+import type { components } from "./schema";
 
 type S = components["schemas"];
 
