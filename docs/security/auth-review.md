@@ -132,7 +132,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 ### 버틴 시간
 
 - 정의: 일시정지를 뺀 실제 플레이 틱을 ms로 바꾼 값이다. 바꾸는 식은 `round(틱 × 1000 ÷ 60)`. 리더보드에는 그 사람의 최고 기록을 보인다(오너 확인 대기). 계산은 서버가 재시뮬레이션으로 하고 브라우저 값은 쓰지 않는다.
-- 공개 API 이름은 `_ms`로 끝난다(리더보드 `best_survival_ms`). 학습 파일 안의 틱 값(`total_ticks`, `rallies`)은 틱 그대로 둔다.
+- 공개 API 이름은 `_ms`로 끝난다(경기별 `survived_ms`, 리더보드·전적 `best_survived_ms`). 학습 파일 안의 틱 값(`total_ticks`, `rallies`)은 틱 그대로 둔다.
 
 ### 남는 위험
 
@@ -192,7 +192,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 리더보드 응답에 허용하는 칸(결정 PM 2026-12-23, 이름은 #16):
 
 - 공통: `rank`, `kind`(`user`/`ai`), `name`(닉네임 또는 AI 이름), `elo`, `is_me`.
-- 유저 행: 닉네임, `rated_match_count`, 승률, 최고 기록(`best_survival_ms`와 우승 여부, 오너 확인 대기).
+- 유저 행: 닉네임, `rated_match_count`, 승률, 최고 기록(`best_survived_ms`와 우승 여부, 오너 확인 대기).
 - AI 행: `opponent_id`, `name`, `difficulty`, `algorithm`, 유저 승률, `deployed_at`.
 - 이 밖의 칸(`user_id`, `google_sub`, `guest_id`, 내부 `deployment_id`, 가입일 등)은 넣지 않는다(R-17).
 
@@ -465,20 +465,14 @@ paths:
 
 권장(필수 아님): 로그인·경기 시작·결과 저장 429 문서화, `Set-Cookie` 헤더 문서화, 리플레이 요청 크기 상한, 닉네임 `pattern`·`maxLength`.
 
-## 12. #16과 남은 차이(PR #27 head 기준, Back이 맞추거나 PM이 정할 것)
+## 12. #16과 남은 차이(PR #27 head 990298e 기준, Back이 맞추거나 PM이 정할 것)
 
-경로, 게스트 쿠키, 세션, 경기 시작 API, 없는 `game_id`, 이메일 HMAC, 다른 사용자 결과(409), 같은 `match_id`의 다른 내용(409 `MATCH_ALREADY_RECORDED`), 구글 검증 실패(401 `INVALID_CREDENTIALS`), 보관 기준(`started_at` + 1년), 서버 시각만 씀, `opponent_id` 공개·`deployment_id` 내부는 #16과 같아져 표에서 뺐다.
+경로, 게스트 쿠키, 세션, 경기 시작 API, 상태 값(`completed`), 없는 `game_id`, 이메일 HMAC, 다른 사용자 결과(409), 같은 `match_id`의 다른 내용(409 `MATCH_ALREADY_RECORDED`), 구글 검증 실패(401 `INVALID_CREDENTIALS`), 예약어(422 `RESERVED`), 시간 이름(`survived_ms`·`best_survived_ms`, `round`), 점수 이름(`user_score`·`ai_score`), 리플레이 저장 키, 보관 기준(`started_at` + 1년), 서버 시각만 씀, `opponent_id` 공개·`deployment_id` 내부, 제출 기한 24시간(오너 확인 대기)은 #16과 같아져 표에서 뺐다. 아래 두 줄은 #16에 들어갈 예정이다(PM).
 
 | 항목 | 이 문서(PM 결정) | #16 PR #27 | 처리 |
 |---|---|---|---|
-| 끝난 경기 상태·`end_reason` 값 | `completed` / `forfeit` | `finished` / `forfeit` | PM 결정은 `completed`. #16이 맞춘다 |
-| 시간 이름과 변환 | 리더보드 `best_survival_ms`, `round(틱 × 1000 ÷ 60)` | `survived_ms`·`best_survived_ms`, `floor(프레임 × 1000 ÷ 60)` | PM 결정대로. #16이 맞춘다 |
-| 점수 이름 | `user_score` / `ai_score`(PM 이름 맞추기) | `record`·`client_result`의 `my_score` / `opponent_score` | PM 결정대로. #16이 맞춘다 |
-| 예약어 닉네임 | 422 `VALIDATION_ERROR`(`RESERVED`) | 409 `NICKNAME_TAKEN`(예약어 포함) | PM 결정은 422. #16이 맞춘다 |
-| 리플레이 저장 키 | `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`(서버 `started_at` 연월) | `replays/volleyball/<무작위 UUID>.bin` | PM 결정대로. #16이 맞춘다. 확장자는 AI #17 |
-| 기록 이전 시간 제한 | `claim_guest_id` + 세션 생성 10분 안, `GUEST_MIGRATION_EXPIRED` 409 | `claim_guest_id`만, 시간 제한 없음 | #16에 추가할지 PM이 정한다(Back 재검수에서 M-5 해결로 인정) |
-| 게스트 IP 제한 | 새 게스트 발급 IP별 1시간 30회, 게스트 경기 IP별 1시간 120회 | 게스트 쿠키가 없을 때만 IP로 셈 | #16에 행 추가 |
-| 제출 기한 | 24시간(오너 확인 대기) | 24시간(Q3 오너 확인) | 같음. 오너 확인만 남음 |
+| 기록 이전 시간 제한 | `claim_guest_id` + 세션 생성 10분 안, `GUEST_MIGRATION_EXPIRED` 409 | `claim_guest_id`만, 시간 제한 없음 | #16에 들어갈 예정(PM) |
+| 게스트 IP 제한 | 새 게스트 발급 IP별 1시간 30회, 게스트 경기 IP별 1시간 120회 | 게스트 쿠키가 없을 때만 IP로 셈 | #16에 들어갈 예정(PM) |
 
 ## 13. 별도 제안(이번 범위 밖)
 
