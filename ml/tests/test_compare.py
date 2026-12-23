@@ -249,7 +249,7 @@ def test_manifest_entry_uses_api_field_names(tmp_path):
                   0.1, 4, algo="dqn")
     (entry,) = json.loads((tmp_path / "web" / "manifest.json").read_text(encoding="utf-8"))["models"]
     assert set(entry) == {"game_id", "id", "name", "difficulty", "algo", "file", "layers", "elo", "rules_version",
-                          "obs_size", "num_actions", "frame_skip", "temperature", "reaction_delay", "source"}
+                          "obs_size", "num_actions", "frame_skip", "temperature", "reaction_delay"}
     assert (entry["game_id"], entry["rules_version"], entry["obs_size"], entry["num_actions"]) == (
         GAME_ID, RULES_VERSION, OBS_SIZE, NUM_ACTIONS)
     assert (entry["temperature"], entry["reaction_delay"]) == (0.1, 4)
@@ -1077,7 +1077,7 @@ def test_a_champion_redeployed_at_another_temperature_during_the_check_registers
     with pytest.raises(ChampionGuardError, match="not the one the replacement gate checked"):
         cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--champion-match", match])
     champion = read_web_model("volley-champion", web)[1]
-    assert champion["temperature"] == 0.0 and champion["source"] == "old"
+    assert champion["temperature"] == 0.0 and champion["elo"] == 1000 + TIERS.index("champion")  # the old one
     assert no_versions()
 
 

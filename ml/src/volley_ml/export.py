@@ -183,6 +183,10 @@ def prepare_web_model(
     `algo` (dqn) says what the scores are (Q-values); the web app treats an
     entry without it as dqn.
 
+    `source` (the MLflow model URI) is not published: the public manifest holds
+    no run IDs or registry URIs. Which run a deployed model came from stays in
+    the local MLflow record (volley-calibrate tags the registry version).
+
     The ONNX file is the source of truth: weights are read from it and the
     extracted MLP must match onnxruntime's output.
     """
@@ -227,7 +231,6 @@ def prepare_web_model(
         # Difficulty knobs applied in the browser (docs/design.md 4-2)
         "temperature": temperature,
         "reaction_delay": reaction_delay,
-        "source": source,
     }
     return WebModel(model_id, layers, entry)
 

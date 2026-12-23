@@ -94,7 +94,7 @@ infra/terraform/       # GCP (추후, 오너 승인 필요)
 - `step(state, inputP1, inputP2) -> State` (입력: left/right/jump/spike 비트마스크, 1프레임 = 1/60s)
 - `observe(state, player) -> float[]` (AI 관측 벡터 20개: 공 위치·속도, 양 선수 위치·속도·상태, 점수, 양쪽이 이번 공격권에서 쓴 터치 수. 좌우 대칭 정규화)
 - `isTerminal(state)`, `score(state)`
-- 리플레이 포맷: `{version, rulesVersion, seed, inputs: base64(프레임별 1바이트, 하위 4비트=P1, 상위 4비트=P2)}` → 경기당 수 KB
+- 리플레이 포맷: `{version, rules_version, seed, inputs: base64(프레임별 1바이트, 하위 4비트=P1, 상위 4비트=P2)}` → 경기당 수 KB
 
 ### 3-1. 게임 규칙 (M1 구현 기준, `RULES_VERSION = 2`)
 - 단위: 정수 centi-pixel (1px = 100), 60fps 고정 스텝. 코트 800×400px, 네트 높이 100px
@@ -117,7 +117,7 @@ infra/terraform/       # GCP (추후, 오너 승인 필요)
 - **결정 주기**: frame-skip 4 (60fps 기준 15Hz로 행동 결정, 같은 입력 4프레임 유지)
 - **관측**: `observe()` 정규화 벡터 20개 (속도는 상태에 들어 있어 프레임 차분은 쓰지 않음). 좌우 대칭 정규화로 어느 쪽에 서든 같은 모델 사용
   - 터치 수(내 것, 상대 것 / 3)를 포함한다. 4번째 터치가 반칙이므로, 이게 없으면 AI가 지금 몇 번째 터치인지 모른 채 판단하게 된다 (처음 학습한 18개 관측 모델의 빈틈)
-  - 관측 구성이 바뀌면 기존 모델은 쓸 수 없다. 웹은 manifest의 `obsSize`, `numActions`, `rulesVersion`이 현재 코어와 다른 모델을 목록에서 뺀다
+  - 관측 구성이 바뀌면 기존 모델은 쓸 수 없다. 웹은 manifest의 `obs_size`, `num_actions`, `rules_version`이 현재 코어와 다른 모델을 목록에서 뺀다
 - **보상**: 득점 +1, 실점 −1 (희소). 학습 초기에만 "공을 받아 넘김" 같은 보조 보상을 작게 주고 점차 0으로 줄임. 4번째 터치 반칙에는 보조 보상을 주지 않아서, 그 점수로 경기가 끝나든 아니든 보상이 −1로 같다
 - **비정상성 대응 (DQN의 약점 보완)**: 상대를 고정된 **상대 풀**에서 샘플링
   - 1단계: 규칙 기반 봇 상대로만 학습
