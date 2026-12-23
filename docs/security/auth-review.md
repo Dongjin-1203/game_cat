@@ -371,7 +371,8 @@ paths:
   /games/{game_id}/matches/{match_id}/result:
     post:
       security: [ { sessionCookie: [] }, { guestCookie: [] } ]
-      # 본문 { end_reason, rules_version, replay }. 200 { status, result, ... }(end_reason 없음, 같은 내용 재전송은 처음 결과),
+      # 본문 { end_reason, rules_version, replay }. 200 { game_id, match_id, status, result, started_at, duration_ms, user_side, record, is_best_survival, elo }
+      # (user_side는 항상 left(P1), end_reason 없음, 같은 내용 재전송은 처음 결과),
       # 404, 409 MATCH_OWNER_MISMATCH | MATCH_ALREADY_RECORDED | RULES_OUTDATED, 422 VALIDATION_ERROR(NOT_ALLOWED·TOO_LONG), 422 REPLAY_REJECTED, 429
   /me/guest-claims:
     post:
