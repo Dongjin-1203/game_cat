@@ -14,9 +14,11 @@ import yaml
 from game_cat_api.main import app
 from scripts.check_openapi import compare
 
-SPEC = yaml.safe_load(
-    (Path(__file__).resolve().parents[3] / "openapi.yaml").read_text(encoding="utf-8")
-)
+SPEC_PATH = Path(__file__).resolve().parents[3] / "openapi.yaml"
+if not SPEC_PATH.exists():
+    # compose의 api-test 컨테이너에는 apps/api만 들어간다. 같은 검사는 CI api job에서 돈다.
+    pytest.skip("저장소 루트의 openapi.yaml이 없어 건너뜀", allow_module_level=True)
+SPEC = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
 IMPL = app.openapi()
 
 
