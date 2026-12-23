@@ -1,7 +1,8 @@
 """pytest 공통 설정.
 
 - 테스트 DB가 아니면 테스트를 시작하지 않는다.
-- 실패 출력에 접속 주소(비밀번호 포함)가 찍히지 않게 `--tb=long`, `-l`(지역 변수 출력)을 막는다.
+- 실패 출력에 접속 주소(비밀번호 포함)가 찍히지 않게 `--tb=long`, `-l`(지역 변수 출력),
+  `--full-trace`를 막는다.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ def pytest_configure(config: pytest.Config) -> None:
     if config.option.tbstyle in UNSAFE_TB_STYLES:
         config.option.tbstyle = "short"
     config.option.showlocals = False
+    config.option.fulltrace = False
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

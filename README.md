@@ -58,7 +58,7 @@ cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm ru
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
 ```
 
-테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 psycopg가 실제로 접속할 DB 이름(쿼리의 `?dbname=` 포함)이 `_test`로 끝나야 하고, 개발용 `DATABASE_URL`과 같은 DB(host·port·DB 이름, 포트 생략은 5432)면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`을 붙여도 짧은 출력으로 바꾼다.
+테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 psycopg가 실제로 접속할 DB 이름(쿼리의 `?dbname=` 포함)이 `_test`로 끝나야 하고, 개발용 `DATABASE_URL`과 같은 DB(host·port·DB 이름, 포트 생략은 5432)면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`·`--full-trace`를 붙여도 짧은 출력으로 바꾼다(`tests/test_no_password_in_output.py`가 확인).
 
 ## CI 검사
 | 검사 이름 | 하는 일 |
