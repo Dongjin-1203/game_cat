@@ -143,6 +143,8 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8000/openapi.json > /dev/null
           curl --fail --silent --show-error http://127.0.0.1:3000 | grep -q "game_cat"
           echo "API와 웹이 응답한다."
+      - name: API 컨테이너에서 게임 코어 import
+        run: docker compose exec -T api python -c "import volley_core, game_cat_api.replay_check; print('volley_core', volley_core.constants.RULES_VERSION)"
       - name: 컨테이너 안에서 API 테스트
         run: docker compose run --rm --build api-test
       - name: 실패 시 로그

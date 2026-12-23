@@ -4,9 +4,14 @@ version = "0.1.0"
 description = "game_cat API 서버(FastAPI)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.14",
     "fastapi[standard]>=0.168.4",
+    "google-auth>=2.40",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
+    "requests>=2.32",
+    "sqlalchemy>=2.0",
+    "volley-core",
 ]
 
 [dependency-groups]
@@ -17,6 +22,10 @@ dev = [
     "pyyaml>=6.0.5",
     "ruff>=0.17.8",
 ]
+
+[tool.uv.sources]
+# 리플레이 재시뮬레이션에 쓰는 Python 게임 코어(저장소 루트 game_core_py/). 웹 코어와 같은 규칙이다.
+volley-core = { path = "../../game_core_py" }
 
 [build-system]
 requires = ["hatchling"]
