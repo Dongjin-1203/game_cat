@@ -24,7 +24,7 @@
 | PM: 표기 | 필드는 모두 snake_case. Elo는 API에서 정수(반올림), 서버는 소수로 저장. 시간 길이는 밀리초 정수(`_ms`). 상대 ID는 `opponent_id` 하나(배포 ID는 내부 값). 경기 ID는 `match_id` 하나 | 1·2·9절 |
 | PM: 멱등 | 시작·저장은 `match_id` 기준 멱등. 같은 내용이면 첫 결과, 다른 내용이면 `MATCH_ALREADY_RECORDED` 409 | 4절 |
 | PM: 기권 경로 | 결과 저장 하나(`end_reason: forfeit`)로 받는다 | 4절 |
-| PM: 3차 결정(R-1~R-7, #26 이름, Front 필수 6건) | 상태 `started`/`completed`/`forfeit`, 제출 기한 24시간(오너 확인 대기)·넘기면 `forfeit`. 시각은 서버의 `started_at`·`submitted_at`만(브라우저 `ended_at` 없음). 예약어 닉네임은 422 `RESERVED`. 리플레이 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`. 공개 이름 `completed`·`algorithm`·`match_id`·`user_score`·`ai_score`·`rated_match_count`·`user_side`·`best_survived_ms`. 주인은 경기 행의 주인 종류로 판정 | 1·2·3·4·5·6·9절 |
+| PM: 3차 결정(R-1~R-7, #26 이름, Front 필수 6건) | 상태 `started`/`completed`/`forfeit`, 제출 기한 24시간(오너 확인 대기)·넘기면 `forfeit`. 시각은 서버의 `started_at`·`submitted_at`만(브라우저 `ended_at` 없음). 예약어 닉네임은 422 `RESERVED`. 리플레이 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`. 공개 이름 `completed`·`algorithm`·`match_id`·`user_score`·`ai_score`·`rated_match_count`·`user_side`·`best_survived_ms`. 주인은 경기 행의 주인 종류로 판정 | 1·2·3·4·5·6·9절 |
 | PM: 리더보드 동점·페이지·이름 | Elo 높은 순. 같으면 유저 행 먼저·AI 행 뒤, 유저끼리는 최고 버틴 시간 긴 순 → 먼저 기록한 순, AI끼리는 배포 순서. 목록은 커서 + `limit`(기본 50, 최대 100, 101 이상은 422 `TOO_LARGE`). 로그인 요청 필드 `id_token`, 전적 필터 쿼리 `result` | 3·5·6·9절 |
 
 화면 명세와 Figma는 이 문서에서 고치지 않는다(PM #21). 대조표에서 새로 생긴 규칙은 "오너 결정 추가, PM #21에서 명세 반영"으로 따로 적었다.
@@ -166,7 +166,7 @@
 | `ai_elo_at_match` | 숫자 또는 null | 시작 때 상대 AI의 고정 Elo를 복사. 다시 계산해도 같은 값이 나오게 한다 | 제안 |
 | `user_elo_before`, `user_elo_after` | 숫자 또는 null | 회원 경기의 Elo 변화(소수). 게스트 경기와 Elo 없는 AI 상대 경기는 null. 응답 `elo.before`·`elo.after`·`elo.delta`는 각각 반올림한 정수이고 `delta` = `after − before`(반올림한 값끼리) | 확정(R-01, PM 정수), null 규칙은 [Q5](#10-열린-질문) |
 | `replay_version` | 정수 또는 null | 리플레이 형식 버전(형식은 AI #17) | 확정(design.md 3절) |
-| `replay_key` | 문자열 또는 null | GCS 객체 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`. 연월은 서버 `started_at`(UTC) 기준, 확장자와 내용 형식은 AI #17이 정한다. 키에 회원·게스트 정보는 넣지 않는다(`match_id`는 무작위 UUID). GCS 객체 메타데이터에 `game_id`·`rules_version`을 적는다 | 확정(PM) |
+| `replay_key` | 문자열 또는 null | GCS 객체 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`. 연월은 서버 `started_at`(UTC) 기준. 파일은 gzip으로 압축한 JSON(`.json.gz`)이고, 안의 필드 형식은 AI #17이 정한다. 키에 회원·게스트 정보는 넣지 않는다(`match_id`는 무작위 UUID). GCS 객체 메타데이터에 `game_id`·`rules_version`을 적는다 | 확정(PM) |
 | `replay_deleted_at` | 일시 또는 null | 1년 만료·삭제 요청으로 지운 시각. 응답 `replay_available` = `replay_key`가 있음 | 제안 |
 
 ## 3. 회원과 닉네임
@@ -315,6 +315,7 @@
 
 1. `POST /auth/google`을 받을 때 게스트 쿠키가 붙어 있었으면 그 게스트를 세션의 `claim_guest_id`에 적는다. 로그인 직후 화면이 `POST /me/guest-claims`를 부른다. 본문은 없다. 로그인과 분리해서 이전이 실패해도 로그인은 유지된다. 확정(L-01, PM: 로그인 직후만, #23 3절).
 2. 옮기는 게스트는 세션의 `claim_guest_id`뿐이고, 지금 게스트 쿠키도 그 게스트여야 한다. 로그인 때 게스트가 없었거나 쿠키가 다르면 아무것도 옮기지 않고 `migrated_count: 0`. 이 세션에서 한 번 옮기면 `claim_guest_id`를 비운다. 나중에 따로 옮기는 길은 없다(다음 로그인 때 다시 시도된다). 제안.
+   - 시간 제한: 세션이 만들어진 지 **10분 안**(`sessions.created_at` 기준)일 때만 받는다. 지났으면 `GUEST_MIGRATION_EXPIRED` 409로 거부한다. 조건 전체는 #23 표와 같다: 로그인 직후에만, 로그인 때 붙어 있던 게스트(`claim_guest_id`)만, 세션 생성 10분 안, 미연결 게스트만, 한 번만. 확정(PM, #23 C-09·R-05).
 3. 한 트랜잭션에서 게스트 행을 잠그고, `linked_user_id`가 비어 있을 때만 현재 회원으로 연결한다. 그 게스트의 결과가 정해진 경기에 `user_id`를 넣는다.
 4. 옮긴 경기가 있는 게임마다, 옮긴 경기를 포함한 그 회원의 경기를 `started_at` 순서로 Elo를 1000부터 다시 계산하고 `user_game_ratings`의 나머지 칸도 다시 구한다. 확정(경기 순서대로 다시 계산), 회원 전체 다시 계산은 제안.
 5. 성공하면 게스트 쿠키를 지운다. 이후 이 브라우저의 게스트 경기는 새 게스트로 시작한다. 확정(#23).
@@ -368,6 +369,7 @@
 | 내 순위 (`GET /games/{game_id}/leaderboard/me`) | `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `rank`는 5경기 미만이면 null, `required_matches`는 5. `above`는 바로 위 행 `{ kind, opponent_id, name, elo, elo_gap }`(유저면 `opponent_id` null) | 확정(LB-01 내 순위 카드, #25) |
 
 - `elo_gap`: 리더보드에서 바로 위 행(AI 행 포함)의 API 정수 Elo에서 내 API 정수 Elo를 뺀 값. 정수, 0 이상(Elo가 같아 순서 규칙으로 뒤에 선 경우 0). 반올림한 값끼리 빼므로 화면에 보이는 두 Elo의 차와 같다. 내가 1위이면 바로 위 행이 없으므로 `above`는 null이고 `elo_gap`도 null이다. 확정(PM 2026-12-23).
+- 순위가 없을 때(`rank` null, 그 게임 Elo 반영 경기 5경기 미만, 닉네임 전 포함)는 `above`와 `elo_gap`이 둘 다 null이다. 확정(PM 2026-12-23).
 - 바로 위 행이 유저면 화면이 대전 버튼을 숨긴다(LB-01). 서버는 `kind`만 준다.
 - 모바일(LB-M)도 같은 API를 쓴다. 화면이 열을 숨긴다.
 
@@ -397,9 +399,13 @@
 | 대상 | 기준 |
 |---|---|
 | `POST /auth/google` | IP별 15분 30회 |
-| 경기 시작(`POST /games/{game_id}/matches`) | 주체(회원·게스트, 게스트 쿠키가 없으면 IP)별 1시간 60회 |
+| 경기 시작(`POST /games/{game_id}/matches`) | 주체(회원·게스트)별 1시간 60회 |
 | 결과 저장(`POST /games/{game_id}/matches/{match_id}/result`) | 주체별 1시간 60회 |
 | 닉네임 설정 | 회원별 1시간 20회 |
+| 새 게스트 발급(쿠키 없는 경기 시작) | IP별 1시간 30회 |
+| 게스트 경기 시작·결과 저장 | IP별 1시간 120회(게스트 쿠키와 관계없이) |
+
+- 위 두 IP 행은 쿠키를 버리고 새 게스트를 받아 주체별 제한을 피하는 것을 막는다. 값은 #23 6절과 같다. 확정(PM).
 
 - 확인과 증가는 DB 한 문장으로 처리한다. IP는 신뢰 프록시가 붙인 값만 쓴다(홉 수는 DevOps #19). 영구 잠금은 하지 않는다.
 - 로그에 남기지 않는 것: 구글 ID 토큰, 세션·게스트 토큰, `Cookie`·`Set-Cookie` 헤더, 요청 본문(리플레이 포함), 이메일. 남기는 것: 내부 회원·게스트 ID, `match_id`, 오류 코드, 경로, 상태 코드. 확정(#23 7절).
@@ -415,7 +421,7 @@
 | H-01, 공통 | `GET /me` | 세션 | `{ user_id, nickname }`. `nickname: null`이면 L-02 |
 | L-02 | `PUT /me/nickname` | 세션 | 본문 `{ nickname }`. 한 번만. 200은 `GET /me`와 같은 본문. 422(사유 코드, 예약어는 `RESERVED`), 409 `NICKNAME_TAKEN`(중복만), 409 `NICKNAME_ALREADY_SET` |
 | L-01, S-02 | `GET /guests/me` | 게스트 쿠키(없으면 0판) | `{ match_count }`. 아직 옮기지 않은 게스트 경기 수 |
-| L-01 | `POST /me/guest-claims` | 세션 + 게스트 쿠키 | 본문 없음. 로그인 직후 한 번. `{ migrated_count, games: [...] }`. 409 `GUEST_ALREADY_LINKED` |
+| L-01 | `POST /me/guest-claims` | 세션 + 게스트 쿠키 | 본문 없음. 로그인 직후, `claim_guest_id`만, 세션 생성 10분 안, 미연결 게스트만, 한 번만. `{ migrated_count, games: [...] }`. 409 `GUEST_ALREADY_LINKED`, 409 `GUEST_MIGRATION_EXPIRED` |
 | H-01 | `GET /games/{game_id}/opponents` | 없음 | `{ items: [{ opponent_id, name, difficulty, algorithm, tagline, character_key, elo, deployed_at, model }] }`. 난이도 순. design.md·#23의 `/models/manifest`를 대신한다 |
 | G-01 | `POST /games/{game_id}/matches` | 세션 또는 게스트(없으면 발급) | 본문 `{ opponent_id, rules_version }`. 201 `{ game_id, match_id, seed, started_at, opponent }`. 409 `RULES_OUTDATED`, 422 |
 | R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인 | 본문 `{ end_reason, replay, client_result }`. 200 `{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
@@ -423,7 +429,7 @@
 | S-01 | `GET /games/{game_id}/me/matches?result=&limit=&cursor=` | 세션 | `result=all|win|loss`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`). `{ items, next_cursor }` |
 | V-01 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 세션 | 본인 경기만. 7절 조회 응답 |
 | LB-01 | `GET /games/{game_id}/leaderboard?filter=&limit=&cursor=` | 없음(세션 있으면 `is_me`) | `filter=all|user|ai`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`), 전체 순위 번호 유지 |
-| LB-01 | `GET /games/{game_id}/leaderboard/me` | 세션 | 그 게임의 내 순위 카드 `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `above.elo_gap` = 바로 위 행(AI 행 포함)의 정수 Elo − 내 정수 Elo(정수, 0 이상), 1위이면 null([6절](#6-리더보드-게임별)) |
+| LB-01 | `GET /games/{game_id}/leaderboard/me` | 세션 | 그 게임의 내 순위 카드 `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `above.elo_gap` = 바로 위 행(AI 행 포함)의 정수 Elo − 내 정수 Elo(정수, 0 이상). 1위이면 null. 순위가 없으면(`rank` null, 5경기 미만) `above`·`elo_gap` 둘 다 null([6절](#6-리더보드-게임별)) |
 
 - 경로의 없는 `game_id`·`match_id`는 `NOT_FOUND` 404, 본문·쿼리의 없는 `game_id`·`opponent_id`는 `VALIDATION_ERROR` 422(`UNKNOWN`). 확정(PM).
 - 등록 게임 목록 API(`GET /games`)는 MVP 화면이 쓰지 않아 두지 않는다(웹은 `volleyball` 고정). 제안.
@@ -431,7 +437,7 @@
 - "빠른 대전"의 마지막 상대는 브라우저에 저장하고 API를 두지 않는다(게스트도 써야 하고, 개인정보가 아니다). 제안.
 - 쿠키 이름과 `securitySchemes`는 #23 9절을 따른다.
 
-오류 코드(#25와 하나로 맞춘 목록. 공통 5개 + 도메인 8개):
+오류 코드(#25와 하나로 맞춘 목록에 #23의 `GUEST_MIGRATION_EXPIRED`를 더함. 공통 5개 + 도메인 9개):
 
 | `code` | HTTP | 쓰는 곳 |
 |---|---|---|
@@ -444,6 +450,7 @@
 | `NICKNAME_TAKEN` | 409 | L-02 "이미 쓰는 닉네임이에요". 중복만(예약어는 `VALIDATION_ERROR`의 `RESERVED`) |
 | `NICKNAME_ALREADY_SET` | 409 | 닉네임을 이미 정한 회원 |
 | `GUEST_ALREADY_LINKED` | 409 | 다른 회원에 이미 옮긴 게스트. 게스트 쿠키를 지운다 |
+| `GUEST_MIGRATION_EXPIRED` | 409 | 세션 생성 10분 뒤의 기록 이전 요청(#23) |
 | `MATCH_OWNER_MISMATCH` | 409 | 경기를 시작한 주인과 저장하는 주인이 다름. 화면은 보관 결과를 지운다 |
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 올림. 화면은 보관 결과를 지운다 |
 | `RULES_OUTDATED` | 409 | 경기 시작의 `rules_version`이 서버와 다름. 화면은 새로 고침 안내 |
