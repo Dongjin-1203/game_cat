@@ -18,7 +18,7 @@
 - 게임별로 나뉘는 자원(AI 상대, 경기 시작·결과 저장, 유저 Elo·전적, 리플레이, 리더보드)은 경로 `/games/{game_id}/...` 아래에 둔다. 계정·로그인·게스트처럼 게임과 무관한 것은 경로에 넣지 않는다.
 - 화면은 지금 `game_id`를 `volleyball`로 고정해서 부른다(웹 상수 하나). 게임 선택 화면과 게임 목록 API는 두 번째 게임 때 만든다([별도 제안](#별도-제안)).
 - 리플레이 공용 형식에 `game_id`와 규칙 버전이 들어간다. 형식 세부는 AI 몫이고, 아래 예시의 리플레이 필드는 그 확정을 따른다.
-- 잘못된 `game_id`는 `404 NOT_FOUND`로 하자는 안을 [Q17](#q17-잘못된-game_id는-어떻게-돌려주나)에 적었다.
+- 형식은 맞지만 등록되지 않은 `game_id`는 `404 NOT_FOUND`로 하자는 안을 [Q17](#q17-잘못된-game_id는-어떻게-돌려주나)에 적었다.
 
 ## 1. 공통 규칙
 
@@ -79,23 +79,21 @@
 
 ### 오류 응답
 
-모든 오류는 meal-tracker와 같은 모양으로 내려 준다([Q3](#q3-오류-본문-모양)). 화면은 `code`로 분기하고 `message`는 화면에 그대로 쓰지 않는다(문구는 화면 명세가 정한다). `fields`는 `VALIDATION_ERROR`일 때만 있다.
+모든 오류는 meal-tracker와 같은 평평한 모양 `{ code, message, fields? }`으로 내려 준다(`error`로 감싸지 않는다, [Q3](#q3-오류-본문-모양) 결정됨). 화면은 `code`로 분기하고 `message`는 화면에 그대로 쓰지 않는다(문구는 화면 명세가 정한다). `fields`는 `VALIDATION_ERROR`일 때만 있다.
 
 ```json
 {
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "nickname must be 2-12 characters",
-    "fields": { "nickname": "TOO_LONG" }
-  }
+  "code": "VALIDATION_ERROR",
+  "message": "nickname must be 2-12 characters",
+  "fields": { "nickname": "TOO_LONG" }
 }
 ```
 
 | HTTP | `code` | 쓰는 곳 | 화면 상태 |
 |---|---|---|---|
-| 422 | `VALIDATION_ERROR` | 입력 오류. `fields`에 필드별 사유 코드(아래) | 해당 칸 아래 오류 문구, 또는 저장 실패·불러오기 실패 |
+| 422 | `VALIDATION_ERROR` | 입력 오류. `fields`에 필드별 사유 코드(아래). 경로 변수 형식 오류(UUID가 아닌 `match_id`, 슬러그 형식이 아닌 `game_id` 등)도 여기로, `fields.<경로 변수>: INVALID_FORMAT` | 해당 칸 아래 오류 문구, 또는 저장 실패·불러오기 실패 |
 | 401 | `UNAUTHORIZED` | 로그인 상태 없음·만료, 게스트 토큰 없음·틀림 | 로그인 만료 → L-01(게스트 토큰이면 다시 발급) |
-| 404 | `NOT_FOUND` | 없는 ID, 남의 경기, 배포에서 빠진 상대, 보관 기간이 지난 리플레이, 없는 `game_id`([Q17](#q17-잘못된-game_id는-어떻게-돌려주나)), 경로의 게임과 다른 게임의 경기·상대 ID | 불러오기 실패, V-01 "볼 수 없는 리플레이예요" |
+| 404 | `NOT_FOUND` | 형식은 맞지만 없는 ID, 남의 경기, 배포에서 빠진 상대, 보관 기간이 지난 리플레이, 형식은 맞지만 등록되지 않은 `game_id`([Q17](#q17-잘못된-game_id는-어떻게-돌려주나)), 경로의 게임과 다른 게임의 경기·상대 ID | 불러오기 실패, V-01 "볼 수 없는 리플레이예요" |
 | 429 | `RATE_LIMITED` | 로그인, 게스트 발급, 경기 시작이 너무 잦음. `Retry-After` 헤더 | 처리 실패 문구([Q11](#q11-명세에-없는-상태-문구)) |
 | 500 | `INTERNAL_ERROR` | 서버 오류 | 불러오기 실패 / 저장 실패 |
 | 401 | `GOOGLE_AUTH_FAILED` | 구글 ID 토큰 검증 실패 | L-01 "로그인하지 못했어요. 다시 시도해 주세요" |
@@ -112,9 +110,12 @@
 |---|---|---|---|
 | `REQUIRED` | 필수 칸 | 비어 있음 | L-02 "2~12자, 한글·영문·숫자만 쓸 수 있어요" / 그 밖은 저장 실패 |
 | `TOO_SHORT` | `nickname` | 2자 미만 | L-02 같은 문구 |
-| `TOO_LONG` | `nickname`, `replay.inputs` | 12자 초과 / 리플레이 프레임 수 상한 초과 | L-02 같은 문구 / 저장 실패 |
-| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor` | 허용 문자 밖, base64 아님, 형식 틀림 | L-02 같은 문구 / 저장 실패·불러오기 실패 |
-| `INVALID_VALUE` | `end_reason`, `filter`, `limit` | 코드 값 밖, 범위 밖 | 저장 실패·불러오기 실패 |
+| `TOO_LONG` | `nickname`, `replay.inputs` | 문자열 상한 초과: 12자 초과 / 리플레이 프레임 수 상한 초과 | L-02 같은 문구 / 저장 실패 |
+| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수(`game_id`, `match_id`) | 허용 문자 밖, base64 아님, 형식 틀림 | L-02 같은 문구 / 저장 실패·불러오기 실패 |
+| `INVALID_VALUE` | `end_reason`, `filter` | 코드 값 밖 | 저장 실패·불러오기 실패 |
+| `TOO_LARGE` | `limit`, `client_result`의 점수·프레임 수 | 수치 상한 초과(예: `limit` 51 이상) | 불러오기 실패·저장 실패 |
+
+- 빈 본문: 변경 요청에 바꿀 필드가 하나도 없으면 `422 VALIDATION_ERROR`(meal-tracker의 빈 PATCH 규칙과 같음). 이 문서에는 PATCH가 없고, `PUT /me/nickname`의 빈 본문은 `fields.nickname: REQUIRED`다.
 
 ### 페이지네이션·정렬
 
@@ -712,8 +713,7 @@ API 수: 14개. 게임과 무관한 것 6개(`/auth` 1, `/me` 2, `/guests` 2, `/
 
 ### Q3. 오류 본문 모양
 
-- 지시는 `{ code, message, fields? }`, meal-tracker는 이것을 `error` 안에 넣는다(`{ "error": { ... } }`).
-- 추천: meal-tracker와 똑같이 `error`로 감싼다. 두 프로젝트의 화면 오류 처리 코드를 같게 쓸 수 있다.
+- **결정됨(PM 2026-12-23): 평평한 `{ code, message, fields? }`.** meal-tracker도 PR 26에서 `error`로 감싸지 않기로 정했다. 질문에서 뺐다.
 
 ### Q4. 게스트 식별자를 누가 만드나
 
@@ -746,7 +746,7 @@ API 수: 14개. 게임과 무관한 것 6개(`/auth` 1, `/me` 2, `/guests` 2, `/
 ### Q10. 로그아웃이 화면 명세에 없다
 
 - 상단바 아바타는 있지만 로그아웃 동작이 없다. 공용 PC에서 쓰면 다음 사람이 기록을 본다.
-- 추천: 아바타 메뉴에 "로그아웃"을 두고 `POST /auth/logout`(응답 `204`, 쿠키 삭제)을 추가한다. 화면 명세 변경이라 PM·오너 판단을 요청한다(#21에 함께 넣을 수 있다). 정해지기 전까지 이 문서의 API 수에서 뺐다.
+- 추천: 아바타 메뉴에 "로그아웃"을 두고 `POST /auth/logout`(meal-tracker와 같게 늘 `204`, 세션이 없거나 만료돼도 `204`, 쿠키 삭제)을 추가한다. 화면 명세 변경이라 PM·오너 판단을 요청한다(#21에 함께 넣을 수 있다). 정해지기 전까지 이 문서의 API 수에서 뺐다.
 
 ### Q11. 명세에 없는 상태 문구
 
@@ -789,7 +789,7 @@ API 수: 14개. 게임과 무관한 것 6개(`/auth` 1, `/me` 2, `/guests` 2, `/
 
 ### Q17. 잘못된 game_id는 어떻게 돌려주나
 
-- 추천: 등록되지 않은 `game_id`(예: `/games/tennis/...`)는 `404 NOT_FOUND`로 돌려준다. 경로의 자원이 없는 것과 같은 뜻이고 새 오류 코드가 필요 없다. 형식이 틀린 값(대문자, 공백 등)도 `422`가 아니라 같은 404로 본다(게임 목록을 짐작하게 하지 않는다). 다른 게임의 `match_id`·`opponent_id`를 섞어 부르는 경우도 404.
+- 추천: 등록되지 않은 `game_id`(예: `/games/tennis/...`)는 `404 NOT_FOUND`로 돌려준다. 경로의 자원이 없는 것과 같은 뜻이고 새 오류 코드가 필요 없다. 형식이 틀린 값(대문자, 공백 등)은 meal-tracker 공통 규칙대로 `422 VALIDATION_ERROR`, `fields.game_id: INVALID_FORMAT`이다. 다른 게임의 `match_id`·`opponent_id`를 섞어 부르는 경우도 404.
 - 화면은 `volleyball` 고정이라 이 오류가 나면 배포 설정 문제다. 공통 "불러오지 못했어요"로 처리하고 따로 문구를 두지 않는다.
 
 ## 8. 이 문서에 없는 것
