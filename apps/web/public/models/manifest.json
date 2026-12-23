@@ -1,0 +1,120 @@
+{
+  "models": [
+    {
+      "game_id": "volleyball",
+      "id": "volley-easy",
+      "name": "아기 고양이",
+      "difficulty": "easy",
+      "algo": "dqn",
+      "file": "/models/volley-easy.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 918,
+      "rules_version": 3,
+      "obs_size": 20,
+      "num_actions": 9,
+      "frame_skip": 4,
+      "temperature": 0.0,
+      "reaction_delay": 8
+    },
+    {
+      "game_id": "volleyball",
+      "id": "volley-normal",
+      "name": "훈련생 고양이",
+      "difficulty": "normal",
+      "algo": "dqn",
+      "file": "/models/volley-normal.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1076,
+      "rules_version": 3,
+      "obs_size": 20,
+      "num_actions": 9,
+      "frame_skip": 4,
+      "temperature": 0.0,
+      "reaction_delay": 6
+    },
+    {
+      "game_id": "volleyball",
+      "id": "volley-hard",
+      "name": "베테랑 고양이",
+      "difficulty": "hard",
+      "algo": "dqn",
+      "file": "/models/volley-hard.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1261,
+      "rules_version": 3,
+      "obs_size": 20,
+      "num_actions": 9,
+      "frame_skip": 4,
+      "temperature": 0.0,
+      "reaction_delay": 4
+    },
+    {
+      "game_id": "volleyball",
+      "id": "volley-champion",
+      "name": "챔피언 고양이",
+      "difficulty": "champion",
+      "algo": "dqn",
+      "file": "/models/volley-champion.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 2201,
+      "rules_version": 3,
+      "obs_size": 20,
+      "num_actions": 9,
+      "frame_skip": 4,
+      "temperature": 0.0,
+      "reaction_delay": 0
+    }
+  ]
+}

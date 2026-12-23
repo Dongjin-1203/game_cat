@@ -1,0 +1,5 @@
+.venv/
+mlflow.db
+mlartifacts/
+mlruns/
+*.log
