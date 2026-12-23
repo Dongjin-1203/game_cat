@@ -6,19 +6,23 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
-import { LoadError, LoadingBlock, Skeleton } from "@/components/common";
-import { Button } from "@/components/ui/Button";
+import { FilterChips, LoadError, LoadingBlock, Skeleton } from "@/components/common";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { isApiError, type ReplayView } from "@/lib/api/types";
 import { formatDateTime, formatDuration, isTimeLimitForfeit } from "@/lib/format";
 import { useApiQuery } from "@/lib/use-api-query";
 
-import { CourtPlaceholder } from "../play/Court";
-import play from "../play/play.module.css";
-import rp from "./replay.module.css";
+import { CourtPlaceholder, scoreboardClass, screenClass } from "../play/Court";
 
 const FPS = 60;
 const SPEEDS = [0.5, 1, 2] as const;
 const SEEK_FRAMES = 5 * FPS;
+const SPEED_OPTIONS = SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }));
+
+// 재생 위치 막대: 지나간 부분은 --primary로 채운다(backgroundSize로 진행률을 준다)
+const rangeClass =
+  "h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-muted bg-[linear-gradient(var(--primary),var(--primary))] bg-no-repeat accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-border [&::-moz-range-thumb]:bg-card [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-border [&::-webkit-slider-thumb]:bg-card";
 
 const frameToMs = (frame: number) => Math.round((frame * 1000) / FPS);
 
@@ -75,31 +79,31 @@ function Player({ replay }: { replay: ReplayView }) {
   const progress = total === 0 ? 0 : (frame / total) * 100;
 
   return (
-    <div className={play.screen}>
-      <header className={rp.top}>
-        <div className={rp.topLeft}>
-          <Link href={href("/records")} className={rp.back}>
-            ← 전적
-          </Link>
-          <span className={rp.tag}>리플레이</span>
+    <div className={screenClass}>
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-6 py-3 text-label-2">
+        <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="outline" className="rounded-lg shadow-xs">
+            <Link href={href("/records")}>← 전적</Link>
+          </Button>
+          <Badge variant="inverse">리플레이</Badge>
           <span>
             {formatDateTime(replay.started_at)} · 나 vs {replay.opponent.name}
           </span>
         </div>
-        <div className={play.scoreboard}>
+        <div className={scoreboardClass}>
           <span>득점 {pointsSoFar}회</span>
           <span>
             최종 {user_score} : {ai_score} {outcome}
             {forfeitNote}
           </span>
         </div>
-        <span className={rp.readonly}>조작 불가 · 보기 전용</span>
+        <span className="justify-self-end text-muted-foreground">조작 불가 · 보기 전용</span>
       </header>
 
       <CourtPlaceholder note="리플레이 화면 자리 표시 · 게임 코어 연결 전(#29)" />
 
-      <div className={rp.controls}>
-        <div className={rp.timeline}>
+      <div className="mx-auto mt-3 mb-5 flex w-[min(860px,calc(100%-48px))] flex-col gap-2 rounded-lg border-2 bg-card px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-3 text-caption-1">
           <span>{formatDuration(frameToMs(frame))}</span>
           <input
             type="range"
@@ -108,12 +112,12 @@ function Player({ replay }: { replay: ReplayView }) {
             value={frame}
             onChange={(e) => seek(Number(e.target.value))}
             aria-label="재생 위치"
-            className={rp.range}
+            className={rangeClass}
             style={{ backgroundSize: `${progress}% 100%` }}
           />
           <span>{formatDuration(frameToMs(total))}</span>
         </div>
-        <div className={rp.buttons}>
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={prevPoint}>
             ◀◀ 이전 득점
           </Button>
@@ -123,15 +127,16 @@ function Player({ replay }: { replay: ReplayView }) {
           <Button size="sm" variant="outline" onClick={nextPoint}>
             다음 득점 ▶▶
           </Button>
-          <div className={rp.speeds} role="group" aria-label="재생 속도">
-            <span className={play.caption}>속도</span>
-            {SPEEDS.map((s) => (
-              <button key={s} type="button" className={rp.speed} aria-pressed={speed === s} onClick={() => setSpeed(s)}>
-                {s}x
-              </button>
-            ))}
+          <div className="ml-auto inline-flex items-center gap-1">
+            <span className="text-caption-1 text-muted-foreground">속도</span>
+            <FilterChips
+              label="재생 속도"
+              options={SPEED_OPTIONS}
+              value={String(speed)}
+              onChange={(value) => setSpeed(Number(value) as (typeof SPEEDS)[number])}
+            />
           </div>
-          <span className={`${play.caption} ${rp.keysHint}`}>Space 재생/정지 · ← → 5초 이동</span>
+          <span className="w-full text-right text-caption-1 text-muted-foreground">Space 재생/정지 · ← → 5초 이동</span>
         </div>
       </div>
     </div>
@@ -150,7 +155,7 @@ export function ReplayScreen({ matchId }: { matchId: string }) {
   if (replay.state.status === "success") return <Player replay={replay.state.data} />;
 
   return (
-    <div className={rp.centered}>
+    <div className="grid min-h-screen place-items-center p-6">
       {replay.state.status === "loading" && (
         <LoadingBlock>
           <Skeleton width={480} height={270} />
@@ -158,11 +163,11 @@ export function ReplayScreen({ matchId }: { matchId: string }) {
       )}
       {replay.state.status === "error" &&
         (isApiError(replay.state.error, "NOT_FOUND") ? (
-          <div className={rp.notFound} role="alert">
+          <div className="flex flex-col items-center gap-4 text-heading-2" role="alert">
             <p>볼 수 없는 리플레이예요</p>
-            <Link href={href("/records")} className={rp.back}>
-              ← 전적
-            </Link>
+            <Button asChild size="sm" variant="outline" className="rounded-lg shadow-xs">
+              <Link href={href("/records")}>← 전적</Link>
+            </Button>
           </div>
         ) : (
           <LoadError onRetry={replay.retry} />

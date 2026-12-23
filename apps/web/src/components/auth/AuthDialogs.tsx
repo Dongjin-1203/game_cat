@@ -5,12 +5,11 @@ import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Modal } from "@/components/ui/Modal";
+import { Modal } from "@/components/common/Modal";
+import { TextField } from "@/components/common/TextField";
+import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/lib/use-api-query";
 
-import styles from "./AuthDialogs.module.css";
 import { nicknameErrorMessage, normalizeNickname, validateNickname } from "./nickname";
 
 export const LOGIN_EXPIRED_MESSAGE = "로그인이 만료됐어요. 다시 로그인해 주세요";
@@ -62,35 +61,35 @@ function LoginDialog() {
       title="로그인"
       description="로그인하면 전적과 리플레이가 저장되고 리더보드에 오릅니다"
       footer={
-        <div className={styles.stack}>
-          <Button data-autofocus size="lg" onClick={login} loading={busy} className={styles.full}>
+        <div className="flex w-full flex-col gap-2">
+          <Button data-autofocus size="lg" onClick={login} loading={busy} className="w-full">
             구글로 계속하기
           </Button>
-          <Button variant="outline" onClick={close} className={styles.full}>
+          <Button variant="outline" onClick={close} className="w-full">
             취소
           </Button>
         </div>
       }
     >
-      <div className={styles.body}>
+      <div className="flex flex-col gap-3">
         {expired && (
-          <p className={styles.alert} role="alert">
+          <p className="m-0 rounded-md bg-muted px-3 py-2 text-label-1 text-destructive" role="alert">
             {LOGIN_EXPIRED_MESSAGE}
           </p>
         )}
         {failed && (
-          <p className={styles.alert} role="alert">
+          <p className="m-0 rounded-md bg-muted px-3 py-2 text-label-1 text-destructive" role="alert">
             {LOGIN_FAILED_MESSAGE}
           </p>
         )}
         {guestCount > 0 && (
-          <div className={styles.migrate}>
-            <strong>이 브라우저의 게스트 경기 {guestCount}판을 계정으로 옮깁니다</strong>
+          <div className="flex flex-col gap-1 rounded-md bg-muted p-3 text-caption-1">
+            <strong className="text-label-1 font-bold">이 브라우저의 게스트 경기 {guestCount}판을 계정으로 옮깁니다</strong>
             <span>옮긴 경기도 전적에 보이고, Elo는 옮긴 뒤 다시 계산합니다</span>
           </div>
         )}
-        <p className={styles.fine}>계속하면 이용약관과 개인정보 처리방침에 동의하게 됩니다</p>
-        <p className={styles.fine}>경기 리플레이는 이름 없이 AI 학습에 쓰이고 1년 보관됩니다</p>
+        <p className="m-0 text-caption-1 text-muted-foreground">계속하면 이용약관과 개인정보 처리방침에 동의하게 됩니다</p>
+        <p className="m-0 text-caption-1 text-muted-foreground">경기 리플레이는 이름 없이 AI 학습에 쓰이고 1년 보관됩니다</p>
       </div>
     </Modal>
   );
@@ -125,8 +124,8 @@ function NicknameDialog() {
 
   return (
     <Modal open={open} title="닉네임 정하기" description="리더보드에는 구글 이름 대신 이 닉네임이 보입니다">
-      <form className={styles.form} onSubmit={submit} noValidate>
-        <Input
+      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+        <TextField
           label="닉네임"
           value={value}
           onChange={(event) => setValue(event.target.value)}
@@ -134,9 +133,9 @@ function NicknameDialog() {
           error={error ?? undefined}
           autoComplete="off"
           maxLength={64}
-          className={styles.full}
+          className="w-full"
         />
-        <Button data-autofocus type="submit" size="lg" loading={busy} className={styles.full}>
+        <Button data-autofocus type="submit" size="lg" loading={busy} className="w-full">
           시작하기
         </Button>
       </form>

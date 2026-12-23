@@ -9,21 +9,24 @@ import { useApp } from "@/components/app/AppProvider";
 import { PlayerCatArt } from "@/components/common/CatArt";
 import {
   DifficultyBadge,
+  FilterChips,
   LoadError,
   LoadingBlock,
   NO_KEYBOARD_MESSAGE,
   OutcomeBadgeView,
   Skeleton,
 } from "@/components/common";
-import { Button } from "@/components/ui/Button";
-import { Table, type TableColumn } from "@/components/ui/Table";
+import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
+import { Button } from "@/components/ui/button";
 import type { MatchResultFilter, MyMatchItem } from "@/lib/api/types";
 import { formatDateTime, formatDelta, isTimeLimitForfeit, outcomeBadge } from "@/lib/format";
 import { useApiQuery } from "@/lib/use-api-query";
 
+import { ActionColumn, Caption, MoreRow, Page, PageHeader, Panel } from "../layout";
 import { StatCards, StatCardsSkeleton } from "../StatCards";
-import styles from "../screen.module.css";
-import records from "./records.module.css";
+
+const emptyClass = "items-center gap-3 px-6 py-10 text-center";
+const emptyTitleClass = "m-0 font-display text-heading-2";
 
 const FILTERS: { value: MatchResultFilter; label: string }[] = [
   { value: "all", label: "전체" },
@@ -40,10 +43,10 @@ function useQuickPlay() {
   };
 }
 
-function QuickPlayButton({ size = "md" }: { size?: "md" | "lg" }) {
+function QuickPlayButton() {
   const quick = useQuickPlay();
   return (
-    <Button size={size} onClick={quick.play} aria-disabled={quick.disabled || undefined}>
+    <Button onClick={quick.play} aria-disabled={quick.disabled || undefined}>
       빠른 대전
     </Button>
   );
@@ -55,24 +58,24 @@ function GuestRecords() {
   const guest = useApiQuery(loadGuest);
   const count = guest.state.status === "success" ? guest.state.data.match_count : 0;
   return (
-    <div className={`${styles.panel} ${records.empty}`}>
+    <Panel className={emptyClass}>
       <PlayerCatArt size={120} alt="" />
-      <p className={records.emptyTitle}>전적은 로그인하면 저장돼요</p>
-      {count > 0 && <p className={styles.caption}>게스트로 한 경기 {count}판은 로그인할 때 계정으로 옮겨집니다</p>}
+      <p className={emptyTitleClass}>전적은 로그인하면 저장돼요</p>
+      {count > 0 && <p className="m-0 text-caption-1 text-muted-foreground">게스트로 한 경기 {count}판은 로그인할 때 계정으로 옮겨집니다</p>}
       <Button onClick={() => openLogin()}>구글로 로그인</Button>
-    </div>
+    </Panel>
   );
 }
 
 function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResultFilter }) {
   const { href } = useApp();
-  const columns: TableColumn<MyMatchItem>[] = [
+  const columns: DataTableColumn<MyMatchItem>[] = [
     { key: "started_at", header: "날짜·시간", width: 150, render: (row) => formatDateTime(row.started_at) },
     {
       key: "opponent",
       header: "상대",
       render: (row) => (
-        <span className={styles.row}>
+        <span className="flex items-center gap-2">
           {row.opponent.name}
           <DifficultyBadge difficulty={row.opponent.difficulty} />
         </span>
@@ -83,9 +86,9 @@ function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResu
       header: "결과",
       width: 120,
       render: (row) => (
-        <span className={styles.row}>
+        <span className="flex items-center gap-2">
           <OutcomeBadgeView outcome={outcomeBadge(row.result, row.status)} />
-          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <span className={styles.caption}>30분 종료</span>}
+          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <Caption>30분 종료</Caption>}
         </span>
       ),
     },
@@ -97,18 +100,16 @@ function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResu
       width: 110,
       render: (row) =>
         row.replay_available ? (
-          <Link className={records.replayLink} href={href(`/records/${row.match_id}/replay`)}>
-            리플레이
-          </Link>
+          <Button asChild size="sm" variant="outline" className="rounded-lg shadow-xs">
+            <Link href={href(`/records/${row.match_id}/replay`)}>리플레이</Link>
+          </Button>
         ) : (
-          <span className={styles.caption} title="리플레이가 없거나 보관 기간이 지났어요">
-            없음
-          </span>
+          <Caption title="리플레이가 없거나 보관 기간이 지났어요">없음</Caption>
         ),
     },
   ];
   return (
-    <Table
+    <DataTable
       caption="내 경기 목록"
       columns={columns}
       rows={items}
@@ -145,11 +146,11 @@ function MemberRecords() {
 
   if (noMatches) {
     return (
-      <div className={`${styles.panel} ${records.empty}`}>
+      <Panel className={emptyClass}>
         <PlayerCatArt size={120} alt="" />
-        <p className={records.emptyTitle}>아직 경기가 없어요. 첫 판을 해 보세요</p>
+        <p className={emptyTitleClass}>아직 경기가 없어요. 첫 판을 해 보세요</p>
         <QuickPlayButton />
-      </div>
+      </Panel>
     );
   }
 
@@ -180,25 +181,14 @@ function MemberRecords() {
         </LoadingBlock>
       )}
 
-      <section className={styles.panel} aria-label="경기 목록">
-        <div className={records.toolbar}>
-          <div className={styles.segmented} role="group" aria-label="결과 필터">
-            {FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                className={styles.chip}
-                aria-pressed={filter === f.value}
-                onClick={() => setFilter(f.value)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+      <Panel asChild>
+      <section aria-label="경기 목록">
+        <div className="flex justify-between border-b p-4">
+          <FilterChips label="결과 필터" options={FILTERS} value={filter} onChange={setFilter} />
         </div>
         {matches.state.status === "loading" && (
           <LoadingBlock>
-            <div className={records.skeletonRows}>
+            <div className="flex flex-col gap-3 p-4">
               {[0, 1, 2, 3, 4].map((i) => (
                 <Skeleton key={i} height={28} />
               ))}
@@ -209,19 +199,20 @@ function MemberRecords() {
         {matches.state.status === "success" && (
           <>
             <MatchTable items={items} filter={filter} />
-            <div className={styles.moreRow}>
-              <span className={styles.caption}>
+            <MoreRow>
+              <Caption>
                 {stats.state.status === "success" && `전체 ${stats.state.data.rated_match_count}경기 중 ${items.length}경기 표시`}
-              </span>
+              </Caption>
               {nextCursor && (
                 <Button variant="outline" size="sm" onClick={loadMore} loading={extra?.loading}>
                   더 보기
                 </Button>
               )}
-            </div>
+            </MoreRow>
           </>
         )}
       </section>
+      </Panel>
     </>
   );
 }
@@ -229,18 +220,20 @@ function MemberRecords() {
 export function RecordsScreen() {
   const { isMember, hasKeyboard } = useApp();
   return (
-    <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <h1 className={styles.title}>내 전적</h1>
-        {isMember && (
-          <div className={styles.actionColumn}>
-            <QuickPlayButton />
-            {!hasKeyboard && <span className={styles.caption}>{NO_KEYBOARD_MESSAGE}</span>}
-          </div>
-        )}
-      </div>
+    <Page>
+      <PageHeader
+        title="내 전적"
+        actions={
+          isMember && (
+            <ActionColumn>
+              <QuickPlayButton />
+              {!hasKeyboard && <Caption>{NO_KEYBOARD_MESSAGE}</Caption>}
+            </ActionColumn>
+          )
+        }
+      />
       {isMember ? <MemberRecords /> : <GuestRecords />}
-    </div>
+    </Page>
   );
 }
 

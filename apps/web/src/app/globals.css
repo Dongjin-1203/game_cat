@@ -1,31 +1,161 @@
-/* 전역 기본값. 색·글자 값은 tokens.css(code-snippet 디자인 시스템)와 theme.css(game_cat 테마)에서 온다. */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+/*
+ * 용도: Tailwind CSS v4 + shadcn/ui 테마. design.md 5-1절대로 디자인 토큰을 CSS 변수로 두고 @theme로 Tailwind 유틸리티에 연결한다.
+ * 토큰 이름: code-snippet 디자인 시스템(= shadcn/ui CSS 변수 이름). 값: game_cat 테마 "B 캔디 아케이드"(docs/screens/README.md "시각 테마").
+ * 컴포넌트는 시맨틱 토큰 유틸리티(bg-primary, text-muted-foreground 등)만 쓴다. Tailwind 기본 색 팔레트는 꺼서 hex·팔레트 색을 쓸 수 없게 한다.
+ * 다크 모드는 화면 명세에 없어서 쓰지 않는다.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+:root {
+  --background: #fff4e6;
+  --foreground: #1f1a2e;
+  --card: #ffffff;
+  --card-foreground: #1f1a2e;
+  --popover: #ffffff;
+  --popover-foreground: #1f1a2e;
+  --primary: #d6246e;
+  --primary-foreground: #ffffff;
+  --secondary: #38bdf8;
+  --secondary-foreground: #1f1a2e;
+  --accent: #bef264;
+  --accent-foreground: #1f1a2e;
+  --muted: #ffe4ef;
+  --muted-foreground: #5b5470;
+  --destructive: #be123c;
+  --destructive-foreground: #ffffff;
+  --border: #1f1a2e;
+  --input: #1f1a2e;
+  --ring: #1f1a2e;
+
+  /* 화면 명세에만 있는 값 */
+  --highlight: #fef9c3; /* 리더보드 내 행 */
+  --court-sky: #bae6fd; /* 게임 자리 표시: 하늘 */
+  --court-floor: #fde68a; /* 게임 자리 표시: 바닥 */
+  --difficulty-easy: #bbf7d0;
+  --difficulty-easy-foreground: #14532d;
+  --difficulty-normal: #fed7aa;
+  --difficulty-normal-foreground: #7c2d12;
+  --difficulty-hard: #be123c;
+  --difficulty-hard-foreground: #ffffff;
+  --difficulty-champion: #1f1a2e;
+  --difficulty-champion-foreground: #ffffff;
+  --overlay: rgb(31 26 46 / 0.55); /* 모달 뒤 배경막 */
 }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  background: var(--background);
-  color: var(--foreground);
-  font: var(--font-body-1);
-  letter-spacing: var(--tracking-body-1);
+@theme inline {
+  /* 기본 팔레트를 끄고 시맨틱 색만 둔다 */
+  --color-*: initial;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-highlight: var(--highlight);
+  --color-court-sky: var(--court-sky);
+  --color-court-floor: var(--court-floor);
+  --color-overlay: var(--overlay);
+  --color-difficulty-easy: var(--difficulty-easy);
+  --color-difficulty-easy-foreground: var(--difficulty-easy-foreground);
+  --color-difficulty-normal: var(--difficulty-normal);
+  --color-difficulty-normal-foreground: var(--difficulty-normal-foreground);
+  --color-difficulty-hard: var(--difficulty-hard);
+  --color-difficulty-hard-foreground: var(--difficulty-hard-foreground);
+  --color-difficulty-champion: var(--difficulty-champion);
+  --color-difficulty-champion-foreground: var(--difficulty-champion-foreground);
+
+  /* 글꼴: 제목 Bagel Fat One, 본문 Noto Sans KR (layout.tsx의 next/font 변수) */
+  --font-sans: var(--font-noto-sans-kr), system-ui, sans-serif;
+  --font-display: var(--font-bagel-fat-one), var(--font-noto-sans-kr), system-ui, sans-serif;
+
+  /* 모서리: design.md 5-1 (md 8 버튼·입력, lg 12 카드) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* 그림자: 테마 B는 오른쪽 아래 단색 그림자(카드·버튼 4px, 모달 6px) */
+  --shadow-xs: 2px 2px 0 0 var(--foreground);
+  --shadow-sm: 4px 4px 0 0 var(--foreground);
+  --shadow-lg: 6px 6px 0 0 var(--foreground);
+
+  /* 글자 스타일: design.md 5-1 타이포그래피(크기/행간/굵기/자간). 예: text-title-2, text-label-1 */
+  --text-display-3: 36px;
+  --text-display-3--line-height: 48px;
+  --text-display-3--font-weight: 700;
+  --text-display-3--letter-spacing: -0.027em;
+  --text-title-2: 28px;
+  --text-title-2--line-height: 38px;
+  --text-title-2--font-weight: 700;
+  --text-title-2--letter-spacing: -0.0236em;
+  --text-title-3: 24px;
+  --text-title-3--line-height: 32px;
+  --text-title-3--font-weight: 700;
+  --text-title-3--letter-spacing: -0.023em;
+  --text-heading-1: 22px;
+  --text-heading-1--line-height: 30px;
+  --text-heading-1--font-weight: 600;
+  --text-heading-1--letter-spacing: -0.0194em;
+  --text-heading-2: 20px;
+  --text-heading-2--line-height: 28px;
+  --text-heading-2--font-weight: 600;
+  --text-heading-2--letter-spacing: -0.012em;
+  --text-headline-1: 18px;
+  --text-headline-1--line-height: 26px;
+  --text-headline-1--font-weight: 600;
+  --text-headline-1--letter-spacing: -0.002em;
+  --text-body-1: 16px;
+  --text-body-1--line-height: 24px;
+  --text-body-1--letter-spacing: 0.0057em;
+  --text-body-2: 15px;
+  --text-body-2--line-height: 22px;
+  --text-body-2--letter-spacing: 0.0096em;
+  --text-label-1: 14px;
+  --text-label-1--line-height: 20px;
+  --text-label-1--font-weight: 500;
+  --text-label-1--letter-spacing: 0.0145em;
+  --text-label-2: 13px;
+  --text-label-2--line-height: 18px;
+  --text-label-2--font-weight: 500;
+  --text-label-2--letter-spacing: 0.0194em;
+  --text-caption-1: 12px;
+  --text-caption-1--line-height: 16px;
+  --text-caption-1--letter-spacing: 0.0252em;
+
+  /* 레이아웃: 데스크톱 1440 기준 왼쪽 메뉴 248, 상단바 64, 본문 최대 폭 1192 */
+  --spacing-sidebar: 248px;
+  --spacing-topbar: 64px;
+  --container-content: 1192px;
+  --container-modal: 440px;
 }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-display);
-  font-weight: 400;
-}
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
 
-a {
-  color: inherit;
-}
+  body {
+    @apply min-h-screen bg-background font-sans text-body-1 text-foreground;
+  }
 
-button,
-input {
-  font-family: inherit;
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-normal;
+  }
 }

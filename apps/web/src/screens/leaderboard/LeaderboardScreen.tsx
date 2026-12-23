@@ -8,6 +8,7 @@ import { useApp } from "@/components/app/AppProvider";
 import {
   AiBadge,
   DifficultyBadge,
+  FilterChips,
   InlineNotice,
   LoadError,
   LoadingBlock,
@@ -15,14 +16,14 @@ import {
   NO_KEYBOARD_MESSAGE,
   Skeleton,
 } from "@/components/common";
-import { Button } from "@/components/ui/Button";
-import { Table, type TableColumn } from "@/components/ui/Table";
+import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
+import { Button } from "@/components/ui/button";
 import type { LeaderboardFilter, LeaderboardMe, LeaderboardRow } from "@/lib/api/types";
 import { formatDate, formatDuration, formatRate } from "@/lib/format";
 import { useApiQuery } from "@/lib/use-api-query";
+import { cn } from "@/lib/utils";
 
-import styles from "../screen.module.css";
-import lb from "./leaderboard.module.css";
+import { Caption, MoreRow, Page, PageHeader, Panel } from "../layout";
 
 const FILTERS: { value: LeaderboardFilter; label: string }[] = [
   { value: "all", label: "전체" },
@@ -32,11 +33,14 @@ const FILTERS: { value: LeaderboardFilter; label: string }[] = [
 
 function RateBar({ rate, tone, label }: { rate: number | null; tone: "user" | "ai"; label: string }) {
   return (
-    <span className={lb.rate}>
-      <span className={lb.track} aria-hidden="true">
-        <span className={tone === "ai" ? lb.fillAi : lb.fillUser} style={{ width: `${Math.round((rate ?? 0) * 100)}%` }} />
+    <span className="inline-flex items-center gap-2">
+      <span className="relative inline-block h-1.5 w-14 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        <span
+          className={cn("absolute inset-y-0 left-0 rounded-full", tone === "ai" ? "bg-secondary" : "bg-primary")}
+          style={{ width: `${Math.round((rate ?? 0) * 100)}%` }}
+        />
       </span>
-      <span className={styles.caption}>{label}</span>
+      <Caption>{label}</Caption>
     </span>
   );
 }
@@ -61,7 +65,7 @@ function toView(row: LeaderboardRow, playButton: (opponentId: string, name: stri
       key: `ai-${row.ai.opponent_id}`,
       rank: row.rank,
       name: (
-        <span className={styles.row}>
+        <span className="flex items-center gap-2">
           <AiBadge />
           {row.ai.name}
           <DifficultyBadge difficulty={row.ai.difficulty} />
@@ -80,7 +84,7 @@ function toView(row: LeaderboardRow, playButton: (opponentId: string, name: stri
     key: `user-${row.rank}`,
     rank: row.rank,
     name: (
-      <span className={styles.row}>
+      <span className="flex items-center gap-2">
         {row.user.nickname}
         {row.is_me && <MeBadge />}
       </span>
@@ -101,7 +105,7 @@ function toView(row: LeaderboardRow, playButton: (opponentId: string, name: stri
   };
 }
 
-const COLUMNS: TableColumn<RowView>[] = [
+const COLUMNS: DataTableColumn<RowView>[] = [
   { key: "rank", header: "순위", width: 64 },
   { key: "name", header: "이름", render: (r) => r.name },
   { key: "elo", header: "Elo", width: 80 },
@@ -113,62 +117,65 @@ const COLUMNS: TableColumn<RowView>[] = [
 ];
 
 function MyRankCard({ card, onPlay, canPlay }: { card: LeaderboardMe; onPlay: (id: string) => void; canPlay: boolean }) {
+  const panelClass = "flex-row items-center gap-3 px-5 py-4 text-body-2 max-md:flex-wrap max-md:px-4 max-md:py-3";
   if (card.rank === null) {
     return (
-      <div className={`${styles.panel} ${lb.myRank}`}>
-        <span className={styles.caption}>내 순위</span>
+      <Panel className={panelClass}>
+        <Caption>내 순위</Caption>
         <span>
           {card.required_matches}경기를 하면 순위에 올라요 (지금 {card.rated_match_count}경기)
         </span>
-      </div>
+      </Panel>
     );
   }
   const above = card.above;
   return (
-    <div className={`${styles.panel} ${lb.myRank}`}>
-      <span className={styles.caption}>내 순위</span>
-      <strong className={lb.rankValue}>{card.rank}위</strong>
-      <span className={lb.rankText}>
+    <Panel className={panelClass}>
+      <Caption>내 순위</Caption>
+      <strong className="font-display text-title-3 font-normal">{card.rank}위</strong>
+      <span className="text-label-1">
         Elo {card.elo}
         {above && ` · 바로 위 ${above.name}까지 Elo ${above.elo_gap ?? 0}`}
       </span>
       {/* 바로 위가 AI일 때만 대전 버튼. 유저면 숨긴다. */}
       {above?.kind === "ai" && above.opponent_id && (
         <Button
-          className={lb.push}
+          className="ml-auto max-md:ml-0 max-md:w-full"
           onClick={() => above.opponent_id && onPlay(above.opponent_id)}
           aria-disabled={!canPlay || undefined}
         >
           {above.name}와 대전
         </Button>
       )}
-    </div>
+    </Panel>
   );
 }
 
 function MobileList({ rows }: { rows: RowView[] }) {
   return (
-    <ul className={lb.mobileList} aria-label="순위표">
+    <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="순위표">
       {rows.map((row) => (
         <li key={row.key}>
-          <details className={`${styles.panel} ${lb.mobileRow} ${row.isMe ? lb.me : ""}`}>
-            <summary>
-              <strong>{row.rank}</strong>
-              <span className={lb.mobileName}>{row.name}</span>
-              <strong>{row.elo}</strong>
-            </summary>
-            <dl className={lb.mobileDetail}>
-              <dt>성적</dt>
-              <dd>{row.record}</dd>
-              <dt>최고 버틴 시간</dt>
-              <dd>{row.survived}</dd>
-              <dt>AI 이김</dt>
-              <dd>{row.wonVsAi}</dd>
-              <dt>배포일</dt>
-              <dd>{row.deployed}</dd>
-            </dl>
-            {row.action}
-          </details>
+          <Panel asChild className={cn(row.isMe && "bg-highlight")}>
+            <details>
+              <summary className="flex cursor-pointer list-none items-center gap-2 p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                <strong>{row.rank}</strong>
+                <span className="min-w-0 flex-1">{row.name}</span>
+                <strong>{row.elo}</strong>
+              </summary>
+              <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-3 pb-3 text-caption-1 [&_dd]:m-0 [&_dt]:text-muted-foreground">
+                <dt>성적</dt>
+                <dd>{row.record}</dd>
+                <dt>최고 버틴 시간</dt>
+                <dd>{row.survived}</dd>
+                <dt>AI 이김</dt>
+                <dd>{row.wonVsAi}</dd>
+                <dt>배포일</dt>
+                <dd>{row.deployed}</dd>
+              </dl>
+              {row.action && <div className="px-3 pb-3">{row.action}</div>}
+            </details>
+          </Panel>
         </li>
       ))}
     </ul>
@@ -227,28 +234,14 @@ export function LeaderboardScreen() {
   };
 
   return (
-    <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <div>
-          <h1 className={styles.title}>리더보드</h1>
-          <p className={styles.subtitle}>유저와 AI를 같은 Elo로 줄 세웁니다. 유저는 5경기 이상부터 오릅니다</p>
-        </div>
-        <div className={styles.segmented} role="group" aria-label="순위표 필터">
-          {FILTERS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              className={styles.chip}
-              aria-pressed={filter === f.value}
-              onClick={() => setFilter(f.value)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title="리더보드"
+        subtitle="유저와 AI를 같은 Elo로 줄 세웁니다. 유저는 5경기 이상부터 오릅니다"
+        actions={<FilterChips label="순위표 필터" options={FILTERS} value={filter} onChange={setFilter} />}
+      />
 
-      {!hasKeyboard && <p className={styles.caption}>{NO_KEYBOARD_MESSAGE}</p>}
+      {!hasKeyboard && <p className="m-0 text-caption-1 text-muted-foreground">{NO_KEYBOARD_MESSAGE}</p>}
 
       {isMember ? (
         card.state.status === "success" ? (
@@ -270,10 +263,12 @@ export function LeaderboardScreen() {
         </InlineNotice>
       )}
 
-      <section className={`${styles.panel} ${lb.board}`} aria-label="순위표">
+      {/* LB-M 모바일 375: 표 대신 순위·이름·Elo 목록. 행을 누르면 성적·버틴 시간·AI 이김·배포일을 펼친다 */}
+      <Panel asChild className="overflow-hidden max-md:border-0 max-md:bg-transparent max-md:shadow-none">
+      <section aria-label="순위표">
         {board.state.status === "loading" && (
           <LoadingBlock>
-            <div className={lb.skeletonRows}>
+            <div className="flex flex-col gap-3 p-4">
               {[0, 1, 2, 3, 4, 5].map((i) => (
                 <Skeleton key={i} height={28} />
               ))}
@@ -283,30 +278,35 @@ export function LeaderboardScreen() {
         {board.state.status === "error" && <LoadError onRetry={board.retry} />}
         {board.state.status === "success" && (
           <>
-            <div className={lb.desktop}>
-              <Table
+            <div className="max-md:hidden">
+              <DataTable
                 caption="리더보드 순위표"
                 columns={COLUMNS}
                 rows={rows}
                 rowKey={(r) => r.key}
-                rowClassName={(r) => (r.isMe ? lb.me : undefined)}
+                rowClassName={(r) => (r.isMe ? "bg-highlight hover:bg-highlight" : undefined)}
                 emptyMessage="아직 순위가 없어요"
               />
             </div>
-            <div className={lb.mobile}>
-              {rows.length === 0 ? <p className={lb.mobileEmpty}>아직 순위가 없어요</p> : <MobileList rows={rows} />}
+            <div className="hidden max-md:block">
+              {rows.length === 0 ? (
+                <p className="m-0 px-4 py-10 text-center text-muted-foreground">아직 순위가 없어요</p>
+              ) : (
+                <MobileList rows={rows} />
+              )}
             </div>
-            <div className={styles.moreRow}>
-              <span className={styles.caption}>Elo는 유저는 경기마다 갱신하고, AI는 배포 때 잰 값입니다</span>
+            <MoreRow>
+              <Caption>Elo는 유저는 경기마다 갱신하고, AI는 배포 때 잰 값입니다</Caption>
               {nextCursor && (
                 <Button variant="outline" size="sm" onClick={loadMore} loading={extra?.loading}>
                   더 보기
                 </Button>
               )}
-            </div>
+            </MoreRow>
           </>
         )}
       </section>
-    </div>
+      </Panel>
+    </Page>
   );
 }

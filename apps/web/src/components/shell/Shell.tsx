@@ -7,10 +7,11 @@ import { type ReactNode, useCallback } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { GuestBadge } from "@/components/common";
-import { Button } from "@/components/ui/Button";
+import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/lib/use-api-query";
+import { cn } from "@/lib/utils";
 
-import styles from "./Shell.module.css";
+const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const NAV = [
   { href: "/", label: "홈" },
@@ -31,7 +32,7 @@ function TopbarAccount() {
 
   if (!isMember) {
     return (
-      <div className={styles.account}>
+      <div className="flex items-center gap-2">
         <GuestBadge />
         <Button size="sm" onClick={() => openLogin()}>
           구글로 로그인
@@ -43,10 +44,10 @@ function TopbarAccount() {
   const nicknameLabel = me.state.status !== "success" ? "" : (nickname ?? "닉네임 정하기 전");
   const elo = stats.state.status === "success" ? stats.state.data.elo : null;
   return (
-    <div className={styles.account}>
-      <span className={styles.avatar} aria-hidden="true" />
-      <span className={styles.nickname}>{nicknameLabel}</span>
-      {elo !== null && <span className={styles.elo}>Elo {elo}</span>}
+    <div className="flex items-center gap-2">
+      <span className="size-7 rounded-full border-2 bg-secondary" aria-hidden="true" />
+      <span className="text-label-1 font-bold">{nicknameLabel}</span>
+      {elo !== null && <span className="text-caption-1 text-muted-foreground max-md:hidden">Elo {elo}</span>}
       <Button size="sm" variant="ghost" onClick={() => updateQuery({ as: null, state: null, dialog: null })}>
         로그아웃
       </Button>
@@ -60,18 +61,26 @@ export function Shell({ children }: { children: ReactNode }) {
   const current = NAV.find((item) => isActive(pathname, item.href));
 
   return (
-    <div className={styles.root}>
-      <nav className={styles.sidebar} aria-label="주 메뉴">
-        <Link href={href("/")} className={styles.logo}>
-          <span className={styles.logoMark} aria-hidden="true" />
+    // 모바일(375): 왼쪽 메뉴를 위로 접는다(LB-M은 내용만 보인다)
+    <div className="grid min-h-screen grid-cols-[var(--spacing-sidebar)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_1fr]">
+      <nav
+        className="flex flex-col gap-6 border-r-2 bg-card px-4 py-5 max-md:flex-row max-md:items-center max-md:gap-3 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b-2 max-md:py-3"
+        aria-label="주 메뉴"
+      >
+        <Link href={href("/")} className={cn("inline-flex items-center gap-2 font-display text-headline-1 font-normal no-underline", focusRing)}>
+          <span className="size-6 rounded-sm bg-foreground" aria-hidden="true" />
           Volley Cat
         </Link>
-        <ul className={styles.navList}>
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 max-md:flex-row">
           {NAV.map((item) => (
             <li key={item.href}>
               <Link
                 href={href(item.href)}
-                className={styles.navItem}
+                className={cn(
+                  "block rounded-md px-3 py-2 text-label-1 text-muted-foreground no-underline",
+                  "aria-[current=page]:bg-muted aria-[current=page]:font-bold aria-[current=page]:text-foreground",
+                  focusRing,
+                )}
                 aria-current={current?.href === item.href ? "page" : undefined}
               >
                 {item.label}
@@ -80,12 +89,12 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </ul>
       </nav>
-      <div className={styles.main}>
-        <header className={styles.topbar}>
-          <span className={styles.crumb}>{current?.label ?? ""}</span>
+      <div className="flex min-w-0 flex-col">
+        <header className="flex h-topbar items-center justify-between border-b-2 bg-card px-6 max-md:px-4">
+          <span className="text-label-1 text-muted-foreground max-md:hidden">{current?.label ?? ""}</span>
           <TopbarAccount />
         </header>
-        <main className={styles.content}>{children}</main>
+        <main className="w-full max-w-content flex-1 px-6 py-8 max-md:px-4 max-md:py-5">{children}</main>
       </div>
     </div>
   );

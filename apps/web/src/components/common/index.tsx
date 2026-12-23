@@ -1,59 +1,64 @@
 "use client";
 
-// 화면 공통 조각. README 공통 상태(불러오는 중, 불러오기 실패, 키보드가 없는 기기)와 배지.
+// 화면 공통 조각. README 공통 상태(불러오는 중, 불러오기 실패, 키보드가 없는 기기)와 배지. shadcn/ui 컴포넌트 위에 만든다.
 import type { CSSProperties, ReactNode } from "react";
 
-import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton as UiSkeleton } from "@/components/ui/skeleton";
 import type { Algorithm, Difficulty } from "@/lib/api/types";
 import { DIFFICULTY_LABEL, type OutcomeBadge } from "@/lib/format";
-
-import styles from "./common.module.css";
+import { cn } from "@/lib/utils";
 
 const OUTCOME_LABEL: Record<OutcomeBadge, string> = { win: "승", loss: "패", forfeit: "포기" };
 
 export function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
-  return <span className={`${styles.badge} ${styles[difficulty]}`}>{DIFFICULTY_LABEL[difficulty]}</span>;
+  return <Badge variant={difficulty}>{DIFFICULTY_LABEL[difficulty]}</Badge>;
 }
 
 export function AlgorithmBadge({ algorithm }: { algorithm: Algorithm }) {
-  return <span className={`${styles.badge} ${styles.algorithm}`}>{algorithm.toUpperCase()}</span>;
+  return <Badge variant="muted">{algorithm.toUpperCase()}</Badge>;
 }
 
 export function AiBadge() {
-  return <span className={`${styles.badge} ${styles.ai}`}>AI</span>;
+  return <Badge variant="ai">AI</Badge>;
 }
 
 export function MeBadge() {
-  return <span className={`${styles.badge} ${styles.me}`}>나</span>;
+  return <Badge variant="me">나</Badge>;
 }
 
 export function GuestBadge() {
-  return <span className={`${styles.badge} ${styles.guest}`}>게스트</span>;
+  return <Badge variant="muted">게스트</Badge>;
 }
 
 export function OutcomeBadgeView({ outcome }: { outcome: OutcomeBadge }) {
-  return <span className={`${styles.badge} ${styles[outcome]}`}>{OUTCOME_LABEL[outcome]}</span>;
+  return <Badge variant={outcome}>{OUTCOME_LABEL[outcome]}</Badge>;
 }
 
-export function Skeleton({ width = "100%", height = 16, style }: { width?: number | string; height?: number | string; style?: CSSProperties }) {
-  return <span className={styles.skeleton} style={{ width, height, ...style }} aria-hidden="true" />;
+/** 스켈레톤. 크기는 width·height로 준다(숫자는 px). */
+export function Skeleton({ width = "100%", height = 16, className, style }: { width?: number | string; height?: number | string; className?: string; style?: CSSProperties }) {
+  return <UiSkeleton className={className} style={{ width, height, ...style }} aria-hidden="true" />;
 }
 
 /** 불러오는 중: 스켈레톤 묶음. 화면 읽기 프로그램에는 "불러오는 중"을 알린다. */
 export function LoadingBlock({ children }: { children: ReactNode }) {
   return (
     <div role="status" aria-busy="true">
-      <span className={styles.srOnly}>불러오는 중</span>
+      <span className="sr-only">불러오는 중</span>
       {children}
     </div>
   );
 }
 
+const noticeClass = "flex flex-col items-center gap-3 px-6 py-10 text-center text-body-2 text-muted-foreground";
+const noticeTitleClass = "m-0 text-headline-1 text-foreground";
+
 /** 불러오기 실패: "불러오지 못했어요" + "다시 시도". */
 export function LoadError({ onRetry, message = "불러오지 못했어요" }: { onRetry: () => void; message?: string }) {
   return (
-    <div className={styles.notice} role="alert">
-      <p className={styles.noticeTitle}>{message}</p>
+    <div className={noticeClass} role="alert">
+      <p className={noticeTitleClass}>{message}</p>
       <Button variant="outline" onClick={onRetry}>
         다시 시도
       </Button>
@@ -63,8 +68,8 @@ export function LoadError({ onRetry, message = "불러오지 못했어요" }: { 
 
 export function Notice({ title, children, action }: { title: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className={styles.notice}>
-      <p className={styles.noticeTitle}>{title}</p>
+    <div className={noticeClass}>
+      <p className={noticeTitleClass}>{title}</p>
       {children}
       {action}
     </div>
@@ -73,28 +78,44 @@ export function Notice({ title, children, action }: { title: ReactNode; children
 
 export function InlineNotice({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className={styles.inlineNotice}>
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-muted px-4 py-3 text-label-1">
       <span>{children}</span>
       {action}
     </div>
   );
 }
 
-export const NO_KEYBOARD_MESSAGE = "게임은 키보드가 있는 컴퓨터에서 할 수 있어요";
-
-/** 캐릭터·그림 자리 표시. 오리지널 에셋은 오너 승인 뒤 `characterKey`로 고른다. */
-export function PlaceholderArt({
+/** 전체·승·패 같은 필터 칩 묶음. 누른 칩은 진한 바탕이다. */
+export function FilterChips<Value extends string>({
   label,
-  characterKey,
-  style,
+  options,
+  value,
+  onChange,
 }: {
   label: string;
-  characterKey?: string;
-  style?: CSSProperties;
+  options: { value: Value; label: string }[];
+  value: Value;
+  onChange: (value: Value) => void;
 }) {
   return (
-    <div className={styles.placeholderArt} style={style} data-character={characterKey} role="img" aria-label={label}>
-      {label}
+    <div className="inline-flex gap-1.5" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "cursor-pointer rounded-full border-2 bg-card px-3 py-1 text-label-2 text-foreground",
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            "aria-pressed:bg-foreground aria-pressed:text-card",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }
+
+export const NO_KEYBOARD_MESSAGE = "게임은 키보드가 있는 컴퓨터에서 할 수 있어요";

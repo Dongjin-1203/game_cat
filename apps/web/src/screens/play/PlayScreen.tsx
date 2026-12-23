@@ -8,14 +8,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { AlgorithmBadge, DifficultyBadge, MeBadge, NO_KEYBOARD_MESSAGE } from "@/components/common";
-import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
+import { Modal } from "@/components/common/Modal";
+import { Button } from "@/components/ui/button";
 import { getLastOpponent, setLastOpponent } from "@/lib/last-opponent";
 import { useApiQuery } from "@/lib/use-api-query";
 
-import { CourtPlaceholder } from "./Court";
+import { CourtPlaceholder, scoreboardClass, screenClass } from "./Court";
 import { ResultCard } from "./ResultCard";
-import play from "./play.module.css";
 
 const KEY_GUIDE = ["← → 이동", "↑ 점프", "Space 스파이크(공중)·다이브(땅)", "방향키+Space 스파이크 각도", "Esc 일시정지"];
 
@@ -71,7 +70,7 @@ export function PlayScreen() {
 
   if (!hasKeyboard) {
     return (
-      <div className={play.noKeyboard}>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center text-heading-2">
         <p>{NO_KEYBOARD_MESSAGE}</p>
         <Button onClick={() => router.push(href("/"))}>홈으로</Button>
       </div>
@@ -79,19 +78,19 @@ export function PlayScreen() {
   }
 
   return (
-    <div className={play.screen}>
-      <header className={play.hud}>
-        <div className={play.hudSide}>
+    <div className={screenClass}>
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-6 py-3">
+        <div className="flex items-center gap-2 text-label-1">
           <MeBadge />
           <span>왼쪽 진영</span>
         </div>
-        <div className={play.scoreboard} aria-label={`점수 ${score.user} 대 ${score.ai}`}>
+        <div className={scoreboardClass} aria-label={`점수 ${score.user} 대 ${score.ai}`}>
           <strong>
             {score.user} : {score.ai}
           </strong>
           <span>15점 선승</span>
         </div>
-        <div className={`${play.hudSide} ${play.hudRight}`}>
+        <div className="flex items-center justify-end gap-2 text-label-1">
           {opponent && (
             <>
               <span>{opponent.name}</span>
@@ -107,7 +106,7 @@ export function PlayScreen() {
 
       <CourtPlaceholder note="게임 화면 자리 표시 · 게임 코어 연결 전(#29)" />
 
-      <footer className={play.keys} aria-label="조작 키">
+      <footer className="mx-auto mb-4 flex flex-wrap justify-center gap-4 rounded-full border-2 bg-card px-5 py-2 text-caption-1" aria-label="조작 키">
         {KEY_GUIDE.map((k) => (
           <span key={k}>{k}</span>
         ))}
@@ -121,7 +120,7 @@ export function PlayScreen() {
         title="일시정지"
         description={`${score.user} : ${score.ai} · ${opponent?.name ?? ""}`}
       >
-        <div className={play.pauseActions}>
+        <div className="flex flex-col gap-2">
           <Button data-autofocus onClick={() => setPaused(false)}>
             계속하기
           </Button>
@@ -131,7 +130,7 @@ export function PlayScreen() {
           <Button variant="outline" onClick={() => router.push(href("/"))}>
             경기 포기하고 홈으로
           </Button>
-          <p className={play.caption}>포기하면 패배로 기록됩니다(회원)</p>
+          <p className="m-0 text-caption-1 text-muted-foreground">포기하면 패배로 기록됩니다(회원)</p>
         </div>
       </Modal>
 

@@ -6,14 +6,12 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { DifficultyBadge, Skeleton } from "@/components/common";
-import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
+import { Modal } from "@/components/common/Modal";
+import { Button } from "@/components/ui/button";
 import { isApiError, type Opponent } from "@/lib/api/types";
 import { formatDelta, formatDuration, isTimeLimitForfeit } from "@/lib/format";
 import { playSfx } from "@/lib/sfx";
 import { useApiQuery } from "@/lib/use-api-query";
-
-import play from "./play.module.css";
 
 export const TIME_LIMIT_TITLE = "30분이 지나 경기가 끝났어요";
 export const SAVE_FAILED_MESSAGE = "기록을 저장하지 못했어요";
@@ -44,15 +42,15 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
 
   return (
     <Modal open align="center" title={title}>
-      <div className={play.result}>
+      <div className="flex flex-col items-stretch gap-3">
         {data ? (
-          <p className={play.finalScore} aria-label={`최종 점수 ${data.record.user_score} 대 ${data.record.ai_score}`}>
+          <p className="m-0 font-display text-display-3" aria-label={`최종 점수 ${data.record.user_score} 대 ${data.record.ai_score}`}>
             {data.record.user_score} : {data.record.ai_score}
           </p>
         ) : (
-          <Skeleton width={120} height={40} style={{ margin: "0 auto" }} />
+          <Skeleton width={120} height={40} className="mx-auto" />
         )}
-        <p className={play.meta}>
+        <p className="m-0 flex flex-wrap items-center justify-center gap-2 text-label-2 text-muted-foreground">
           {opponent && (
             <>
               상대 {opponent.name} <DifficultyBadge difficulty={opponent.difficulty} />
@@ -60,16 +58,16 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
           )}
           {data && <span>경기 시간 {formatDuration(data.duration_ms)}</span>}
         </p>
-        {timeLimit && <p className={play.caption}>기록은 패배로 남아요</p>}
+        {timeLimit && <p className="m-0 text-caption-1 text-muted-foreground">기록은 패배로 남아요</p>}
 
-        <div className={play.eloBox} aria-live="polite">
+        <div className="flex justify-center rounded-md bg-muted px-3 py-2 text-label-1" aria-live="polite">
           {state.status === "loading" || expired ? (
-            <span role="status" aria-busy="true" className={play.saving}>
+            <div role="status" aria-busy="true" className="inline-flex">
               <Skeleton width={180} height={16} />
-              <span className={play.srOnly}>결과 저장 중</span>
-            </span>
+              <span className="sr-only">결과 저장 중</span>
+            </div>
           ) : state.status === "error" ? (
-            <span className={play.saveError} role="alert">
+            <span className="inline-flex items-center gap-2 text-destructive" role="alert">
               {SAVE_FAILED_MESSAGE}
               <Button size="sm" variant="outline" onClick={result.retry}>
                 다시 시도
@@ -86,7 +84,7 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
           )}
         </div>
 
-        <div className={play.resultActions}>
+        <div className="flex justify-center gap-2">
           <Button data-autofocus onClick={onReplay}>
             다시 하기
           </Button>
@@ -99,9 +97,9 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
         </div>
 
         {!isMember && (
-          <div className={play.signup}>
+          <div className="flex flex-col gap-2 border-t pt-3 text-caption-1">
             <span>로그인하면 이 경기부터 전적과 리플레이가 저장됩니다</span>
-            <Button variant="outline" className={play.full} onClick={() => openLogin()}>
+            <Button variant="outline" className="w-full" onClick={() => openLogin()}>
               구글로 로그인
             </Button>
           </div>

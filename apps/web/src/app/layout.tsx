@@ -5,8 +5,6 @@ import { Suspense } from "react";
 import { AppProvider } from "@/components/app/AppProvider";
 import { AuthDialogs } from "@/components/auth/AuthDialogs";
 
-import "./tokens.css";
-import "./theme.css";
 import "./globals.css";
 
 // 글꼴: 제목 Bagel Fat One, 본문 Noto Sans KR(화면 명세 "시각 테마"). 빌드 때 받아 함께 배포한다.

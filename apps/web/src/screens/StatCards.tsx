@@ -5,7 +5,10 @@ import { Skeleton } from "@/components/common";
 import type { MyStats } from "@/lib/api/types";
 import { formatDelta, formatRate } from "@/lib/format";
 
-import styles from "./screen.module.css";
+import { Caption, Panel } from "./layout";
+
+const gridClass = "grid grid-cols-4 gap-4 max-md:grid-cols-2";
+const cardClass = "gap-1 p-4";
 
 export function StatCards({ stats }: { stats: MyStats }) {
   const items = [
@@ -15,13 +18,13 @@ export function StatCards({ stats }: { stats: MyStats }) {
     { label: "연승", value: `${stats.current_streak}연승`, sub: `최고 ${stats.best_streak}연승` },
   ];
   return (
-    <div className={styles.statGrid}>
+    <div className={gridClass}>
       {items.map((item) => (
-        <div key={item.label} className={`${styles.panel} ${styles.stat}`}>
-          <span className={styles.statLabel}>{item.label}</span>
-          <span className={styles.statValue}>{item.value}</span>
-          <span className={styles.caption}>{item.sub}</span>
-        </div>
+        <Panel key={item.label} className={cardClass}>
+          <Caption>{item.label}</Caption>
+          <span className="font-display text-title-3">{item.value}</span>
+          <Caption>{item.sub}</Caption>
+        </Panel>
       ))}
     </div>
   );
@@ -29,13 +32,13 @@ export function StatCards({ stats }: { stats: MyStats }) {
 
 export function StatCardsSkeleton() {
   return (
-    <div className={styles.statGrid}>
+    <div className={gridClass}>
       {[0, 1, 2, 3].map((i) => (
-        <div key={i} className={`${styles.panel} ${styles.stat}`}>
+        <Panel key={i} className={cardClass}>
           <Skeleton width="40%" height={12} />
           <Skeleton width="70%" height={28} />
           <Skeleton width="60%" height={12} />
-        </div>
+        </Panel>
       ))}
     </div>
   );
