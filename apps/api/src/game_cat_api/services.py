@@ -7,6 +7,9 @@ from datetime import datetime
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+from volley_core import NUM_ACTIONS, OBS_SIZE
+from volley_core.constants import RULES_VERSION
+from volley_core.replay import GAME_ID as VOLLEY_GAME_ID
 
 from game_cat_api import elo as elo_math
 from game_cat_api.errors import not_found
@@ -16,8 +19,14 @@ from game_cat_api.security import utcnow
 
 FINISHED = ("completed", "forfeit")
 
-# 게임별 코어 상수. AI 코어(#29)가 복원되면 코어 패키지의 상수로 바꾼다(design.md 4-1).
-CORE_SHAPE: dict[str, dict[str, int]] = {"volleyball": {"obs_size": 20, "num_actions": 9}}
+# 게임별 코어 상수(design.md 4-1). 값은 Python 게임 코어 패키지에서 읽는다.
+CORE_SHAPE: dict[str, dict[str, int]] = {
+    VOLLEY_GAME_ID: {
+        "rules_version": RULES_VERSION,
+        "obs_size": OBS_SIZE,
+        "num_actions": NUM_ACTIONS,
+    }
+}
 
 
 def ticks_to_ms(ticks: int | None) -> int | None:
@@ -35,10 +44,12 @@ def get_game(db: Session, game_id: str) -> Game:
 
 
 def is_compatible(game: Game, model: AiModel) -> bool:
-    shape = CORE_SHAPE.get(game.game_id, {})
+    shape = CORE_SHAPE.get(game.game_id)
+    if shape is None:
+        return False
     spec = model.model or {}
     return (
-        spec.get("rules_version") == game.rules_version
+        spec.get("rules_version") == game.rules_version == shape["rules_version"]
         and spec.get("obs_size") == shape.get("obs_size")
         and spec.get("num_actions") == shape.get("num_actions")
     )

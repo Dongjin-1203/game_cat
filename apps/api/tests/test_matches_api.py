@@ -6,6 +6,8 @@ import base64
 import uuid
 from datetime import timedelta
 
+from volley_core.constants import RULES_VERSION
+
 from game_cat_api.models import Match, UserGameRating
 from game_cat_api.replay_check import SimulatorUnavailable
 from tests.support import (
@@ -202,7 +204,7 @@ def test_result_checks(client, db, simulator):
     def post(body):
         return client.post(url, json=body)
 
-    outdated = post({**replay_body(started), "rules_version": 3})
+    outdated = post({**replay_body(started), "rules_version": RULES_VERSION + 1})
     assert outdated.status_code == 409 and outdated.json()["code"] == "RULES_OUTDATED"
     assert post(replay_body(started, version=1)).json()["fields"] == {
         "replay": "UNSUPPORTED_VERSION"

@@ -1,7 +1,8 @@
 """API 테스트 도구. 모든 값은 합성 데이터다(실제 계정·플레이 데이터 없음).
 
 - 구글 인증은 실제로 부르지 않는다(FakeGoogleVerifier).
-- 리플레이 재시뮬레이션은 AI 코어(#29) 전이라 정해 둔 결과를 돌려주는 FakeSimulator를 쓴다.
+- API 흐름 테스트는 정해 둔 결과를 돌려주는 FakeSimulator를 쓴다. 실제 코어 연결은 test_replay_check.py가 본다.
+- 규칙 버전은 Python 게임 코어의 RULES_VERSION을 쓴다.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
+from volley_core.constants import RULES_VERSION
 
 from game_cat_api import db as db_module
 from game_cat_api.config import get_settings
@@ -56,7 +58,7 @@ def migrate_fresh(url: str) -> Engine:
 def reset_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(TABLES)} CASCADE"))
-        conn.execute(text("UPDATE games SET rules_version = 2"))
+        conn.execute(text("UPDATE games SET rules_version = :v"), {"v": RULES_VERSION})
 
 
 class FakeGoogleVerifier:
@@ -148,7 +150,7 @@ def add_opponent(
     difficulty: str = "hard",
     elo: float | None = 1258.0,
     deployed_at: datetime | None = None,
-    rules_version: int = 2,
+    rules_version: int = RULES_VERSION,
     obs_size: int = 20,
 ) -> AiModel:
     model = AiModel(
@@ -171,7 +173,6 @@ def add_opponent(
             "temperature": 0.0,
             "reaction_delay": 4,
         },
-        source="models:/synthetic/1",
         deployed_at=deployed_at or datetime(2026, 12, 17, 1, tzinfo=UTC),
     )
     db.add(model)
@@ -201,11 +202,11 @@ def replay_body(
 ) -> dict[str, Any]:
     body = {
         "end_reason": end_reason,
-        "rules_version": 2,
+        "rules_version": RULES_VERSION,
         "replay": {
             "game_id": "volleyball",
             "version": 2,
-            "rules_version": 2,
+            "rules_version": RULES_VERSION,
             "seed": started["seed"],
             "inputs": base64.b64encode(bytes(frames)).decode("ascii"),
         },

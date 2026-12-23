@@ -114,7 +114,8 @@ class AiModel(Base):
     algorithm: Mapped[str] = mapped_column(String(16), nullable=False)
     elo: Mapped[float | None] = mapped_column(Double)
     model: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    source: Mapped[str] = mapped_column(String(255), nullable=False)
+    # MLflow 출처. 공개 manifest에는 없어 상대 등록 명령은 비워 둔다(응답에도 내지 않는다).
+    source: Mapped[str | None] = mapped_column(String(255))
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
