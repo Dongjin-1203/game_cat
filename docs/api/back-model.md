@@ -192,10 +192,9 @@
 
 ### 경기 시작 (`POST /games/{game_id}/matches`)
 
-- 받는 값: `{ opponent_id, rules_version }`. 회원이면 세션 쿠키, 아니면 게스트 쿠키로 주인을 정한다. 게스트 쿠키도 없으면 새 게스트를 만들고 `__Host-gc_guest` 쿠키를 준다. 확정(PM, #23, #25).
+- 받는 값: `{ opponent_id }`. 규칙 버전은 시작에서 받지 않고 결과 저장에서만 확인한다. 회원이면 세션 쿠키, 아니면 게스트 쿠키로 주인을 정한다. 게스트 쿠키도 없으면 새 게스트를 만들고 `__Host-gc_guest` 쿠키를 준다. 확정(PM, #23, #25).
 - `opponent_id`가 그 게임의 현재 배포에 없으면 `VALIDATION_ERROR` 422(`fields.opponent_id` = `UNKNOWN`). 확정(PM: 본문 값은 422).
-- `rules_version`이 `games.rules_version`과 다르면 `RULES_OUTDATED` 409(배포 직후 열어 둔 탭. 화면은 새로 고침 안내). 확정(#25).
-- 서버가 정한다: `match_id`, `seed`, `started_at`, `submit_deadline`. 시드는 요청에서 받지 않는다(#23 C-07).
+- 서버가 정한다: `match_id`, `seed`, `rules_version`(그때의 `games.rules_version`을 행에 기록), `started_at`, `submit_deadline`. 시드는 요청에서 받지 않는다(#23 C-07).
 - `matches` 행을 `started`로 만든다. `game_id`, `deployment_id`, `seed`, `rules_version`, `ai_elo_at_match`를 이때 기록한다.
 - 응답 201: `{ game_id, match_id, seed, started_at, opponent }`(`opponent`는 OpponentRef `{ opponent_id, name, difficulty, algorithm }`). 확정(#25).
 - 멱등: 시작은 매번 새 `match_id`를 만든다. 화면이 같은 시작 응답을 다시 받아야 하면(네트워크 재시도) 새 경기를 시작하고, 받지 못한 경기는 기한이 지나면 정리된다(아래). 제안.
@@ -204,7 +203,7 @@
 ### 결과 저장 (`POST /games/{game_id}/matches/{match_id}/result`)
 
 - 받는 값: `{ end_reason, rules_version, replay }`. `end_reason`은 `completed`/`forfeit`, `replay`는 `{ game_id, version, rules_version, seed, inputs }`(형식은 AI #17). 점수·승패·경기 시간·버틴 시간·Elo는 서버가 리플레이를 재현해 정한다. 화면이 계산한 결과(`client_result`)는 받지 않는다. 확정(PM).
-- 규칙 버전: 요청의 `rules_version`이 서버 규칙(`games.rules_version`)과 다르면 `RULES_OUTDATED` 409로 막는다(배포 뒤 열어 둔 탭. 화면은 새로 고침 안내). 확정(PM).
+- 규칙 버전: 규칙 버전 확인은 결과 저장에서만 한다. 요청의 `rules_version`이 서버 규칙(`games.rules_version`)과 다르면 `RULES_OUTDATED` 409로 막는다(배포 뒤 열어 둔 탭. 화면은 새로 고침 안내). 확정(PM).
 - 경로의 `match_id`가 없거나, 경로의 `game_id`가 그 경기의 게임과 다르면 `NOT_FOUND` 404.
 - 주인 확인은 **경기 행의 주인 종류**로 한다(요청에 세션과 게스트 쿠키가 함께 와도 어느 쪽을 우선하지 않는다). 확정(PM, Front 필수).
   - 회원 경기(`user_id` 있음): 유효한 세션이 없으면 `UNAUTHORIZED` 401(화면은 결과를 보관하고 L-01을 연다). 세션의 회원이 다르면 `MATCH_OWNER_MISMATCH` 409(화면은 보관한 결과를 지운다). 게스트 쿠키는 보지 않는다.
@@ -218,7 +217,7 @@
 
 ### 검증 (한 트랜잭션)
 
-1. 리플레이의 `rules_version`이 행의 `rules_version`과, `version`이 서버의 리플레이 형식 버전과 같은지 본다. 다르면 `REPLAY_REJECTED`(`fields.replay` = `UNSUPPORTED_VERSION`).
+1. 리플레이의 `version`(리플레이 형식 버전)이 서버가 읽을 수 있는 형식인지 본다. 아니면 `REPLAY_REJECTED`(`fields.replay` = `UNSUPPORTED_VERSION`). 리플레이의 `rules_version`이 시작 때 행에 기록한 `rules_version`과 다르면 `REPLAY_REJECTED`(`MISMATCH`). `UNSUPPORTED_VERSION`은 리플레이 형식 버전만 뜻한다. 확정(PM).
 2. 행의 `game_id`에 맞는 Python 코어로, 행의 시드로 재시뮬레이션한다. `completed`는 마지막 프레임에서 경기가 끝나 있어야 하고(한쪽 15점), `forfeit`은 끝나 있지 않아야 한다. 경기가 끝난 뒤의 프레임이 남아 있어도 거부한다. 리플레이의 `seed`가 행과 다르거나 결과가 어긋나면 `REPLAY_REJECTED`(`MISMATCH`).
 3. AI 쪽 입력(P2)을 행의 배포 모델과 `model` 손잡이 값으로 서버가 다시 만들어 비교한다. 다르면 `REPLAY_REJECTED`(`MISMATCH`). 온도 난수의 시드 규칙은 AI #17과 정한다([Q4](#10-열린-질문)). 확정(#23 4절 권장), 방법은 AI #17.
    - 전제: 서버가 AI 입력을 다시 만들려면 AI의 난수(온도 샘플링 등)가 경기 시드에서 나온 시드 난수여야 하고, 같은 관측에 Python 모델과 TS(브라우저) 모델의 출력이 비트 단위로 같아야 한다. 이 비트 일치 테스트는 2단계 요구사항이다.
@@ -253,7 +252,7 @@
 
 ### 응답 (R-01)
 
-`{ game_id, match_id, status, result, end_reason, started_at, duration_ms, user_side, record, is_best_survival, elo }`. `record`는 MatchRecord `{ won, survived_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 확정(#25).
+`{ game_id, match_id, status, result, started_at, duration_ms, user_side, record, is_best_survival, elo }`. `record`는 MatchRecord `{ won, survived_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 요청의 `end_reason`은 응답에 넣지 않는다. 포기는 `status` = `forfeit`으로 알 수 있다. 확정(#25, PM).
 
 - `is_best_survival`: 이번 경기가 이 사용자의 이 게임 최고 버틴 시간(`best_survived_ticks`)을 새로 세웠으면 `true`. 회원 경기만 계산하고, 게스트 경기와 버틴 시간이 없는 경기(기한 초과 포기)는 `false`. 같은 값과 같으면 새 기록이 아니다(`false`). 멱등 재전송은 처음 응답의 값을 그대로 준다. 확정(PM, Front 재검수 필수).
 
@@ -435,8 +434,8 @@
 | L-01, S-02 | `GET /guests/me` | 게스트 쿠키(없으면 0판) | `{ match_count }`. 아직 옮기지 않은 게스트 경기 수 |
 | L-01 | `POST /me/guest-claims` | 세션 + 게스트 쿠키 | 본문 없음. 로그인 직후, `claim_guest_id`만, 세션 생성 10분 안, 미연결 게스트만, 한 번만. `{ migrated_count, games: [...] }`. 409 `GUEST_ALREADY_LINKED`, 409 `GUEST_MIGRATION_EXPIRED` |
 | H-01 | `GET /games/{game_id}/opponents` | 없음 | `{ items: [{ opponent_id, name, difficulty, algorithm, tagline, character_key, elo, deployed_at, model }] }`. 난이도 순. design.md·#23의 `/models/manifest`를 대신한다 |
-| G-01 | `POST /games/{game_id}/matches` | 세션 또는 게스트(없으면 발급) | 본문 `{ opponent_id, rules_version }`. 201 `{ game_id, match_id, seed, started_at, opponent }`. 409 `RULES_OUTDATED`, 422 |
-| R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인(경기 행의 주인 종류로 판정) | 본문 `{ end_reason, rules_version, replay }`. 200 `{ game_id, match_id, status, result, end_reason, started_at, duration_ms, user_side, record, is_best_survival, elo }`. 같은 `match_id`·같은 내용은 처음 결과 그대로, 다른 내용은 409 `MATCH_ALREADY_RECORDED`. 401 `UNAUTHORIZED`(세션 없는 회원 경기), 409 `RULES_OUTDATED`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
+| G-01 | `POST /games/{game_id}/matches` | 세션 또는 게스트(없으면 발급) | 본문 `{ opponent_id }`. 201 `{ game_id, match_id, seed, started_at, opponent }`. 422(없는 `opponent_id`) |
+| R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인(경기 행의 주인 종류로 판정) | 본문 `{ end_reason, rules_version, replay }`. 200 `{ game_id, match_id, status, result, started_at, duration_ms, user_side, record, is_best_survival, elo }`. 같은 `match_id`·같은 내용은 처음 결과 그대로, 다른 내용은 409 `MATCH_ALREADY_RECORDED`. 401 `UNAUTHORIZED`(세션 없는 회원 경기), 409 `RULES_OUTDATED`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
 | S-01, H-01 | `GET /games/{game_id}/me/stats` | 세션 | 5절 전적 지표 |
 | S-01 | `GET /games/{game_id}/me/matches?result=&limit=&cursor=` | 세션 | `result=all|win|loss`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`). `{ items, next_cursor }` |
 | V-01 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 세션 | 본인 경기만. 7절 조회 응답 |
@@ -465,8 +464,8 @@
 | `GUEST_MIGRATION_EXPIRED` | 409 | 세션 생성 10분 뒤의 기록 이전 요청(#23). 게스트 쿠키는 지우지 않고, 그 기록은 게스트 기록으로 남는다 |
 | `MATCH_OWNER_MISMATCH` | 409 | 경기를 시작한 주인과 저장하는 주인이 다름. 화면은 보관 결과를 지운다 |
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 올림. 화면은 보관 결과를 지운다 |
-| `RULES_OUTDATED` | 409 | 경기 시작·결과 저장 요청의 `rules_version`이 서버 규칙과 다름. 화면은 새로 고침 안내 |
-| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(형식·규칙 버전), `MISMATCH`(재시뮬레이션·시드·게임·AI 입력 불일치를 하나로, 어느 쪽인지는 서버 로그·이상치 감시에만), `TOO_FAST`(시각 검사). 다시 보내도 같으므로 화면은 다시 시도 없이 저장 실패를 보인다 |
+| `RULES_OUTDATED` | 409 | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름(경기 시작에서는 확인하지 않음). 화면은 새로 고침 안내 |
+| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(리플레이 형식 버전만), `MISMATCH`(규칙 버전·재시뮬레이션·시드·게임·AI 입력 불일치를 하나로, 어느 쪽인지는 서버 로그·이상치 감시에만), `TOO_FAST`(시각 검사). 다시 보내도 같으므로 화면은 다시 시도 없이 저장 실패를 보인다 |
 
 `VALIDATION_ERROR`의 `fields` 사유 코드:
 
