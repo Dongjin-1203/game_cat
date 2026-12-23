@@ -26,7 +26,7 @@ game_cat은 meal-tracker 인프라 계획(비공개 저장소, 오너 승인)의
 | DB | 공유 Cloud SQL 인스턴스 안에 `game_cat` DB 1개(`users`, `guests`, `matches`). 인스턴스를 새로 만들지 않는다 | 오너 상한: 최소 인스턴스 1개 공유 |
 | 리플레이 저장 | GCS 버킷 1개, 서울, Standard, 단일 리전, 비공개. 객체 경로는 `replays/<game_id>/<무작위 ID>`(지금 `game_id`는 `volleyball` 하나). 객체 버전 관리와 소프트 삭제는 끈다(소프트 삭제 보존 기간 0) | 설계 3절: 리플레이는 GCS에 쌓이고 학습에 쓴다. 오너 결정(2026-12-23): 게임별로 나눈다. 버전·소프트 삭제가 켜져 있으면 지운 객체가 남아 1년 삭제가 지켜지지 않는다 |
 | 리플레이 보관 | 이중 장치. (1) 매일 삭제 잡(Cloud Run Job + Cloud Scheduler): 경기 시각 기준 365일 지난 리플레이 객체를 지우고 `matches.replay_key`를 비운다. (2) 버킷 수명 주기 규칙: 생성 후 366일 삭제 | 오너 확정(2026-12-23): 1년 보관. 잡이 멈춰도 수명 주기 규칙이 지운다. 인증·보관 검토(#23)와 같은 방식 |
-| AI 모델 배포 | 웹 정적 파일(`apps/web/public/models/`)로 Vercel에서 서빙. 공개 버킷·Cloud CDN은 쓰지 않는다. 공개 `manifest.json`에는 가중치·구조·손잡이·`rulesVersion`만 두고, 예전 manifest의 MLflow 출처 필드(`source`: run ID, 레지스트리 URI)와 로컬 경로·학습 데이터 정보는 뺀다(내보내기 점검 항목, AI) | 모델이 작다(MLP, 모델당 수백 KB). 설계의 "ONNX를 Cloud CDN으로"는 별도 제안 |
+| AI 모델 배포 | 웹 정적 파일(`apps/web/public/models/`)로 Vercel에서 서빙. 공개 버킷·Cloud CDN은 쓰지 않는다. 공개 `manifest.json`에는 가중치·구조·손잡이·`rules_version`만 두고, 예전 manifest의 MLflow 출처 필드(`source`: run ID, 레지스트리 URI)와 로컬 경로·학습 데이터 정보는 뺀다(내보내기 점검 항목, AI) | 모델이 작다(MLP, 모델당 수백 KB). 설계의 "ONNX를 Cloud CDN으로"는 별도 제안 |
 | 비밀값 | Secret Manager 2개: DB 런타임 비밀번호, 프록시 비밀값. Cloud Run 비밀 참조로 주입하고 이미지·레포·CI 로그에 평문으로 두지 않는다. 프록시 비밀값은 Vercel Production 환경 변수에도 있으므로 교체할 때 두 곳을 함께 바꾼다 | 로그인은 httpOnly 쿠키 + 서버 세션(#23 Q-1 결정)이라 JWT 서명 키가 필요 없다 |
 | Google OAuth | 같은 GCP 프로젝트에서 OAuth 클라이언트 관리(무료). 클라이언트 ID는 공개값. 시크릿이 필요한 흐름인지는 Back·Front와 확인 | 설계 2절 |
 | 이미지 | Artifact Registry, 최근 이미지 2개만 남김 | meal-tracker와 같은 정책 |
