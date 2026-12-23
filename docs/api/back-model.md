@@ -25,7 +25,7 @@
 | PM: 멱등 | 시작·저장은 `match_id` 기준 멱등. 같은 내용이면 첫 결과, 다른 내용이면 `MATCH_ALREADY_RECORDED` 409 | 4절 |
 | PM: 기권 경로 | 결과 저장 하나(`end_reason: forfeit`)로 받는다 | 4절 |
 | PM: 3차 결정(R-1~R-7, #26 이름, Front 필수 6건) | 상태 `started`/`completed`/`forfeit`, 제출 기한 24시간(오너 확인 대기)·넘기면 `forfeit`. 시각은 서버의 `started_at`·`submitted_at`만(브라우저 `ended_at` 없음). 예약어 닉네임은 422 `RESERVED`. 리플레이 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`. 공개 이름 `completed`·`algorithm`·`match_id`·`user_score`·`ai_score`·`rated_match_count`·`user_side`·`best_survival_ms`. 주인은 경기 행의 주인 종류로 판정 | 1·2·3·4·5·6·9절 |
-| PM: 리더보드 동점·페이지 | Elo 높은 순 → 최고 버틴 시간 긴 순 → 먼저 기록한 순. 목록은 커서 + `limit`(기본 50, 최대 100) | 5·6절 |
+| PM: 리더보드 동점·페이지·이름 | Elo 높은 순. 같으면 유저 행 먼저·AI 행 뒤, 유저끼리는 최고 버틴 시간 긴 순 → 먼저 기록한 순, AI끼리는 배포 순서. 목록은 커서 + `limit`(기본 50, 최대 100, 101 이상은 422 `TOO_LARGE`). 로그인 요청 필드 `id_token`, 전적 필터 쿼리 `result` | 3·5·6·9절 |
 
 화면 명세와 Figma는 이 문서에서 고치지 않는다(PM #21). 대조표에서 새로 생긴 규칙은 "오너 결정 추가, PM #21에서 명세 반영"으로 따로 적었다.
 
@@ -307,7 +307,8 @@
 ### 경기 목록 (`GET /games/{game_id}/me/matches`, S-01)
 
 - 회원 본인의 그 게임 경기만, `started_at` 내림차순(같으면 `match_id`). 커서 + `limit`(기본 50, 최대 100). 응답 `{ items, next_cursor }`(없으면 `null`). 커서는 마지막 항목의 `started_at`과 `match_id`를 담은 불투명 문자열이다. 확정(PM 커서·50/100, 서버 `started_at` 기준).
-- 필터 `filter=all|win|loss`. `loss`는 포기를 포함한다. 확정(필터 3종), 포기 포함은 제안(#25 Q9).
+- 필터 쿼리 `result=all|win|loss`. `loss`는 포기를 포함한다. 확정(필터 3종, 쿼리 이름 `result`는 PM), 포기 포함은 제안(#25 Q9).
+- `limit`이 101 이상이면 `VALIDATION_ERROR` 422(`fields.limit` = `TOO_LARGE`). 확정(PM).
 - 항목: `match_id`, `started_at`, `opponent`(OpponentRef), `result`, `record`(MatchRecord), `elo_delta`(없으면 null), `migrated_from_guest`, `replay_available`(리플레이가 없거나 지워졌으면 false, [Q14](#10-열린-질문)). 확정(#25).
 
 ### 게스트 기록 이전 (`POST /me/guest-claims`, L-01)
@@ -337,13 +338,25 @@
 | 표 | 게임마다 따로(`GET /games/{game_id}/leaderboard`). 한 게임 안에서 유저와 그 게임 AI를 같은 Elo로 한 표에 줄 세운다 | 확정(LB-01, 오너: 게임별) |
 | 오르는 유저 | 닉네임을 정했고 그 게임의 `rated_match_count`가 5 이상인 회원. 게스트는 오르지 않는다 | 확정(LB-01, LB-02, L-02) |
 | 오르는 AI | 그 게임의 현재 배포(`retired_at` null) 중 `elo`가 있는 것 | 제안 |
-| 순서 | 1) Elo 높은 순(저장된 소수 값으로 비교) 2) 최고 버틴 시간(`best_survival_ticks`) 긴 순 3) 먼저 기록한 순(`last_rated_at` 이른 순). AI 행은 버틴 시간이 없으므로 2)에서 같은 Elo의 유저 뒤에 두고, AI끼리는 `deployed_at` 이른 순. 순위 번호는 공동 순위 없이 정렬 순서 | 확정(PM 2026-12-23), AI 행 처리는 제안 |
+| 순서 | 아래 [순서 규칙](#리더보드-순서-규칙) 표. 순위 번호는 공동 순위 없이 정렬 순서 | 확정(PM 2026-12-23) |
 | 필터 | `all` / `user` / `ai`. 서버가 전체 순위를 매긴 뒤 거르므로 순위 번호는 전체 순위를 유지한다 | 확정(LB-01) |
 | 페이지 | 커서 + `limit`(기본 50, 최대 100). 응답 `{ items, next_cursor }`. 커서는 마지막 행의 정렬 키를 담은 불투명 문자열이다. 순위 번호는 서버가 전체 순위로 매겨 준다 | 확정(PM) |
 | 집계 | 조회 때 그 게임의 `user_game_ratings`(닉네임은 `users`)와 `ai_models`를 합쳐 정렬한다. MVP 규모에서는 따로 저장하지 않는다 | 제안 |
 | 빈 표 | 빈 목록(화면 "아직 순위가 없어요") | 확정(LB-01) |
 | 닉네임 클릭 | 아무것도 열지 않는다. 남의 `match_id`·전적·`user_id`·`google_sub`는 주지 않는다 | 확정(LB-01, #23 R-17) |
 | 인증 | 없이 볼 수 있다. 세션이 있으면 내 행에 `is_me` | 확정(#23 6절) |
+
+#### 리더보드 순서 규칙
+
+| 순서 | 기준 | 대상 |
+|---|---|---|
+| 1 | Elo 높은 순(저장된 소수 값으로 비교) | 모든 행 |
+| 2 | Elo가 같으면 유저 행을 먼저, AI 행을 뒤에 둔다 | 유저와 AI 사이 |
+| 3 | 유저끼리: 최고 버틴 시간(`best_survival_ticks`) 긴 순 | 유저 행 |
+| 4 | 유저끼리: 먼저 기록한 순(`last_rated_at` 이른 순) | 유저 행 |
+| 5 | AI끼리: 배포 순서(`deployed_at` 이른 순) | AI 행 |
+
+모두 확정(PM 2026-12-23).
 
 리더보드에 보일 값(#25 모양. 순위는 Elo로 매기고, 버틴 시간과 우승 여부는 유저 행 `best_record`로 보인다):
 
@@ -406,9 +419,9 @@
 | G-01 | `POST /games/{game_id}/matches` | 세션 또는 게스트(없으면 발급) | 본문 `{ opponent_id, rules_version }`. 201 `{ game_id, match_id, seed, started_at, opponent }`. 409 `RULES_OUTDATED`, 422 |
 | R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인 | 본문 `{ end_reason, replay, client_result }`. 200 `{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
 | S-01, H-01 | `GET /games/{game_id}/me/stats` | 세션 | 5절 전적 지표 |
-| S-01 | `GET /games/{game_id}/me/matches?filter=&limit=&cursor=` | 세션 | 기본 50, 최대 100. `{ items, next_cursor }` |
+| S-01 | `GET /games/{game_id}/me/matches?result=&limit=&cursor=` | 세션 | `result=all|win|loss`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`). `{ items, next_cursor }` |
 | V-01 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 세션 | 본인 경기만. 7절 조회 응답 |
-| LB-01 | `GET /games/{game_id}/leaderboard?filter=&limit=&cursor=` | 없음(세션 있으면 `is_me`) | `filter=all|user|ai`, 기본 50, 최대 100, 전체 순위 번호 유지 |
+| LB-01 | `GET /games/{game_id}/leaderboard?filter=&limit=&cursor=` | 없음(세션 있으면 `is_me`) | `filter=all|user|ai`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`), 전체 순위 번호 유지 |
 | LB-01 | `GET /games/{game_id}/leaderboard/me` | 세션 | 그 게임의 내 순위 카드 |
 
 - 경로의 없는 `game_id`·`match_id`는 `NOT_FOUND` 404, 본문·쿼리의 없는 `game_id`·`opponent_id`는 `VALIDATION_ERROR` 422(`UNKNOWN`). 확정(PM).
@@ -443,8 +456,8 @@
 | `TOO_SHORT` | `nickname` | 2자 미만 |
 | `TOO_LONG` | `nickname`, `replay.inputs` | 12자 초과 / 리플레이 프레임 108,000개 초과 |
 | `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수 | 허용 문자 밖, base64 아님, 형식 틀림 |
-| `INVALID_VALUE` | `end_reason`, `filter` | 코드 값 밖 |
-| `TOO_LARGE` | `limit`, `client_result`의 수치 | 상한 초과(예: `limit` 101 이상) |
+| `INVALID_VALUE` | `end_reason`, `result`(전적 필터), `filter`(리더보드) | 코드 값 밖 |
+| `TOO_LARGE` | `limit`, `client_result`의 수치 | 상한 초과. `limit`은 101 이상(최대 100) |
 | `UNKNOWN` | `opponent_id`, `replay.game_id`, 쿼리의 `game_id` | 형식은 맞지만 없는 값 |
 | `NOT_ALLOWED` | `end_reason` | 게스트의 `forfeit` |
 | `RESERVED` | `nickname` | 예약어(AI 이름, 운영자 사칭 등) |
@@ -460,7 +473,7 @@
 | Q5 | Elo 측정값이 없는 AI("Elo 배포 때 측정")와 둔 경기 | 전적과 승률·버틴 시간에는 넣고 Elo에는 반영하지 않는다(`elo` null, `rated_match_count` 그대로). 리더보드 AI 행에서도 뺀다. AI #17이 배포 전에 Elo를 재면 생기지 않는 경우다 |
 | Q6 | 자동 입력 프로그램으로 둔 경기 | MVP에서는 수용한다(#23 R-11). 대응은 PR 본문 별도 제안에 적었다 |
 | Q7 | Elo 계산식 | AI #17이 정한다. Back은 그 정의를 함수 하나로 구현하고, 게스트 이전·늦은 저장·기한 초과 포기 때 같은 함수로 다시 계산한다 |
-| Q8 | 리더보드 동점 | 확정(PM 2026-12-23): Elo 높은 순 → 최고 버틴 시간 긴 순 → 먼저 기록한 순. AI 행 처리(같은 Elo 유저 뒤, AI끼리 배포 순)는 제안 |
+| Q8 | 리더보드 동점 | 확정(PM 2026-12-23): Elo 높은 순. 같으면 유저 행 먼저·AI 행 뒤, 유저끼리는 최고 버틴 시간 긴 순 → 먼저 기록한 순, AI끼리는 배포 순서([6절 순서 규칙](#리더보드-순서-규칙)) |
 | Q9 | API·리플레이 파일 필드 표기 | 확정(PM 2026-12-23): 모두 snake_case. DB 칸과 같아 별칭이 필요 없고 #23·#25와도 같다. 리플레이 형식(AI #17)과 manifest도 snake_case로 맞춘다 |
 | Q10 | 없는 ID 응답 | 확정(PM 2026-12-23): 경로 값은 `NOT_FOUND` 404, 본문·쿼리 값(`game_id`, `opponent_id`)은 `VALIDATION_ERROR` 422(`UNKNOWN`). #25 Q17의 "본문 상대 ID 404"는 이것으로 바뀐다 |
 | Q11 | 포기 경기의 저장·표시 점수, 다른 계정 결과 | 확정(PM 2026-12-23): 포기 경기는 실제 포기 시점 점수(예: 7 : 5)와 포기 배지를 저장·표시하고, 남은 랠리는 Elo 계산에만 더한다(#25와 같음). 다른 계정으로 올린 결과는 `MATCH_OWNER_MISMATCH` 409로 거부하고 화면이 지운다 |
