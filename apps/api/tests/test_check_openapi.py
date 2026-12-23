@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 
 import pytest
+import yaml
 
 from scripts.check_openapi import compare, main
 
@@ -92,8 +93,11 @@ def test_invalid_spec_file_fails(tmp_path):
 
 
 def test_valid_spec_matching_implementation_passes(tmp_path):
+    # 구현이 만든 문서를 그대로 명세로 쓰면 항상 일치해야 한다(라우트가 생긴 뒤에도 성립).
+    from game_cat_api.main import app
+
     spec = tmp_path / "openapi.yaml"
-    spec.write_text("openapi: 3.1.0\ninfo: {title: t, version: '1'}\npaths: {}\n", encoding="utf-8")
+    spec.write_text(yaml.safe_dump(app.openapi(), allow_unicode=True), encoding="utf-8")
 
     assert main(["--spec", str(spec)]) == 0
 

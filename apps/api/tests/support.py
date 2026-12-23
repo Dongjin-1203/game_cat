@@ -1,0 +1,234 @@
+"""API 테스트 도구. 모든 값은 합성 데이터다(실제 계정·플레이 데이터 없음).
+
+- 구글 인증은 실제로 부르지 않는다(FakeGoogleVerifier).
+- 리플레이 재시뮬레이션은 AI 코어(#29) 전이라 정해 둔 결과를 돌려주는 FakeSimulator를 쓴다.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from game_cat_api import db as db_module
+from game_cat_api.config import get_settings
+from game_cat_api.db import get_db, sqlalchemy_url
+from game_cat_api.google_auth import GoogleIdentity, InvalidGoogleToken, get_google_verifier
+from game_cat_api.main import app
+from game_cat_api.models import AiModel, Match
+from game_cat_api.replay_check import (
+    ReplayMismatch,
+    SimulationInput,
+    SimulationResult,
+    get_simulator,
+)
+
+API_DIR = Path(__file__).resolve().parents[1]
+ORIGIN = "http://localhost:3000"
+BASE = "/api/v1"
+TABLES = ("rate_limits", "matches", "sessions", "user_game_ratings", "guests", "ai_models", "users")
+
+
+def alembic_config(url: str) -> Config:
+    config = Config(str(API_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(API_DIR / "migrations"))
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return config
+
+
+def migrate_fresh(url: str) -> Engine:
+    config = alembic_config(url)
+    command.downgrade(config, "base")
+    command.upgrade(config, "head")
+    return create_engine(sqlalchemy_url(url))
+
+
+def reset_tables(engine: Engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {', '.join(TABLES)} CASCADE"))
+        conn.execute(text("UPDATE games SET rules_version = 2"))
+
+
+class FakeGoogleVerifier:
+    """토큰 `ok:<sub>`만 통과시킨다. 이메일은 합성 주소."""
+
+    def verify(self, id_token: str) -> GoogleIdentity:
+        if not id_token.startswith("ok:"):
+            raise InvalidGoogleToken("synthetic failure")
+        sub = id_token[3:]
+        return GoogleIdentity(sub=sub, email=f"{sub}@example.test", email_verified=True)
+
+
+class FakeSimulator:
+    """다음 시뮬레이션 결과를 테스트가 정한다. 기본은 유저 15 : 12 승, 10,812틱."""
+
+    def __init__(self) -> None:
+        self.result: SimulationResult | Exception = finished(15, 12, 10_812)
+        self.calls: list[SimulationInput] = []
+
+    def simulate(self, data: SimulationInput) -> SimulationResult:
+        self.calls.append(data)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def finished(user: int, ai: int, ticks: int) -> SimulationResult:
+    winners = [True] * user + [False] * ai
+    return SimulationResult(
+        user_score=user,
+        ai_score=ai,
+        total_ticks=ticks,
+        finished=True,
+        rally_winners=winners,
+        point_frames=[100 * (i + 1) for i in range(user + ai)],
+        survived_ticks=ticks,
+    )
+
+
+def unfinished(user: int, ai: int, ticks: int) -> SimulationResult:
+    result = finished(user, ai, ticks)
+    return SimulationResult(**{**result.__dict__, "finished": False})
+
+
+MISMATCH = ReplayMismatch("synthetic")
+
+
+@contextlib.contextmanager
+def make_app_client(
+    engine: Engine, simulator: FakeSimulator, verifier: FakeGoogleVerifier, tmp_path: Path
+) -> Iterator[TestClient]:
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def _db() -> Iterator[Session]:
+        session = factory()
+        try:
+            yield session
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    settings = get_settings()
+    saved = settings.replay_dir
+    settings.replay_dir = str(tmp_path / "replays")
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_simulator] = lambda: simulator
+    app.dependency_overrides[get_google_verifier] = lambda: verifier
+    db_module.get_sessionmaker.cache_clear()
+    try:
+        with TestClient(
+            app,
+            base_url="https://testserver",
+            headers={"Origin": ORIGIN},
+            raise_server_exceptions=False,
+        ) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        settings.replay_dir = saved
+
+
+def add_opponent(
+    db: Session,
+    opponent_id: str = "volley-hard",
+    *,
+    name: str = "베테랑 고양이",
+    difficulty: str = "hard",
+    elo: float | None = 1258.0,
+    deployed_at: datetime | None = None,
+    rules_version: int = 2,
+    obs_size: int = 20,
+) -> AiModel:
+    model = AiModel(
+        deployment_id=uuid.uuid4(),
+        game_id="volleyball",
+        opponent_id=opponent_id,
+        name=name,
+        tagline="합성 상대",
+        character_key=opponent_id,
+        difficulty=difficulty,
+        algorithm="dqn",
+        elo=elo,
+        model={
+            "url": f"/models/{opponent_id}.bin",
+            "layers": [[20, 256], [256, 256], [256, 9]],
+            "rules_version": rules_version,
+            "obs_size": obs_size,
+            "num_actions": 9,
+            "frame_skip": 4,
+            "temperature": 0.0,
+            "reaction_delay": 4,
+        },
+        source="models:/synthetic/1",
+        deployed_at=deployed_at or datetime(2026, 12, 17, 1, tzinfo=UTC),
+    )
+    db.add(model)
+    db.commit()
+    return model
+
+
+def login(client: TestClient, sub: str = "synthetic-sub-1") -> dict[str, Any]:
+    response = client.post(f"{BASE}/auth/google", json={"id_token": f"ok:{sub}"})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def set_nickname(client: TestClient, nickname: str) -> None:
+    response = client.put(f"{BASE}/me/nickname", json={"nickname": nickname})
+    assert response.status_code == 200, response.text
+
+
+def start(client: TestClient, opponent_id: str = "volley-hard") -> dict[str, Any]:
+    response = client.post(f"{BASE}/games/volleyball/matches", json={"opponent_id": opponent_id})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def replay_body(
+    started: dict[str, Any], *, frames: int = 10_812, end_reason: str = "completed", **replay: Any
+) -> dict[str, Any]:
+    body = {
+        "end_reason": end_reason,
+        "rules_version": 2,
+        "replay": {
+            "game_id": "volleyball",
+            "version": 2,
+            "rules_version": 2,
+            "seed": started["seed"],
+            "inputs": base64.b64encode(bytes(frames)).decode("ascii"),
+        },
+    }
+    body["replay"].update(replay)
+    return body
+
+
+def backdate(db: Session, match_id: str, *, seconds: int) -> None:
+    """서버 시각 검사를 통과하게 경기 시작 시각을 앞으로 당긴다(기한도 함께)."""
+    db.expire_all()
+    match = db.get(Match, uuid.UUID(match_id))
+    assert match is not None
+    match.started_at -= timedelta(seconds=seconds)
+    match.submit_deadline -= timedelta(seconds=seconds)
+    db.commit()
+
+
+def submit(
+    client: TestClient, db: Session, started: dict[str, Any], *, frames: int = 10_812, **kwargs: Any
+):
+    backdate(db, started["match_id"], seconds=frames // 60 + 5)
+    return client.post(
+        f"{BASE}/games/volleyball/matches/{started['match_id']}/result",
+        json=replay_body(started, frames=frames, **kwargs),
+    )
