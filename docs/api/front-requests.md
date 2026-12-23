@@ -181,7 +181,7 @@
 | G01-2 | AI 모델 가중치 받기 | `GET {model.url}`(`GET /games/{game_id}/opponents` 응답의 정적 파일 주소. API 아님) | 없음 | 받는 중, 실패는 G01-1 시작 실패와 같음 |
 | G01-3 | 점수판, 상대 이름·난이도·알고리즘 배지, 키 안내 | G01-1 응답의 `opponent`와 화면 상태를 쓴다 | - | - |
 | G01-4 | 일시정지(Esc, 탭 전환·포커스 잃음) / G-02 "계속하기" | 없음(화면) | - | 일시정지한 시간은 버틴 시간에 넣지 않는다(오너 확정 2026-12-23) |
-| G01-5 | 경기 끝(15점, 또는 플레이 시간 30분) → 결과 저장 → R-01 | `POST /games/{game_id}/matches/{match_id}/result` (15점은 `end_reason: completed`. 30분은 화면은 108,000틱(30분)에서 경기를 멈추고 그 리플레이를 결과 저장으로 보낸다(`end_reason`은 기존 값을 쓰고 새 값은 만들지 않는다). 서버는 리플레이가 108,000틱에 닿았는지로 판정해 요청 `end_reason`과 관계없이 `status=forfeit`, `result=loss`로 정한다. 다음 화면은 R-01 결과 화면이다(PM 결정)) | 게스트·회원 | R-01에서 저장 중·저장 실패·로그인 만료를 보여 준다(R01-2~R01-4) |
+| G01-5 | 경기 끝(15점, 또는 플레이 시간 30분) → 결과 저장 → R-01 | `POST /games/{game_id}/matches/{match_id}/result` (15점은 `end_reason: completed`. 30분은 화면은 108,000틱(30분)에서 경기를 멈추고 그 리플레이를 결과 저장으로 보낸다(`end_reason`은 `completed`로 고정하고 새 값은 만들지 않는다, PM 결정). 서버는 리플레이가 108,000틱에 닿았는지로 판정해 요청 `end_reason`(`completed`)과 관계없이 `status=forfeit`, `result=loss`로 정한다. 다음 화면은 R-01 결과 화면이다(PM 결정). 30분 종료 때 R-01에 보이는 문구는 화면 명세(#21)로 넘긴다) | 게스트·회원 | R-01에서 저장 중·저장 실패·로그인 만료를 보여 준다(R01-2~R01-4) |
 | G01-6 | G-02 "처음부터 다시"(회원): 확인 창 "지금 경기는 포기로 기록돼요" → 포기 저장 → 새 경기 | `POST /games/{game_id}/matches/{match_id}/result` (`end_reason: forfeit`) → `POST /games/{game_id}/matches` | 회원 | 확인 버튼 처리 중. 포기 저장 실패·만료는 결과를 보관하고 새 경기를 막지 않는다([4-3](#4-3-포기와-처음부터-다시)) |
 | G01-7 | G-02 "처음부터 다시"(게스트): 기록 없이 새 경기 | `POST /games/{game_id}/matches` | 게스트·회원 | G01-1과 같음 |
 | G01-8 | G-02 "경기 포기하고 홈으로"(회원): 포기 저장(패배·Elo 반영) → H-01 | `POST /games/{game_id}/matches/{match_id}/result` (`end_reason: forfeit`) | 회원 | 처리 중. 실패·만료는 G01-6과 같음 |
@@ -565,7 +565,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - `inputs`: 프레임별 1바이트(하위 4비트 = 유저 P1, 상위 4비트 = AI P2)의 base64. 위 값은 합성 예시다.
 - 서버 검사(#16 4절): 시드·규칙 버전이 시작 때 기록과 같은지, 재시뮬레이션 결과가 `end_reason`과 맞는지(`completed`는 한쪽 15점, `forfeit`은 15점 전), 업로드가 리플레이 길이보다 너무 빠르지 않은지(서버 시각 검사). 어긋나면 `422 REPLAY_REJECTED`, `fields.replay: MISMATCH`(1절). 리플레이 형식 버전만 `UNSUPPORTED_VERSION`이다.
 - 게스트가 30분 전에 스스로 `forfeit`을 보내면 `422 VALIDATION_ERROR`(`fields.end_reason: NOT_ALLOWED`, PM 결정). 108,000틱에 닿은 리플레이와 24시간 기한 만료는 게스트도 서버가 `forfeit`(`result=loss`, Elo 반영 없음)으로 끝낸다. 게스트 경기는 기한이 지나도 지우지 않고 `forfeit`으로 남는다.
-- 30분 상한(PM 결정): 화면은 108,000틱(30분)에서 경기를 멈추고 그 리플레이를 결과 저장으로 보낸다(`end_reason`은 기존 값을 쓰고 새 값은 만들지 않는다). 서버는 리플레이가 108,000틱에 닿았는지로 판정해 요청 `end_reason`과 관계없이 `status=forfeit`, `result=loss`로 정한다. 다음 화면은 R-01 결과 화면이다(PM 결정). 30분 `forfeit`의 `survived_ms`는 실제 플레이 시간(약 30분) 그대로 그 경기 기록에 남지만, `best_survived_ms`와 `is_best_survival`에는 넣지 않는다(`is_best_survival: false`, PM 결정). 회원 Elo는 기존 포기 규칙(남은 랠리를 상대 득점)으로 계산한다.
+- 30분 상한(PM 결정): 화면은 108,000틱(30분)에서 경기를 멈추고 그 리플레이를 결과 저장으로 보낸다(`end_reason`은 `completed`로 고정하고 새 값은 만들지 않는다, PM 결정). 서버는 리플레이가 108,000틱에 닿았는지로 판정해 요청 `end_reason`(`completed`)과 관계없이 `status=forfeit`, `result=loss`로 정한다. 다음 화면은 R-01 결과 화면이다(PM 결정). 30분 종료 때 R-01에 보이는 문구는 화면 명세(#21)로 넘긴다. 30분 `forfeit`의 `survived_ms`는 실제 플레이 시간(약 30분) 그대로 그 경기 기록에 남지만, `best_survived_ms`와 `is_best_survival`에는 넣지 않는다(`is_best_survival: false`, PM 결정). 회원 Elo는 기존 포기 규칙(남은 랠리를 상대 득점)으로 계산한다.
 - 버틴 시간은 화면이 보내지 않는다. 서버가 리플레이로 계산한다(일시정지를 뺀 실제 플레이 틱을 `round(틱 × 1000 / 60)` ms로, 오너 확정 2026-12-23). 일시정지 동안은 리플레이 프레임이 진행되지 않으므로 요청 필드를 더하지 않는다.
 - 프레임 수 상한은 #16의 108,000프레임(30분)이다. 넘으면 `422 VALIDATION_ERROR`(`fields.replay.inputs: TOO_LONG`, #27과 같음).
 - 주인 판정은 경기 행의 주인 종류로 한다(1절 인증). 회원 경기를 세션 없이 올리면 `401`, 다른 회원이면 `409 MATCH_OWNER_MISMATCH`.
@@ -591,7 +591,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - `elo`: 회원만, 그 게임의 Elo(정수, `delta` = `after` − `before`). 게스트는 `elo: null`.
 - `is_best_survival`: 이 경기의 버틴 시간이 그 게임 내 최고 기록을 새로 세웠는지(#16 검수 권고). 최고 기록은 `status=completed` 경기만으로 구하므로 `forfeit` 경기(30분 상한, 24시간 기한, 스스로 포기)는 항상 `false`다(PM 결정). R-01에 "최고 기록" 표시를 할지는 명세 #21. 게스트는 `false`.
 - `duration_ms`는 R-01 "경기 시간"(`round(틱 × 1000 / 60)`). `survived_ms`와 같을 수도 다를 수도 있다(`survived_ms`는 일시정지를 뺀 실제 플레이 틱 기준). R-01은 저장 전에도 화면 값으로 경기 시간을 먼저 보여 준다.
-- 포기는 `result: "loss"`, `status: "forfeit"`, `record.won: false`, 점수는 포기한 시점 점수다(R-01은 포기 때 열리지 않는다).
+- 포기는 `result: "loss"`, `status: "forfeit"`, `record.won: false`, 점수는 포기한 시점 점수다(R-01은 스스로 포기했을 때만 열리지 않는다. 30분 상한 `forfeit`은 R-01을 연다, [G01-5](#g-01-게임--g-02-일시정지)).
 - 멱등: 같은 `match_id`에 같은 본문이면 첫 결과를 `200`으로 다시 준다. 이미 결과가 정해진 경기(다른 본문, 서버가 처리를 끝냄, 제출 기한 지남)면 `409 MATCH_ALREADY_RECORDED`.
 - 실패: `401 UNAUTHORIZED`, `404 NOT_FOUND`(없는 경기, 경로의 게임과 다른 게임의 경기), `409 RULES_OUTDATED`, `409 MATCH_OWNER_MISMATCH`, `409 MATCH_ALREADY_RECORDED`, `422 REPLAY_REJECTED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`.
 
@@ -855,7 +855,7 @@ PM 결정(2026-12-23): Q3은 앞서 결정됐고, Q2·Q5·Q7·Q9~Q13·Q15·Q16�
 
 ### Q14. 리더보드의 버틴 시간·우승 여부는 경기별인가 최고값인가
 
-- **결정됨(오너 확정 2026-12-23):** 리더보드 유저 행에는 `best_survived_ms`(일시정지를 뺀 실제 플레이 틱을 ms로 바꾼 값 중 최고)와 AI를 이겼는지를 함께 보인다. AI를 이겼는지는 `has_won_vs_ai`(그 회원이 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지, PM 해석)다. 최고 기록 경기의 승패가 아니고, 특정 AI 필터가 걸려 있으면 그 AI 기준이다. 순위는 Elo다. #16 Q1과 같은 결정이다.
+- **결정됨(오너 확정 2026-12-23):** 리더보드 유저 행에는 `best_survived_ms`(일시정지를 뺀 실제 플레이 틱을 ms로 바꾼 값 중 최고)와 AI를 이겼는지를 함께 보인다. AI를 이겼는지는 `has_won_vs_ai`(그 회원이 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지, PM 해석)다. 최고 기록 경기의 승패가 아니고, 특정 AI 필터가 걸려 있으면 그 AI 기준이다. 특정 AI 필터는 아직 없다(지금 `filter`는 `all`/`user`/`ai`뿐이라 그 게임의 모든 AI 기준). 순위는 Elo다. #16 Q1과 같은 결정이다.
 - 리더보드 유저 행은 경기가 아니라 회원 한 줄이라, 버틴 시간은 그 사람의 최고 기록을 보인다. 최고 기록은 `status=completed` 경기만으로 구하고 `forfeit` 경기는 넣지 않는다. 일부러 30분까지 끄는 플레이가 리더보드에서 유리하지 않게 하려는 것이고, 측정 방법은 오너 확정 그대로다(PM 결정). `GET /games/{game_id}/me/stats`의 `best_survived_ms`와 리더보드 동점 기준(최고 버틴 시간)도 같은 값이다.
 
 ### Q15. 리플레이를 지운 뒤 기록은 남나
