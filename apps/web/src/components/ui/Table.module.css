@@ -1,0 +1,88 @@
+/*
+ * 용도: Table 스타일. tokens.css 변수만 쓴다.
+ * 의존성: tokens.css
+ * 출처: Figma Templates › Web / Dashboard › Table panel (Row / head, Row, Cell)
+ * 재사용: code-snippet typescript/react/design-system에서 가져와 game_cat 테마(테두리 2px·단색 그림자·모서리 12)에 맞췄다.
+ */
+
+.wrapper {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--card-foreground);
+}
+
+/* 화면에서 숨기고 화면 읽기 프로그램에는 읽힌다 */
+.caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.th {
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+  font: var(--font-label-2);
+  letter-spacing: var(--tracking-label-2);
+  color: var(--muted-foreground);
+}
+
+.td,
+.tdPrimary,
+.status {
+  padding: calc(var(--spacing) * 3);
+  border-bottom: 1px solid var(--border);
+}
+
+.td {
+  font: var(--font-body-2);
+  letter-spacing: var(--tracking-body-2);
+}
+
+/* 첫 열: Figma는 Label/1 Normal */
+.tdPrimary {
+  font: var(--font-label-1);
+  letter-spacing: var(--tracking-label-1);
+}
+
+/* 빈 상태·로딩: Figma에 없음 → 가운데 정렬 보조 글자 */
+.status {
+  padding-block: calc(var(--spacing) * 10);
+  text-align: center;
+  font: var(--font-body-2);
+  letter-spacing: var(--tracking-body-2);
+  color: var(--muted-foreground);
+}
+
+/* 정렬 버튼: Figma에 없음 → 머리글 글자 그대로, 오른쪽에 방향 표시 */
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.sortButton:focus-visible {
+  outline: var(--focus-ring-width) solid var(--ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.sortIcon {
+  font: var(--font-caption-2);
+}

@@ -1,9 +1,31 @@
-/* 개발 환경 확인용 최소 스타일. 디자인 토큰(docs/design.md 5-1)은 2-1단계에서 Front가 넣는다. */
-body {
-  margin: 0;
-  font-family: system-ui, sans-serif;
+/* 전역 기본값. 색·글자 값은 tokens.css(code-snippet 디자인 시스템)와 theme.css(game_cat 테마)에서 온다. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-main {
-  padding: 24px;
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+  font: var(--font-body-1);
+  letter-spacing: var(--tracking-body-1);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input {
+  font-family: inherit;
 }

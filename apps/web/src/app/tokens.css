@@ -1,0 +1,226 @@
+/*
+ * 용도: 디자인 시스템 토큰(CSS 변수). 컴포넌트는 이 파일의 변수만 쓴다.
+ * 의존성: 없음 (CSS). Next.js에서는 app/layout.tsx에서 한 번 import한다.
+ * 사용 예:
+ *     import "./tokens.css";              // 라이트 모드 기본
+ *     <html className="dark">             // 다크 모드
+ * 출처: Figma "My Front Design" Foundation 페이지 변수 (2026-12-22 확인)
+ *
+ * 구조: Primitive(--color-*) → Semantic(--background 등) → 컴포넌트.
+ * Semantic 이름은 shadcn/ui CSS 변수와 같다. 컴포넌트에서 Primitive를 직접 쓰지 않는다.
+ */
+
+:root {
+  /* ── Primitive · Color ─────────────────────────────── */
+  --color-neutral-50: #fafafa;
+  --color-neutral-100: #f5f5f5;
+  --color-neutral-200: #e5e5e5;
+  --color-neutral-300: #d4d4d4;
+  --color-neutral-400: #a3a3a3;
+  --color-neutral-500: #737373;
+  --color-neutral-600: #525252;
+  --color-neutral-700: #404040;
+  --color-neutral-800: #262626;
+  --color-neutral-900: #171717;
+  --color-neutral-950: #0a0a0a;
+
+  --color-blue-50: #eff6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-200: #bfdbfe;
+  --color-blue-300: #93c5fd;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #1d4ed8;
+  --color-blue-800: #1e40af;
+  --color-blue-900: #1e3a8a;
+  --color-blue-950: #172554;
+
+  --color-red-50: #fef2f2;
+  --color-red-100: #fee2e2;
+  --color-red-200: #fecaca;
+  --color-red-300: #fca5a5;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #dc2626;
+  --color-red-700: #b91c1c;
+  --color-red-800: #991b1b;
+  --color-red-900: #7f1d1d;
+  --color-red-950: #450a0a;
+
+  --color-green-50: #f0fdf4;
+  --color-green-100: #dcfce7;
+  --color-green-200: #bbf7d0;
+  --color-green-300: #86efac;
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-600: #16a34a;
+  --color-green-700: #15803d;
+  --color-green-800: #166534;
+  --color-green-900: #14532d;
+  --color-green-950: #052e16;
+
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+  --color-amber-900: #78350f;
+  --color-amber-950: #451a03;
+
+  /* ── Semantic · Color (Light) ──────────────────────── */
+  --background: #ffffff;
+  --foreground: var(--color-neutral-950);
+  --card: #ffffff;
+  --card-foreground: var(--color-neutral-950);
+  --popover: #ffffff;
+  --popover-foreground: var(--color-neutral-950);
+  --primary: var(--color-blue-600);
+  --primary-foreground: #ffffff;
+  --primary-subtle: var(--color-blue-100);
+  --primary-muted: var(--color-blue-400);
+  --secondary: var(--color-neutral-100);
+  --secondary-foreground: var(--color-neutral-900);
+  --muted: var(--color-neutral-100);
+  --muted-foreground: var(--color-neutral-500);
+  --accent: var(--color-neutral-100);
+  --accent-foreground: var(--color-neutral-900);
+  --destructive: var(--color-red-600);
+  --destructive-foreground: #ffffff;
+  --border: var(--color-neutral-200);
+  --input: var(--color-neutral-200);
+  --ring: var(--color-blue-500);
+  --status-positive: var(--color-green-600);
+  --status-positive-subtle: var(--color-green-50);
+  --status-cautionary: var(--color-amber-600);
+  --status-cautionary-subtle: var(--color-amber-50);
+  --status-negative: var(--color-red-600);
+  --status-negative-subtle: var(--color-red-50);
+
+  /* ── Spacing: 4px 기준. calc(var(--spacing) * n)으로 쓴다 ── */
+  --spacing: 4px;
+
+  /* ── Size: Figma 컴포넌트 치수 ─────────────────────── */
+  --size-control-sm: 32px; /* Button sm 높이 */
+  --size-control-md: 40px; /* Button md·Input 필드 높이 */
+  --size-control-lg: 48px; /* Button lg 높이 */
+  --size-input-width: 320px; /* Input 기본 폭 */
+  --size-card-width: 360px; /* Card 기본 폭 */
+
+  /* ── Radius ───────────────────────────────────────── */
+  --radius-none: 0;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* ── Elevation (Figma Effect 스타일) ───────────────── */
+  --shadow-xs: 0 1px 2px 0 #0000000f;
+  --shadow-sm: 0 0 1px 0 #00000014, 0 1px 4px 0 #00000014;
+  --shadow-md: 0 0 1px 0 #00000014, 0 4px 12px 0 #0000001a;
+  --shadow-lg: 0 0 2px 0 #00000014, 0 8px 24px 0 #0000001f;
+  --shadow-xl: 0 0 4px 0 #00000014, 0 16px 40px 0 #00000029;
+  --shadow-spread: 0 0 24px 0 #00000024;
+
+  /* ── Typography ───────────────────────────────────── */
+  /* Figma는 Inter만 지정한다. 한글 글꼴은 Figma에 없음 → 시스템 글꼴로 대체된다. */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* font 단축 속성 값(굵기 크기/줄높이 글꼴)과 자간(em). Figma 자간 %를 em으로 옮겼다. */
+  --font-display-1: 700 56px / 72px var(--font-sans);
+  --tracking-display-1: -0.0319em;
+  --font-display-2: 700 40px / 52px var(--font-sans);
+  --tracking-display-2: -0.0282em;
+  --font-display-3: 700 36px / 48px var(--font-sans);
+  --tracking-display-3: -0.027em;
+  --font-title-1: 700 32px / 44px var(--font-sans);
+  --tracking-title-1: -0.0253em;
+  --font-title-2: 700 28px / 38px var(--font-sans);
+  --tracking-title-2: -0.0236em;
+  --font-title-3: 700 24px / 32px var(--font-sans);
+  --tracking-title-3: -0.023em;
+  --font-heading-1: 600 22px / 30px var(--font-sans);
+  --tracking-heading-1: -0.0194em;
+  --font-heading-2: 600 20px / 28px var(--font-sans);
+  --tracking-heading-2: -0.012em;
+  --font-headline-1: 600 18px / 26px var(--font-sans);
+  --tracking-headline-1: -0.002em;
+  --font-headline-2: 600 17px / 24px var(--font-sans);
+  --tracking-headline-2: 0em;
+  --font-body-1: 400 16px / 24px var(--font-sans);
+  --font-body-1-reading: 400 16px / 26px var(--font-sans);
+  --tracking-body-1: 0.0057em;
+  --font-body-2: 400 15px / 22px var(--font-sans);
+  --font-body-2-reading: 400 15px / 24px var(--font-sans);
+  --tracking-body-2: 0.0096em;
+  --font-label-1: 500 14px / 20px var(--font-sans);
+  --font-label-1-reading: 500 14px / 22px var(--font-sans);
+  --tracking-label-1: 0.0145em;
+  --font-label-2: 500 13px / 18px var(--font-sans);
+  --tracking-label-2: 0.0194em;
+  --font-caption-1: 400 12px / 16px var(--font-sans);
+  --tracking-caption-1: 0.0252em;
+  --font-caption-2: 400 11px / 14px var(--font-sans);
+  --tracking-caption-2: 0.0311em;
+
+  /* ── 상태 ─────────────────────────────────────────── */
+  --opacity-disabled: 0.4;
+
+  /* Figma에 없음(구현 임시값). 값이 정해지면 바꾼다. */
+  /* 모달 폭: Card(360)보다 한 단계 넓게 400px */
+  --size-modal-width: 400px;
+  /* 모달 뒤 배경막: neutral-950(#0a0a0a) 50% */
+  --overlay: rgb(10 10 10 / 0.5);
+  /* 포커스 표시 두께·간격: Input Focus 테두리 2px를 따름 */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  /* 로딩 표시: 선 두께 2px(포커스 두께와 같게), 1바퀴 800ms, 움직임 줄이기 설정이면 3배 느리게 */
+  --spinner-stroke: 2px;
+  --duration-spin: 800ms;
+  --duration-spin-reduced: 2400ms;
+}
+
+/* ── Semantic · Color (Dark) ─────────────────────────── */
+.dark {
+  --background: var(--color-neutral-950);
+  --foreground: var(--color-neutral-50);
+  --card: var(--color-neutral-900);
+  --card-foreground: var(--color-neutral-50);
+  --popover: var(--color-neutral-900);
+  --popover-foreground: var(--color-neutral-50);
+  --primary: var(--color-blue-500);
+  --primary-foreground: #ffffff;
+  --primary-subtle: var(--color-blue-950);
+  --primary-muted: var(--color-blue-800);
+  --secondary: var(--color-neutral-800);
+  --secondary-foreground: var(--color-neutral-50);
+  --muted: var(--color-neutral-800);
+  --muted-foreground: var(--color-neutral-400);
+  --accent: var(--color-neutral-800);
+  --accent-foreground: var(--color-neutral-50);
+  --destructive: var(--color-red-500);
+  --destructive-foreground: #ffffff;
+  --border: var(--color-neutral-800);
+  --input: var(--color-neutral-700);
+  --ring: var(--color-blue-400);
+  --status-positive: var(--color-green-500);
+  --status-positive-subtle: var(--color-green-950);
+  --status-cautionary: var(--color-amber-400);
+  --status-cautionary-subtle: var(--color-amber-950);
+  --status-negative: var(--color-red-500);
+  --status-negative-subtle: var(--color-red-950);
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: var(--font-body-1);
+  letter-spacing: var(--tracking-body-1);
+}

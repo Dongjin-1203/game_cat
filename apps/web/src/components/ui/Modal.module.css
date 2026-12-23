@@ -1,0 +1,94 @@
+/*
+ * 용도: Modal 스타일. tokens.css 변수만 쓴다.
+ * 의존성: tokens.css
+ * 출처: Figma에 모달 없음. Card 간격·글자 + popover 색 + Elevation/Large 그림자.
+ * 재사용: code-snippet typescript/react/design-system에서 가져와 game_cat 테마(테두리 2px·단색 그림자·모서리 12)에 맞췄다.
+ */
+
+.dialog {
+  width: min(var(--size-modal-width), calc(100vw - calc(var(--spacing) * 8)));
+  padding: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-lg);
+}
+
+.dialog::backdrop {
+  background: var(--overlay);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 4);
+  padding: calc(var(--spacing) * 6);
+}
+
+.center {
+  text-align: center;
+}
+
+.center .header {
+  justify-content: center;
+}
+
+.center .footer {
+  justify-content: center;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 2);
+}
+
+.title {
+  margin: 0;
+  font: var(--font-heading-1);
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-heading-1);
+}
+
+/* 닫기 버튼: Button ghost sm과 같은 모양의 정사각 아이콘 버튼 */
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-control-sm);
+  height: var(--size-control-sm);
+  margin: calc(var(--spacing) * -1) calc(var(--spacing) * -2) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.close:focus-visible {
+  outline: var(--focus-ring-width) solid var(--ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.description {
+  margin: calc(var(--spacing) * -3) 0 0;
+  font: var(--font-body-2);
+  letter-spacing: var(--tracking-body-2);
+  color: var(--muted-foreground);
+}
+
+.body {
+  font: var(--font-body-2-reading);
+  letter-spacing: var(--tracking-body-2);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(var(--spacing) * 2);
+}

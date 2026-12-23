@@ -1,0 +1,148 @@
+/* 화면 공통 조각: 배지, 스켈레톤, 상태 안내, 자리 표시 그림. 시맨틱 토큰만 쓴다. */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+  padding: 1px calc(var(--spacing) * 2);
+  border-radius: var(--radius-full);
+  font: var(--font-caption-1);
+  font-weight: 700;
+  letter-spacing: var(--tracking-caption-1);
+  white-space: nowrap;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.easy {
+  background: var(--difficulty-easy);
+  color: var(--difficulty-easy-foreground);
+  border-color: transparent;
+}
+
+.normal {
+  background: var(--difficulty-normal);
+  color: var(--difficulty-normal-foreground);
+  border-color: transparent;
+}
+
+.hard {
+  background: var(--difficulty-hard);
+  color: var(--difficulty-hard-foreground);
+  border-color: transparent;
+}
+
+.champion {
+  background: var(--difficulty-champion);
+  color: var(--difficulty-champion-foreground);
+  border-color: transparent;
+}
+
+/* AI 배지: 하늘색 바탕, 글자는 --foreground */
+.ai {
+  background: var(--secondary);
+  border-color: transparent;
+}
+
+.algorithm {
+  background: var(--muted);
+  border-color: transparent;
+}
+
+/* 결과 배지: 승 라임, 패 연분홍, 포기 흰 바탕에 흐린 글자(글자색은 모두 --foreground 계열) */
+.win {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.loss {
+  background: var(--muted);
+  border-color: transparent;
+}
+
+.forfeit {
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.me {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.guest {
+  background: var(--muted);
+  border-color: transparent;
+}
+
+/* 스켈레톤: 불러오는 중 */
+.skeleton {
+  display: block;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+/* 상태 안내(불러오기 실패, 빈 상태, 키보드 없음) */
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 10) calc(var(--spacing) * 6);
+  text-align: center;
+  font: var(--font-body-2);
+  letter-spacing: var(--tracking-body-2);
+  color: var(--muted-foreground);
+}
+
+.noticeTitle {
+  margin: 0;
+  font: var(--font-headline-1);
+  color: var(--foreground);
+}
+
+.inlineNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  font: var(--font-label-1);
+  letter-spacing: var(--tracking-label-1);
+}
+
+/* 캐릭터·그림 자리 표시(오리지널 에셋은 오너 승인 뒤 넣는다) */
+.placeholderArt {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  border: var(--border-width) dashed var(--muted-foreground);
+  color: var(--muted-foreground);
+  font: var(--font-caption-1);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
