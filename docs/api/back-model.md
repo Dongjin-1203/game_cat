@@ -475,8 +475,7 @@
 | `REQUIRED` | 필수 칸 | 비어 있음 |
 | `TOO_SHORT` | `nickname` | 2자 미만 |
 | `TOO_LONG` | `nickname`, `replay.inputs` | 12자 초과 / 리플레이 프레임 108,000개 초과 |
-| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수 | 허용 문자 밖, base64 아님, 형식 틀림 |
-| `INVALID_VALUE` | `end_reason`, `result`(전적 필터), `filter`(리더보드) | 코드 값 밖 |
+| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수, `end_reason`, `result`(전적 필터), `filter`(리더보드) | 허용 문자 밖, base64 아님, 형식 틀림, 코드 값 밖(코드 값 오류도 이 사유 하나로 준다, #25와 같음) |
 | `TOO_LARGE` | `limit` | 상한 초과. `limit`은 101 이상(최대 100) |
 | `UNKNOWN` | `opponent_id`, `replay.game_id`, 쿼리의 `game_id` | 형식은 맞지만 없는 값 |
 | `NOT_ALLOWED` | `end_reason` | 게스트의 `forfeit` |
