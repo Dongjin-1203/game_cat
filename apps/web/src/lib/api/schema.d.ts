@@ -3,6 +3,7 @@
  * Do not make direct changes to the file.
  */
 
+// [#32 시연용] 손으로 고친 줄(재생성 결과와 달라야 한다)
 export interface paths {
     "/auth/google": {
         parameters: {

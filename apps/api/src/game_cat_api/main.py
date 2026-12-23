@@ -20,3 +20,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# [#32 시연용, 되돌릴 커밋] 명세와 어긋난 합성 라우트: nickname이 null 불가, 명세에 없는 필드, 인증 없음.
+from pydantic import BaseModel  # noqa: E402
+
+
+class _DemoUser(BaseModel):
+    user_id: str
+    nickname: str
+    email: str
+
+
+@app.get("/api/v1/me", response_model=_DemoUser)
+def _demo_me() -> None: ...
