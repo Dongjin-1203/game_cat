@@ -12,8 +12,12 @@ verify_replay() checks, in this order:
 4. `game_id`, `rules_version` and `seed` equal the match start record, and no
    input is left after the match has ended, else MISMATCH.
 
-Checks that need more than the replay (server clock, AI inputs) belong to the
-API. Every value here is a deterministic function of (seed, inputs).
+verify_ai_inputs() checks that the AI side of the replay pressed exactly what
+the deployed model (volley_core.model) chooses on every tick, else MISMATCH.
+The API loads the opponent of the match start record and calls it after
+verify_replay(). Other checks that need more than the replay (server clock)
+belong to the API. Every value here is a deterministic function of (seed,
+inputs, model).
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from typing import Any
 
 from . import constants as C
 from .core import hash_state, init, is_terminal, step
+from .model import Model
 from .replay import GAME_ID, REPLAY_VERSION
 
 # 30 minutes at 60 ticks per second (openapi.yaml: longer is TOO_LONG).
@@ -136,3 +141,25 @@ def simulate(seed: int, frames: bytes) -> ReplaySummary:
     score = (state.score[0], state.score[1])
     won = 0 if score[0] >= C.WIN_SCORE else 1 if score[1] >= C.WIN_SCORE else None
     return ReplaySummary(score, won, state.frame, tuple(rallies), hash_state(state))
+
+
+def verify_ai_inputs(frames: bytes, *, seed: int, model: Model, ai_side: int) -> None:
+    """Re-runs `frames` from `seed` with a fresh `model.agent()` and raises
+    ReplayRejected(MISMATCH) at the first tick where the `ai_side` input
+    (0 = P1 low nibble, 1 = P2 high nibble) is not what the model chooses.
+    Call after verify_replay() has accepted the replay, with the decoded inputs."""
+    if ai_side not in (0, 1):
+        raise ValueError(f"ai_side {ai_side!r} is not 0 or 1")
+    shift = 4 * ai_side
+    agent = model.agent()
+    state = init(seed)
+    for i, byte in enumerate(frames):
+        if is_terminal(state):
+            raise ReplayRejected(MISMATCH, f"{len(frames) - i} input frames after the match ended")
+        expected = agent.next(state, ai_side)
+        got = (byte >> shift) & 0xF
+        if got != expected:
+            raise ReplayRejected(
+                MISMATCH, f"AI input at tick {i + 1} is {got:#x}, model {model.id} chooses {expected:#x}"
+            )
+        step(state, byte & 0xF, (byte >> 4) & 0xF)
