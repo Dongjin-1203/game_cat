@@ -22,7 +22,7 @@
 
 ### PM 결정 반영 (2026-12-23, Back 검수 F-1~F-9·#16 검수)
 
-- 경로 모양은 이 문서(#25)를 따른다. #16(`docs/api/back-model.md`)도 같은 경로로 맞춘다: 상대 목록 `opponents`, 경기 시작 `/games/{game_id}/matches`, 결과 저장 `/games/{game_id}/matches/{match_id}/result`, `/games/{game_id}/me/stats`, `/games/{game_id}/me/matches`, `/games/{game_id}/me/matches/{match_id}/replay`. 경기 시작과 결과 저장은 `match_id` 기준 멱등이다.
+- 경로 모양은 이 문서(#25)를 따른다. #16(`docs/api/back-model.md`)도 같은 경로로 맞춘다: 상대 목록 `opponents`, 경기 시작 `/games/{game_id}/matches`, 결과 저장 `/games/{game_id}/matches/{match_id}/result`, `/games/{game_id}/me/stats`, `/games/{game_id}/me/matches`, `/games/{game_id}/me/matches/{match_id}/replay`. 경기 시작은 부를 때마다 서버가 새 `match_id`를 발급하고 멱등이 아니다. 결과 저장만 `match_id` 기준 멱등이다(PM 결정).
 - 필드 이름은 snake_case다. Elo는 API에서 정수(서버가 반올림, 저장은 소수), 시간은 `_ms` 밀리초 정수다.
 - AI 상대 ID는 `opponent_id` 하나다. 배포 ID(`deployment_id`)는 서버 안에서만 쓰고 API에 내보내지 않는다.
 - 세션은 30일 고정 만료, 게스트는 서버가 발급하는 httpOnly 쿠키다.
@@ -44,7 +44,7 @@
 | 게임 | 경로의 `game_id`가 기준이다. 경기·리플레이·리더보드 응답에도 `game_id`를 넣는다. 이유: 화면이 응답을 브라우저에 보관하거나(4-2 보관 결과) 캐시할 때 경로 없이도 어느 게임 기록인지 알 수 있어야 한다. 계정·게스트 응답에는 넣지 않는다 |
 | Elo | 정수. 서버가 저장한 소수를 반올림해 준다. 증감(`delta`, `elo_delta`)은 반올림한 값끼리의 차다(R-01 "1180 → 1196 (+16)"이 어긋나지 않게). `elo_gap`은 리더보드에서 바로 위 행(AI 행 포함)의 정수 Elo에서 내 정수 Elo를 뺀 값이고, 1위이거나 순위가 없으면 `null`이다(PM 결정). 값이 없으면 `null`(0 아님) |
 | 비율 | 0~1 사이 소수(예: `0.583`). 표본이 없으면 `null`. 화면이 % 정수로 표시한다 |
-| 진영 | 유저는 항상 왼쪽(P1), AI는 오른쪽(P2)이다(오너 확정 2026-12-23). 요청에는 진영 필드를 두지 않는다. 경기 시작·리플레이 응답에 `user_side`(지금은 늘 `left`)를 넣는다(PM 결정: 공개 이름 `user_side`). 화면은 값이 `left`가 아니면 그 경기를 열지 않는다 |
+| 진영 | 유저는 항상 왼쪽(P1), AI는 오른쪽(P2)이다(오너 확정 2026-12-23). 요청에는 진영 필드를 두지 않는다. 경기 시작·결과 저장(R-01)·리플레이 응답에 `user_side`(지금은 늘 `left`)를 넣는다(PM 결정: 공개 이름 `user_side`). 화면은 값이 `left`가 아니면 그 경기를 열지 않는다 |
 
 ### 코드 값
 
@@ -54,7 +54,7 @@
 | `algorithm` | `dqn` (나중에 `ppo` 등) | 알고리즘 배지 "DQN" |
 | `result` | `win` / `loss` | 승 / 패. 포기는 `loss`다(유저 패로 센다) |
 | `status` | `started` / `completed` / `forfeit` | 경기 상태(PM 결정). `started`: 시작했고 결과가 아직 없음(목록·응답에 나오지 않는다). `completed`: 15점 선승으로 끝남. `forfeit`: 유저가 포기했거나 제출 기한(24시간, 오너 확인 대기)을 넘김. 결과 저장 응답, 전적, 리플레이 응답에 쓴다. 화면 배지는 `result` + `status`로 정한다: `win` → 승, `loss` + `completed` → 패, `loss` + `forfeit` → 포기 |
-| `end_reason` | `completed` / `forfeit` | 결과 저장 요청에만 쓴다. 화면이 보내는 끝난 이유이고, 서버가 검증해 `status`로 기록한다 |
+| `end_reason` | `completed` / `forfeit` | 결과 저장 요청에만 쓴다. 응답의 종료 상태는 모두 `status`로 쓰고 `end_reason`은 응답에 넣지 않는다(PM 결정). 화면이 보내는 끝난 이유이고, 서버가 검증해 `status`로 기록한다 |
 | `kind` | `user` / `ai` | 리더보드 행 종류 |
 | `result`(전적 쿼리) | `all` / `win` / `loss` | 전체 / 승 / 패([Q9](#q9-전적-패-필터에-포기를-넣나)). 쿼리 이름 `result`는 PM 결정(2026-12-23) |
 | `filter`(리더보드) | `all` / `user` / `ai` | 전체 / 유저 / AI |
@@ -536,7 +536,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - 경기 시작에는 규칙 버전을 보내지 않고 응답에도 없다. 규칙 버전은 결과 저장 요청의 `rules_version`으로 서버가 확인한다(PM 결정, 시작 응답으로 화면이 비교하던 방식을 대신함).
 - 요청은 `opponent_id`만 보낸다. 서버는 그 상대의 지금 배포를 경기 행에 기록한다(배포 ID는 API에 없다, PM 결정).
 - `opponent_id`가 배포에 없거나 다른 게임의 상대면 `422 VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`). 본문 값이므로 404가 아니다(PM 결정). 화면은 상대 목록을 다시 불러온다.
-- 시작은 부를 때마다 새 `match_id`를 만든다. 화면은 응답을 받지 못하면 새 요청으로 다시 시작한다. 응답을 받지 못한 경기는 결과가 오지 않으므로 기록되지 않는다(제출 기한 처리는 [Q6](#q6-끝내지-않은-경기탭-닫기-새로-고침)). 그 뒤 결과 저장은 이 `match_id` 기준 멱등이다.
+- 시작은 부를 때마다 서버가 새 `match_id`를 발급하고 멱등이 아니다(PM 결정). 화면은 응답을 받지 못하면 새 요청으로 다시 시작한다. 응답을 받지 못한 경기는 결과가 오지 않으므로 기록되지 않는다(제출 기한 처리는 [Q6](#q6-끝내지-않은-경기탭-닫기-새로-고침)). 그 뒤 결과 저장은 이 `match_id` 기준 멱등이다.
 - 실패: `422 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `429 RATE_LIMITED`.
 
 #### `POST /games/{game_id}/matches/{match_id}/result` (G01-5, G01-6, G01-8, R01-2~R01-5, APP-3, L01-4)
@@ -576,6 +576,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "match_id": "c7a4e210-0000-4000-8000-000000001001",
   "result": "win",
   "status": "completed",
+  "user_side": "left",
   "started_at": "2026-12-23T14:02:00+09:00",
   "duration_ms": 180200,
   "record": { "won": true, "survived_ms": 180200, "user_score": 15, "ai_score": 12 },
