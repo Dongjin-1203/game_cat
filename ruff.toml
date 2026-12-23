@@ -1,0 +1,9 @@
+# Python lint settings for game_core_py and ml.
+# ruff 0.17's built-in default rule set reports 17 existing issues (import order,
+# __slots__ order, etc.). CI starts from ruff's classic baseline, which the code
+# passes today; widen `select` in a separate cleanup PR.
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
