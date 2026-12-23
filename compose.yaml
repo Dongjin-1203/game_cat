@@ -1,0 +1,117 @@
+# 로컬 개발 환경: DB(PostgreSQL), API(FastAPI), 웹(Next.js).
+# 처음 한 번 `python scripts/init_env.py`로 .env를 만든 뒤 `docker compose up --build`로 띄운다.
+# 운영 배포용이 아니다. 학습(ml)은 로컬 Python에서 돌리며 MLflow·fake-gcs는 해당 코드가 생길 때 더한다.
+#
+# 프로젝트 이름은 .env의 COMPOSE_PROJECT_NAME(init_env.py가 폴더마다 다르게 만든다)에서만 온다.
+# 같은 PC의 클론·worktree가 DB 볼륨을 같이 쓰거나 `down -v`로 서로의 DB를 지우지 않게 하기 위해서다.
+# 값이 없거나 비면 폴더 이름으로 돌아가지 않고 여기서 멈춘다.
+name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME이 없습니다. python scripts/init_env.py 를 실행해 안내를 따르세요}
+
+services:
+  db:
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_USER: game_cat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env가 없습니다. python scripts/init_env.py 를 먼저 실행하세요}
+      POSTGRES_DB: game_cat
+    ports:
+      # 이 PC에서만 접속할 수 있다.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # 실제 질의로 사용자와 DB가 있는지까지 본다(pg_isready는 없는 사용자·DB에도 준비됐다고 답한다).
+      # 최초 초기화 중의 임시 서버는 TCP를 받지 않으므로 -h 127.0.0.1로 그 상태를 거른다.
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "game_cat", "-d", "game_cat", "-tAqc", "select 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./apps/api
+      target: dev
+    environment:
+      DATABASE_URL: postgresql://game_cat:${POSTGRES_PASSWORD}@db:5432/game_cat
+      CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      # 코드를 고치면 서버가 바로 다시 읽는다(--reload).
+      - ./apps/api/src:/srv/api/src
+      - ./apps/api/scripts:/srv/api/scripts
+      - ./apps/api/tests:/srv/api/tests
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  web:
+    build:
+      context: ./apps/web
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      # Windows·macOS의 폴더 연결에서도 파일 변경을 감지한다.
+      WATCHPACK_POLLING: "true"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    volumes:
+      - ./apps/web:/srv/web
+      # 이미지 안의 의존성과 빌드 결과를 PC 폴더가 덮어쓰지 않게 한다.
+      - /srv/web/node_modules
+      - /srv/web/.next
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  # 아래 둘은 `docker compose run --rm --build api-test`로만 실행된다.
+  # 테스트가 데이터를 지울 수 있으므로 개발 DB와 계정, 네트워크를 나눈다.
+  # 끝나면 `docker compose --profile test rm --stop --force test-db`로 test-db만 끈다(개발 환경은 그대로).
+  test-db:
+    profiles: [test]
+    image: postgres:18.7-bookworm
+    environment:
+      # 포트를 열지 않는 일회용 DB의 값이라 비밀이 아니다.
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test-only-password
+      POSTGRES_DB: game_cat_test
+    tmpfs:
+      # 메모리에만 두어 컨테이너가 멈추면 사라진다.
+      - /var/lib/postgresql
+    networks: [test]
+    healthcheck:
+      # db와 같은 방식: 사용자와 DB가 있는지 실제 질의로 확인한다.
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "test_user", "-d", "game_cat_test", "-tAqc", "select 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api-test:
+    profiles: [test]
+    build:
+      context: ./apps/api
+      target: dev
+    environment:
+      # 개발용 DATABASE_URL과 .env의 비밀값은 일부러 넘기지 않는다.
+      TEST_DATABASE_URL: postgresql://test_user:test-only-password@test-db:5432/game_cat_test
+      PYTEST_ADDOPTS: "-p no:cacheprovider"
+    command: ["pytest"]
+    networks: [test]
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+networks:
+  test:
+
+volumes:
+  db-data:

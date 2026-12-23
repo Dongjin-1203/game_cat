@@ -5,7 +5,7 @@
 ## 프로젝트 목적
 game_cat은 사용자가 웹 게임에서 직접 학습시킨 AI와 대결하는 플랫폼이다. 첫 게임 Volley Cat은 1:1 네트 배구(정수 물리, 60fps 고정 스텝, 15점 선승)다. 같은 규칙을 TypeScript(웹)와 Python(학습) 두 벌로 구현하고, 두 구현이 프레임 단위로 같은지 골든 리플레이로 검증한다. Python에서 DQN으로 학습한 모델을 내보내 브라우저에서 상대로 쓴다. 설계는 `docs/design.md`, 화면 명세는 `docs/screens/README.md`가 기준이다.
 
-지금 레포에는 문서만 있다. 코드는 2026-12-18 초기화로 내렸다. 예전 코드를 되살릴지는 1단계 계획에서 정한다.
+지금 레포에는 문서와 1단계 개발 환경·CI 뼈대(`apps/api`, `apps/web`, `compose.yaml`)만 있다. 코드는 2026-12-18 초기화로 내렸고, 예전 코드(게임 코어, 학습)는 2단계에서 복원한다.
 
 ## 개발 흐름
 0~8단계 개발 흐름으로 진행하고, 단계마다 GitHub 마일스톤과 이슈로 작업을 나눈다.
@@ -17,11 +17,21 @@ game_cat은 사용자가 웹 게임에서 직접 학습시킨 AI와 대결하는
 | `docs/screens/` | 0단계 화면 명세와 와이어프레임 캡처 |
 | `docs/devlog/` | 개발 일지 (초기화 전 기록) |
 | `docs/ppo-integration-plan.md` | PPO 도입 계획 (초기화 전 기록) |
+| `apps/api/` | FastAPI 서버(`src/game_cat_api/`), `scripts/check_openapi.py`, `tests/` |
+| `apps/web/` | Next.js 웹(`src/app/`, `src/lib/`) |
+| `compose.yaml`, `.env.example`, `scripts/init_env.py` | 로컬 개발 환경 |
+| `.github/workflows/ci.yml` | CI |
 
-예전 코드 폴더(`packages/game-core-ts/`, `game_core_py/`, `shared/golden-replays/`, `apps/web/`, `ml/`, `ruff.toml`, `.github/workflows/ci.yml`)는 지금 없다. 1단계 이후 복원 예정이다.
+예전 코드 폴더(`packages/game-core-ts/`, `game_core_py/`, `shared/golden-replays/`, `ml/`)는 지금 없다. 2단계에서 복원한다.
 
 ## 환경·실행·테스트·린트 명령
-코드가 없어 지금은 설치·실행·테스트·린트 명령이 없다. 1단계 이후 복원 예정이다.
+명령과 설명은 [README](README.md)의 "로컬 실행", "테스트와 검사"가 기준이다. 요약(저장소 루트에서):
+
+- 개발 환경: `python scripts/init_env.py` 후 `docker compose up --build`
+- API 테스트(컨테이너, 테스트 전용 DB): `docker compose run --rm --build api-test`
+- API 린트·테스트: `cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest`
+- 웹: `cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build`
+- openapi.yaml 대조: `uv run --project apps/api python apps/api/scripts/check_openapi.py`
 
 ## 코딩 규칙 (코드 복원 후 적용)
 - 게임 규칙은 두 구현이 같아야 한다. `packages/game-core-ts/src/`와 `game_core_py/src/volley_core/`를 함께 바꾸고, 상수는 `constants.ts`와 `constants.py`를 맞춘다. 규칙을 바꾸면 `npm run golden`으로 픽스처를 다시 만들고 `RULES_VERSION`을 올린다.
@@ -46,10 +56,10 @@ game_cat은 사용자가 웹 게임에서 직접 학습시킨 AI와 대결하는
 
 1. 공통: `git status`와 `git diff`로 의도한 파일만 바뀌었는지, 금지 파일이 없는지 확인한다.
 2. 문서: 바꾼 문서의 로컬 링크와 이미지가 열리는지 확인한다.
-3. 게임 코어·웹·ml·Python 린트 검증 명령은 1단계 이후 복원 예정이다.
+3. API·웹: 위 "환경·실행·테스트·린트 명령"을 바꾼 영역에 맞춰 실행한다. 게임 코어·ml 검증 명령은 2단계에서 복원한다.
 
 ## CI
-지금은 CI 설정이 없다. 1단계 이후 복원 예정이다.
+`.github/workflows/ci.yml`: `api (lint, test)`, `web (lint, typecheck, test, build)`, `openapi.yaml contract`, `dev environment (docker compose)`. 비밀값 검사는 GitGuardian 앱(`GitGuardian Security Checks`)이 따로 올린다. job 이름을 바꾸면 main 보호 규칙의 필수 검사 이름도 같이 고친다.
 
 ## PR 규칙
 - `main`에 직접 push하지 않는다. 작업 브랜치를 만들고 PR로 합친다.

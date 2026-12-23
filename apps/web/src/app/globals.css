@@ -1,0 +1,9 @@
+/* 개발 환경 확인용 최소 스타일. 디자인 토큰(docs/design.md 5-1)은 2-1단계에서 Front가 넣는다. */
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+main {
+  padding: 24px;
+}

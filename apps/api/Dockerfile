@@ -1,0 +1,37 @@
+# 빌드 위치는 apps/api/ 폴더다. compose.yaml의 api와 api-test가 dev 단계를 쓴다.
+# server 단계는 운영 이미지의 기준이다. 배포 대상은 8단계에서 오너 승인을 받아 정한다.
+FROM python:3.12.16-slim-bookworm AS base
+COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /bin/
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH=/opt/venv/bin:$PATH
+
+WORKDIR /srv/api
+RUN useradd --system --no-create-home appuser
+
+# 코드만 바뀌면 의존성을 다시 설치하지 않도록 잠금 파일을 먼저 복사한다.
+COPY pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-dev --no-install-project
+
+# 로컬 개발·테스트용. 테스트·린트 도구를 더하고, 코드는 compose가 폴더째 연결한다.
+# 앱 패키지는 편집 가능 설치라 연결된 src/를 그대로 읽는다.
+FROM base AS dev
+RUN uv sync --locked --no-install-project
+COPY . ./
+RUN uv sync --locked
+USER appuser
+EXPOSE 8000
+CMD ["uvicorn", "game_cat_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "src"]
+
+# 운영용. 개발 도구 없이 앱 패키지만 설치한다.
+FROM base AS server
+COPY . ./
+RUN uv sync --locked --no-dev --no-editable
+USER appuser
+EXPOSE 8000
+CMD ["sh", "-c", "exec uvicorn game_cat_api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -1,0 +1,40 @@
+[project]
+name = "game-cat-api"
+version = "0.1.0"
+description = "game_cat API 서버(FastAPI)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi[standard]>=0.168.4",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "openapi-spec-validator>=0.9.0",
+    "pytest>=9.2.0",
+    "pyyaml>=6.0.5",
+    "ruff>=0.17.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/game_cat_api"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W", "UP", "I", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# scripts/와 tests/를 불러올 수 있게 한다. 앱 코드는 src/ 패키지로 설치된다.
+pythonpath = ["."]
+# --tb=short: 긴 출력은 DB 접속 실패 때 함수 인자에 든 비밀번호까지 찍는다.
+addopts = "-ra --tb=short"
