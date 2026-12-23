@@ -18,7 +18,7 @@ import {
 } from "@/components/common";
 import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
 import { Button } from "@/components/ui/button";
-import type { LeaderboardFilter, LeaderboardMe, LeaderboardRow } from "@/lib/api/types";
+import type { LeaderboardFilter, LeaderboardMe, LeaderboardRow, MyStats } from "@/lib/api/types";
 import { formatDate, formatDuration, formatRate } from "@/lib/format";
 import { useApiQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
@@ -116,8 +116,25 @@ const COLUMNS: DataTableColumn<RowView>[] = [
   { key: "action", header: "", width: 80, render: (r) => r.action },
 ];
 
-function MyRankCard({ card, onPlay, canPlay }: { card: LeaderboardMe; onPlay: (id: string) => void; canPlay: boolean }) {
+/** 내 순위 카드(Figma LB-01 "내 순위"): 순위, Elo, 바로 위까지 차이, 최고 버틴 시간, AI 이김. */
+function MyRankCard({
+  card,
+  stats,
+  onPlay,
+  canPlay,
+}: {
+  card: LeaderboardMe;
+  stats: MyStats | null;
+  onPlay: (id: string) => void;
+  canPlay: boolean;
+}) {
+  // 최고 버틴 시간은 leaderboard/me에 없어서 me/stats 값을 쓴다(completed 경기만으로 서버가 구한 값).
+  const record = [
+    stats && `최고 버틴 시간 ${formatDuration(stats.best_survived_ms)}`,
+    `AI 이김 ${card.has_won_vs_ai ? "있음" : "아직 없음"}`,
+  ].filter(Boolean);
   const panelClass = "flex-row items-center gap-3 px-5 py-4 text-body-2 max-md:flex-wrap max-md:px-4 max-md:py-3";
+
   if (card.rank === null) {
     return (
       <Panel className={panelClass}>
@@ -125,18 +142,17 @@ function MyRankCard({ card, onPlay, canPlay }: { card: LeaderboardMe; onPlay: (i
         <span>
           {card.required_matches}경기를 하면 순위에 올라요 (지금 {card.rated_match_count}경기)
         </span>
+        <span className="text-label-1 text-muted-foreground">{record.join(" · ")}</span>
       </Panel>
     );
   }
   const above = card.above;
+  const summary = [`Elo ${card.elo}`, above && `바로 위 ${above.name}까지 Elo ${above.elo_gap ?? 0}`, ...record].filter(Boolean);
   return (
     <Panel className={panelClass}>
       <Caption>내 순위</Caption>
       <strong className="font-display text-title-3 font-normal">{card.rank}위</strong>
-      <span className="text-label-1">
-        Elo {card.elo}
-        {above && ` · 바로 위 ${above.name}까지 Elo ${above.elo_gap ?? 0}`}
-      </span>
+      <span className="text-label-1">{summary.join(" · ")}</span>
       {/* 바로 위가 AI일 때만 대전 버튼. 유저면 숨긴다. */}
       {above?.kind === "ai" && above.opponent_id && (
         <Button
@@ -189,8 +205,11 @@ export function LeaderboardScreen() {
   const [extra, setExtra] = useState<{ rows: LeaderboardRow[]; cursor: string | null; loading: boolean } | null>(null);
   const loadBoard = useCallback(() => client.getLeaderboard({ filter }), [client, filter]);
   const loadCard = useCallback(() => client.getMyLeaderboardCard(), [client]);
+  const loadStats = useCallback(() => client.getMyStats(), [client]);
   const board = useApiQuery(loadBoard);
   const card = useApiQuery(loadCard, isMember);
+  // 내 순위 카드의 최고 버틴 시간. 실패해도 카드는 보이고 그 값만 뺀다.
+  const stats = useApiQuery(loadStats, isMember);
 
   useEffect(() => {
     if (card.state.status === "error") handleAuthError(card.state.error);
@@ -245,7 +264,12 @@ export function LeaderboardScreen() {
 
       {isMember ? (
         card.state.status === "success" ? (
-          <MyRankCard card={card.state.data} onPlay={play} canPlay={hasKeyboard} />
+          <MyRankCard
+            card={card.state.data}
+            stats={stats.state.status === "success" ? stats.state.data : null}
+            onPlay={play}
+            canPlay={hasKeyboard}
+          />
         ) : card.state.status === "loading" ? (
           <LoadingBlock>
             <Skeleton height={64} />
