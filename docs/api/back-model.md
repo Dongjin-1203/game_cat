@@ -46,7 +46,7 @@
 | Elo 값 | 서버는 소수로 저장한다(`double precision`). API는 정수로 반올림해 준다(`elo`, `elo_delta` 등). 값이 없으면 `null` | 확정(PM, #25) |
 | 비율 | 0~1 소수(예: `0.583`). 표본이 없으면 `null` | 확정(#25) |
 | 필드 이름 | API 필드, 리플레이 파일 필드, manifest 필드 모두 snake_case(예: `game_id`, `rules_version`, `match_id`, `user_score`, `ai_score`, `rated_match_count`, `user_side`, `best_survived_ms`). 버전 필드 이름은 `rules_version`. DB 칸과 같다. 옛 코드·design.md의 camelCase 이름(`rulesVersion`, `obsSize` 등)은 코드 복원 때 바꾼다([Q9](#10-열린-질문)) | 확정(PM 2026-12-23) |
-| 코드 값 | `result`: `win` / `loss` / `forfeit`(포기는 유저 패로 센다). `end_reason`(요청): `completed` / `forfeit`. 경기 상태 `status`(내부): `started` / `completed` / `forfeit`. `difficulty`: `easy` / `normal` / `hard` / `champion`. `algorithm`: `dqn`. `kind`: `user` / `ai`. `user_side`: 항상 `left` | 확정(PM, #25·#26 이름 맞춤) |
+| 코드 값 | `result`: `win` / `loss`만 쓴다. 포기는 `status` = `forfeit`, `result` = `loss`로 나눈다(#25 방식). `end_reason`(요청): `completed` / `forfeit`. 경기 상태 `status`(내부): `started` / `completed` / `forfeit`. `difficulty`: `easy` / `normal` / `hard` / `champion`. `algorithm`: `dqn`. `kind`: `user` / `ai`. `user_side`: 항상 `left` | 확정(PM, #25·#26 이름 맞춤) |
 | 오류 응답 | `{ "code": "VALIDATION_ERROR", "message": "...", "fields": { "nickname": "TOO_LONG" } }`. `code`는 대문자 스네이크, `fields`는 칸 이름과 사유 코드. 받은 값을 되돌려 주지 않는다(FastAPI 기본 422 응답을 직접 정의해 입력값을 뺀다). 목록은 [9절](#9-api-후보-pm이-openapiyaml에서-확정) | 확정(형식, PM·#25) |
 | 개인정보 | 구글 실명·이메일 원문·프로필 사진은 저장하지 않는다. 구글 계정은 `google_sub`로, 삭제 요청 확인은 `email_hmac`으로만 구분한다. 로그·테스트·문서에는 합성 데이터만 쓴다 | 확정(PM, L-02 실명 비공개) |
 
@@ -156,7 +156,7 @@
 | `started_at` | 일시 | 서버가 시작을 받은 시각. Elo 계산 순서·1년 보관의 기준 | 확정(PM, 서버 시각) |
 | `submit_deadline` | 일시 | `started_at` + 24시간(오너 확인 대기, [Q3](#10-열린-질문)). 넘기면 `forfeit` | 확정(PM: 넘기면 forfeit), 길이는 오너 확인 |
 | `submitted_at` | 일시 또는 null | 서버가 결과를 받은 시각. 시각 검사(검증 4번)에만 쓴다 | 제안 |
-| `result` | 코드 또는 null | `win` / `loss` / `forfeit`. `forfeit`은 유저 패로 센다. 우승 여부(`record.won`)는 `result = win` | 확정(G-02, LB-01, #25, 오너 결정 추가) |
+| `result` | 코드 또는 null | `win` / `loss`만. 포기(사용자 포기, 기한 초과)는 `status` = `forfeit`이고 `result` = `loss`다. 우승 여부(`record.won`)는 `result = win` | 확정(PM, G-02, LB-01, #25, 오너 결정 추가) |
 | `user_score`, `ai_score` | 정수 또는 null | 재시뮬레이션으로 서버가 계산한 실제 점수. 포기면 포기 시점 점수. API 이름도 같다 | 확정(#25, [Q11](#10-열린-질문)) |
 | `rally_results` | 비트열 또는 null | 랠리 순서별 득점자(유저 1, AI 0). Elo 다시 계산에 쓴다 | 제안 |
 | `point_frames` | 정수 배열 또는 null | 득점한 프레임 번호. V-01 이전·다음 득점 이동에 준다 | 제안(#25 리플레이 응답) |
@@ -203,7 +203,8 @@
 
 ### 결과 저장 (`POST /games/{game_id}/matches/{match_id}/result`)
 
-- 받는 값: `end_reason`(`completed`/`forfeit`), `replay`(`{ game_id, version, rules_version, seed, inputs }`, 형식은 AI #17), `client_result`(`{ user_score, ai_score, frames }`). 점수·승패·경기 시간·버틴 시간·Elo는 서버가 리플레이로 정한다. `client_result`는 결과에 쓰지 않고, 재시뮬레이션 값과 다르면 로그에만 남긴다(화면 버그 추적용). 확정(#25 요청 모양), `client_result` 처리는 제안.
+- 받는 값: `{ end_reason, rules_version, replay }`. `end_reason`은 `completed`/`forfeit`, `replay`는 `{ game_id, version, rules_version, seed, inputs }`(형식은 AI #17). 점수·승패·경기 시간·버틴 시간·Elo는 서버가 리플레이를 재현해 정한다. 화면이 계산한 결과(`client_result`)는 받지 않는다. 확정(PM).
+- 규칙 버전: 요청의 `rules_version`이 서버 규칙(`games.rules_version`)과 다르면 `RULES_OUTDATED` 409로 막는다(배포 뒤 열어 둔 탭. 화면은 새로 고침 안내). 확정(PM).
 - 경로의 `match_id`가 없거나, 경로의 `game_id`가 그 경기의 게임과 다르면 `NOT_FOUND` 404.
 - 주인 확인은 **경기 행의 주인 종류**로 한다(요청에 세션과 게스트 쿠키가 함께 와도 어느 쪽을 우선하지 않는다). 확정(PM, Front 필수).
   - 회원 경기(`user_id` 있음): 유효한 세션이 없으면 `UNAUTHORIZED` 401(화면은 결과를 보관하고 L-01을 연다). 세션의 회원이 다르면 `MATCH_OWNER_MISMATCH` 409(화면은 보관한 결과를 지운다). 게스트 쿠키는 보지 않는다.
@@ -212,14 +213,14 @@
 - `replay.game_id`가 `games`에 없으면 `VALIDATION_ERROR` 422(`fields.replay.game_id` = `UNKNOWN`). 있지만 그 경기의 게임과 다르면 `REPLAY_REJECTED`(`MISMATCH`). 게임·상대·시드·규칙 버전은 `match_id`에 서버가 기록한 값을 쓴다. 확정(PM, #23).
 - 게스트는 `completed`만 올린다. 게스트 포기·"처음부터 다시"는 기록하지 않는다(G-02). 게스트가 `forfeit`을 보내면 `VALIDATION_ERROR`(`fields.end_reason` = `NOT_ALLOWED`).
 - 크기 상한: 프레임 108,000개(60fps로 30분). 넘으면 `VALIDATION_ERROR`(`fields.replay.inputs` = `TOO_LONG`). 15점 경기는 보통 수 KB다(design.md 3절). 확정(PM 지시, #25).
-- 멱등: 같은 `match_id`로 같은 내용을 다시 올리면 처음 결과를 200으로 준다(로그인 만료 뒤 재저장, 네트워크 재시도 안전). 이미 결과가 정해진 경기에 다른 내용을 올리면 `MATCH_ALREADY_RECORDED` 409. 기한이 지나 포기로 처리된 경기도 같다. 같은 내용 판단은 `end_reason`과 `replay`가 바이트 단위로 같은지로 한다(`client_result`는 보지 않음). 확정(PM, 코드 이름은 #25).
+- 멱등: 같은 `match_id`와 같은 내용이면 처음 결과를 그대로 200으로 준다(로그인 만료 뒤 재저장, 네트워크 재시도 안전). 다른 내용이면 `MATCH_ALREADY_RECORDED` 409. 기한이 지나 포기로 처리된 경기에 올려도 409다. 같은 내용은 본문(`end_reason`, `rules_version`, `replay`)이 바이트 단위로 같은 것이다. 확정(PM).
 - 기한: `submit_deadline`이 지나면 저장을 받지 않는다([Q3](#10-열린-질문) 오너 확인).
 
 ### 검증 (한 트랜잭션)
 
 1. 리플레이의 `rules_version`이 행의 `rules_version`과, `version`이 서버의 리플레이 형식 버전과 같은지 본다. 다르면 `REPLAY_REJECTED`(`fields.replay` = `UNSUPPORTED_VERSION`).
 2. 행의 `game_id`에 맞는 Python 코어로, 행의 시드로 재시뮬레이션한다. `completed`는 마지막 프레임에서 경기가 끝나 있어야 하고(한쪽 15점), `forfeit`은 끝나 있지 않아야 한다. 경기가 끝난 뒤의 프레임이 남아 있어도 거부한다. 리플레이의 `seed`가 행과 다르거나 결과가 어긋나면 `REPLAY_REJECTED`(`MISMATCH`).
-3. AI 쪽 입력(P2)을 행의 배포 모델과 `model` 손잡이 값으로 서버가 다시 만들어 비교한다. 다르면 `REPLAY_REJECTED`(`AI_INPUT_MISMATCH`). 온도 난수의 시드 규칙은 AI #17과 정한다([Q4](#10-열린-질문)). 확정(#23 4절 권장), 방법은 AI #17.
+3. AI 쪽 입력(P2)을 행의 배포 모델과 `model` 손잡이 값으로 서버가 다시 만들어 비교한다. 다르면 `REPLAY_REJECTED`(`MISMATCH`). 온도 난수의 시드 규칙은 AI #17과 정한다([Q4](#10-열린-질문)). 확정(#23 4절 권장), 방법은 AI #17.
    - 전제: 서버가 AI 입력을 다시 만들려면 AI의 난수(온도 샘플링 등)가 경기 시드에서 나온 시드 난수여야 하고, 같은 관측에 Python 모델과 TS(브라우저) 모델의 출력이 비트 단위로 같아야 한다. 이 비트 일치 테스트는 2단계 요구사항이다.
    - 전제를 지키지 못하면 AI 입력 대조는 하지 않고, 이상치 감시(AI 득점 비율·랠리 길이·버틴 시간이 같은 상대의 분포에서 크게 벗어난 경기 표시)로 대신한다. 제안.
 4. 시각 검사: `submitted_at − started_at`이 `frames ÷ 60`초보다 2초 넘게 짧으면 거부한다(`REPLAY_REJECTED`, `TOO_FAST`). 실제 시간보다 빨리 만든 리플레이를 막는다.
@@ -228,11 +229,11 @@
 
 - 같은 회원·같은 게임의 결과 처리는 `user_game_ratings` 행을 잠그고(`SELECT … FOR UPDATE`, 없으면 만들고 잠금) 순서대로 한다. Elo가 동시에 두 번 갱신되지 않게 한다.
 - GCS 업로드가 실패하면 행을 `started`로 두고 `INTERNAL_ERROR`를 준다. 화면은 R-01 "기록을 저장하지 못했어요. 다시 시도"로 같은 `match_id`를 다시 올린다.
-- `REPLAY_REJECTED`의 사유 코드는 `fields.replay`에 하나 준다: `UNSUPPORTED_VERSION`, `MISMATCH`, `AI_INPUT_MISMATCH`, `TOO_FAST`. 화면은 사유로 분기하지 않고 같은 문구를 보인다(다시 시도 없이). 사유는 버그 추적용이다. 제안(#25는 `fields`를 `VALIDATION_ERROR`에만 두므로 PM이 `openapi.yaml`에서 하나로 정한다).
+- `REPLAY_REJECTED`의 사유 코드는 `fields.replay`에 하나 준다: `UNSUPPORTED_VERSION`, `MISMATCH`, `TOO_FAST`. 불일치는 재시뮬레이션·시드·게임·AI 입력 어느 쪽이든 공개 API에서는 `MISMATCH` 하나로 합친다. 어느 쪽이 어긋났는지는 서버 로그와 이상치 감시에만 남긴다(부정 사용자에게 판정 단서를 덜 주기 위해). 화면은 사유로 분기하지 않고 같은 문구를 보인다(다시 시도 없이). 확정(PM 2026-12-23).
 
 ### 기한이 지난 경기 (`started`인 채 `submit_deadline` 지남)
 
-- 회원 경기: 포기 패로 처리한다(`result` = `forfeit`). 점수를 모르므로 0 : 0에서 포기한 것으로 보고, Elo는 남은 랠리 15개를 모두 AI 득점으로 센다. 버틴 시간은 null(최고 기록에 영향 없음), `duration_ms` 0. PM 추천(포기 패), 기한 길이와 처리는 [Q3](#10-열린-질문) 오너 확인.
+- 회원 경기: 포기 패로 처리한다(`status` = `forfeit`, `result` = `loss`). 점수를 모르므로 0 : 0에서 포기한 것으로 보고, Elo는 남은 랠리 15개를 모두 AI 득점으로 센다. 버틴 시간은 null(최고 기록에 영향 없음), `duration_ms` 0. PM 추천(포기 패), 기한 길이와 처리는 [Q3](#10-열린-질문) 오너 확인.
 - 게스트 경기: 기록이 없으므로 행을 지운다.
 - 매일 도는 정리 작업과, 그 회원의 다음 결과 처리 때 함께 처리한다(다음 경기 Elo가 순서대로 계산되게).
 - 질 것 같은 경기를 꺼서(탭 닫기·연결 끊기) Elo와 승률을 지키는 플레이를 막는다.
@@ -252,13 +253,15 @@
 
 ### 응답 (R-01)
 
-`{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `record`는 MatchRecord `{ won, survived_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 확정(#25).
+`{ game_id, match_id, status, result, end_reason, started_at, duration_ms, user_side, record, is_best_survival, elo }`. `record`는 MatchRecord `{ won, survived_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 확정(#25).
+
+- `is_best_survival`: 이번 경기가 이 사용자의 이 게임 최고 버틴 시간(`best_survived_ticks`)을 새로 세웠으면 `true`. 회원 경기만 계산하고, 게스트 경기와 버틴 시간이 없는 경기(기한 초과 포기)는 `false`. 같은 값과 같으면 새 기록이 아니다(`false`). 멱등 재전송은 처음 응답의 값을 그대로 준다. 확정(PM, Front 재검수 필수).
 
 ### 기권(포기) 처리
 
 | 항목 | 규칙 | 상태 |
 |---|---|---|
-| 대상 | 회원의 G-02 "경기 포기하고 홈으로", "처음부터 다시"(확인 창 뒤). 둘 다 `end_reason: forfeit`으로 올리고 `result` = `forfeit`(유저 패) | 확정(G-02, #25) |
+| 대상 | 회원의 G-02 "경기 포기하고 홈으로", "처음부터 다시"(확인 창 뒤). 둘 다 `end_reason: forfeit`으로 올리고, 서버는 `status` = `forfeit`, `result` = `loss`로 저장한다 | 확정(G-02, #25) |
 | Elo | 포기 시점부터 AI가 15점이 될 때까지의 남은 랠리를 모두 AI 득점으로 세어 계산한다. 예: 7 : 5에서 포기하면 AI 득점 10랠리를 `rally_results` 뒤에 더해 계산한다 | 확정(LB-01, R-01, G-02) |
 | 점수 | 실제 포기 시점 점수와 포기 배지를 저장·표시한다 | 확정([Q11](#10-열린-질문), #25) |
 | 버틴 시간 | 포기한 프레임까지 | 제안([Q2](#10-열린-질문)) |
@@ -309,7 +312,7 @@
 - 회원 본인의 그 게임 경기만, `started_at` 내림차순(같으면 `match_id`). 커서 + `limit`(기본 50, 최대 100). 응답 `{ items, next_cursor }`(없으면 `null`). 커서는 마지막 항목의 `started_at`과 `match_id`를 담은 불투명 문자열이다. 확정(PM 커서·50/100, 서버 `started_at` 기준).
 - 필터 쿼리 `result=all|win|loss`. `loss`는 포기를 포함한다. 확정(필터 3종, 쿼리 이름 `result`는 PM), 포기 포함은 제안(#25 Q9).
 - `limit`이 101 이상이면 `VALIDATION_ERROR` 422(`fields.limit` = `TOO_LARGE`). 확정(PM).
-- 항목: `match_id`, `started_at`, `opponent`(OpponentRef), `result`, `record`(MatchRecord), `elo_delta`(없으면 null), `migrated_from_guest`, `replay_available`(리플레이가 없거나 지워졌으면 false, [Q14](#10-열린-질문)). 확정(#25).
+- 항목: `match_id`, `started_at`, `opponent`(OpponentRef), `status`(포기 배지는 `forfeit`), `result`, `record`(MatchRecord), `elo_delta`(없으면 null), `migrated_from_guest`, `replay_available`(리플레이가 없거나 지워졌으면 false, [Q14](#10-열린-질문)). 확정(#25).
 
 ### 게스트 기록 이전 (`POST /me/guest-claims`, L-01)
 
@@ -319,6 +322,7 @@
 3. 한 트랜잭션에서 게스트 행을 잠그고, `linked_user_id`가 비어 있을 때만 현재 회원으로 연결한다. 그 게스트의 결과가 정해진 경기에 `user_id`를 넣는다.
 4. 옮긴 경기가 있는 게임마다, 옮긴 경기를 포함한 그 회원의 경기를 `started_at` 순서로 Elo를 1000부터 다시 계산하고 `user_game_ratings`의 나머지 칸도 다시 구한다. 확정(경기 순서대로 다시 계산), 회원 전체 다시 계산은 제안.
 5. 성공하면 게스트 쿠키를 지운다. 이후 이 브라우저의 게스트 경기는 새 게스트로 시작한다. 확정(#23).
+   - `GUEST_MIGRATION_EXPIRED` 409일 때는 게스트 쿠키를 지우지 않는다. 그 게스트의 경기는 옮겨지지 않고 게스트 기록으로 남는다(1년 보관 뒤 삭제). 확정(PM).
 6. 이미 같은 회원에 연결된 게스트면 아무것도 바꾸지 않고 `migrated_count: 0`(다시 시도 안전). 다른 회원에 연결돼 있으면 `GUEST_ALREADY_LINKED` 409이고, 서버가 게스트 쿠키 삭제 `Set-Cookie`를 함께 준다(같은 브라우저를 둘이 쓴 경우). 확정(PM, #25의 `migrated_count: 0` 안을 대신함).
 7. 순서: 화면은 보관한 게스트 결과가 있으면 그것을 먼저 결과 저장으로 올린 뒤(게스트 쿠키로 비교) `POST /me/guest-claims`를 부른다. 이전이 끝나면 게스트 쿠키가 지워져 그 뒤에는 보관한 게스트 결과를 올릴 수 없기 때문이다. 제안(Front 필수 3).
 8. 응답: `{ migrated_count, games: [{ game_id, migrated_count, elo, rated_match_count, best_survived_ms }] }`. 확정(#25).
@@ -406,8 +410,16 @@
 | 게스트 경기 시작·결과 저장 | IP별 1시간 120회(게스트 쿠키와 관계없이) |
 
 - 위 두 IP 행은 쿠키를 버리고 새 게스트를 받아 주체별 제한을 피하는 것을 막는다. 값은 #23 6절과 같다. 확정(PM).
+- 위 제한 값은 모두 코드에 고정하지 않고 설정값으로 둔다(배포 설정에서 바꿀 수 있게). 확정(PM).
 
 - 확인과 증가는 DB 한 문장으로 처리한다. IP는 신뢰 프록시가 붙인 값만 쓴다(홉 수는 DevOps #19). 영구 잠금은 하지 않는다.
+### 받아들인 위험 (MVP)
+
+| 위험 | 내용 | 대응 |
+|---|---|---|
+| 공유 IP 제한 | 학교·회사처럼 여러 사람이 한 IP를 쓰면 IP별 제한(로그인, 새 게스트 발급, 게스트 경기)에 함께 걸릴 수 있다 | MVP에서 받아들인다. 제한 값은 설정값이라 운영 중 올릴 수 있다. 확정(PM) |
+| 자동 입력 프로그램 | 실제 시간에 맞춰 둔 자동 입력 경기는 서버가 구분하지 못한다 | MVP에서 받아들인다([Q6](#10-열린-질문), #23 R-11) |
+
 - 로그에 남기지 않는 것: 구글 ID 토큰, 세션·게스트 토큰, `Cookie`·`Set-Cookie` 헤더, 요청 본문(리플레이 포함), 이메일. 남기는 것: 내부 회원·게스트 ID, `match_id`, 오류 코드, 경로, 상태 코드. 확정(#23 7절).
 
 ## 9. API 후보 (PM이 `openapi.yaml`에서 확정)
@@ -424,7 +436,7 @@
 | L-01 | `POST /me/guest-claims` | 세션 + 게스트 쿠키 | 본문 없음. 로그인 직후, `claim_guest_id`만, 세션 생성 10분 안, 미연결 게스트만, 한 번만. `{ migrated_count, games: [...] }`. 409 `GUEST_ALREADY_LINKED`, 409 `GUEST_MIGRATION_EXPIRED` |
 | H-01 | `GET /games/{game_id}/opponents` | 없음 | `{ items: [{ opponent_id, name, difficulty, algorithm, tagline, character_key, elo, deployed_at, model }] }`. 난이도 순. design.md·#23의 `/models/manifest`를 대신한다 |
 | G-01 | `POST /games/{game_id}/matches` | 세션 또는 게스트(없으면 발급) | 본문 `{ opponent_id, rules_version }`. 201 `{ game_id, match_id, seed, started_at, opponent }`. 409 `RULES_OUTDATED`, 422 |
-| R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인 | 본문 `{ end_reason, replay, client_result }`. 200 `{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
+| R-01, G-02 | `POST /games/{game_id}/matches/{match_id}/result` | 시작한 주인(경기 행의 주인 종류로 판정) | 본문 `{ end_reason, rules_version, replay }`. 200 `{ game_id, match_id, status, result, end_reason, started_at, duration_ms, user_side, record, is_best_survival, elo }`. 같은 `match_id`·같은 내용은 처음 결과 그대로, 다른 내용은 409 `MATCH_ALREADY_RECORDED`. 401 `UNAUTHORIZED`(세션 없는 회원 경기), 409 `RULES_OUTDATED`. `match_id` 기준 멱등. 404, 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`·`VALIDATION_ERROR` |
 | S-01, H-01 | `GET /games/{game_id}/me/stats` | 세션 | 5절 전적 지표 |
 | S-01 | `GET /games/{game_id}/me/matches?result=&limit=&cursor=` | 세션 | `result=all|win|loss`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`). `{ items, next_cursor }` |
 | V-01 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 세션 | 본인 경기만. 7절 조회 응답 |
@@ -450,11 +462,11 @@
 | `NICKNAME_TAKEN` | 409 | L-02 "이미 쓰는 닉네임이에요". 중복만(예약어는 `VALIDATION_ERROR`의 `RESERVED`) |
 | `NICKNAME_ALREADY_SET` | 409 | 닉네임을 이미 정한 회원 |
 | `GUEST_ALREADY_LINKED` | 409 | 다른 회원에 이미 옮긴 게스트. 게스트 쿠키를 지운다 |
-| `GUEST_MIGRATION_EXPIRED` | 409 | 세션 생성 10분 뒤의 기록 이전 요청(#23) |
+| `GUEST_MIGRATION_EXPIRED` | 409 | 세션 생성 10분 뒤의 기록 이전 요청(#23). 게스트 쿠키는 지우지 않고, 그 기록은 게스트 기록으로 남는다 |
 | `MATCH_OWNER_MISMATCH` | 409 | 경기를 시작한 주인과 저장하는 주인이 다름. 화면은 보관 결과를 지운다 |
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 올림. 화면은 보관 결과를 지운다 |
-| `RULES_OUTDATED` | 409 | 경기 시작의 `rules_version`이 서버와 다름. 화면은 새로 고침 안내 |
-| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(형식·규칙 버전), `MISMATCH`(재시뮬레이션·시드·게임 불일치), `AI_INPUT_MISMATCH`(AI 입력 불일치), `TOO_FAST`(시각 검사). 다시 보내도 같으므로 화면은 다시 시도 없이 저장 실패를 보인다 |
+| `RULES_OUTDATED` | 409 | 경기 시작·결과 저장 요청의 `rules_version`이 서버 규칙과 다름. 화면은 새로 고침 안내 |
+| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(형식·규칙 버전), `MISMATCH`(재시뮬레이션·시드·게임·AI 입력 불일치를 하나로, 어느 쪽인지는 서버 로그·이상치 감시에만), `TOO_FAST`(시각 검사). 다시 보내도 같으므로 화면은 다시 시도 없이 저장 실패를 보인다 |
 
 `VALIDATION_ERROR`의 `fields` 사유 코드:
 
@@ -465,7 +477,7 @@
 | `TOO_LONG` | `nickname`, `replay.inputs` | 12자 초과 / 리플레이 프레임 108,000개 초과 |
 | `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수 | 허용 문자 밖, base64 아님, 형식 틀림 |
 | `INVALID_VALUE` | `end_reason`, `result`(전적 필터), `filter`(리더보드) | 코드 값 밖 |
-| `TOO_LARGE` | `limit`, `client_result`의 수치 | 상한 초과. `limit`은 101 이상(최대 100) |
+| `TOO_LARGE` | `limit` | 상한 초과. `limit`은 101 이상(최대 100) |
 | `UNKNOWN` | `opponent_id`, `replay.game_id`, 쿼리의 `game_id` | 형식은 맞지만 없는 값 |
 | `NOT_ALLOWED` | `end_reason` | 게스트의 `forfeit` |
 | `RESERVED` | `nickname` | 예약어(AI 이름, 운영자 사칭 등) |
