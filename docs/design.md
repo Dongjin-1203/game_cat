@@ -48,21 +48,25 @@ game_cat은 사용자가 웹 게임에서 **직접 학습시킨 AI 모델들과 
 | DB | PostgreSQL (SQLAlchemy + Alembic) | 계정, 매치, Elo |
 | 스토리지 | **GCS** (로컬은 `fake-gcs-server` 에뮬레이터) | 리플레이, ONNX, MLflow 아티팩트 공용. 코드는 처음부터 GCS 클라이언트만 사용 |
 | 로컬 실행 | docker compose (postgres, fake-gcs, mlflow, api, web) | 원커맨드 개발 환경, GCP 구성과 1:1 대응 |
-| 파이프라인 오케스트레이션 | MVP는 Cloud Run Jobs + Cloud Scheduler (로컬은 CLI). 이후 Vertex AI Pipelines 검토 | 초기 복잡도 최소화 |
+| 파이프라인 오케스트레이션 | 로컬 CLI. Cloud Run Jobs + Cloud Scheduler, Vertex AI Pipelines는 추후, 오너 승인 필요 | 초기 복잡도 최소화 |
 
-### GCP 배포 구성 (추후)
+### GCP 배포 구성 (추후, 오너 승인 필요)
+- 학습은 로컬에서 한다. MLflow GCP 배포와 클라우드 GPU는 별도 오너 승인 사항이다.
+- 웹 프런트 배포는 Vercel 무료 플랜이 기본이다.
+- 아래 표의 GCP 구성(Cloud Run·Cloud SQL·GCS 운영, Cloud Run의 MLflow, Vertex AI 학습, Terraform)은 모두 추후 검토 대상이고, 쓰려면 오너 승인이 필요하다.
+
 | 구성요소 | GCP 서비스 | 로컬 대응 |
 |---|---|---|
-| 웹 (Next.js) | Cloud Run | `web` 컨테이너 |
+| 웹 (Next.js) | 기본은 Vercel 무료 플랜. Cloud Run은 추후, 오너 승인 필요 | `web` 컨테이너 |
 | API (FastAPI) | Cloud Run | `api` 컨테이너 |
 | DB | Cloud SQL for PostgreSQL | `postgres` |
 | 리플레이, ONNX, 아티팩트 | GCS (ONNX는 Cloud CDN 경유 서빙) | `fake-gcs-server` |
-| MLflow 서버 | Cloud Run (backend store=Cloud SQL, artifact=`gs://`) + IAP로 내부 접근만 허용 | `mlflow` 컨테이너 |
-| 학습 | Vertex AI Custom Job (DQN MLP는 CPU로 충분, 필요할 때 GPU) | 로컬 Python |
+| MLflow 서버 | 추후, 오너 승인 필요: Cloud Run (backend store=Cloud SQL, artifact=`gs://`) + IAP로 내부 접근만 허용 | `mlflow` 컨테이너 |
+| 학습 | 추후, 오너 승인 필요: Vertex AI Custom Job (DQN MLP는 CPU로 충분, 클라우드 GPU는 별도 승인) | 로컬 Python (기본) |
 | 평가, 배포 잡 | Cloud Run Jobs + Cloud Scheduler | CLI |
 | 비밀값 (OAuth 클라이언트, JWT 키) | Secret Manager | `.env` |
 | CI/CD | GitHub Actions → Workload Identity Federation → Artifact Registry → Cloud Run | - |
-| 인프라 정의 | Terraform (`infra/terraform/`), 배포 단계에서 작성 | - |
+| 인프라 정의 | 추후, 오너 승인 필요: Terraform (`infra/terraform/`) | - |
 
 - 구글 OAuth 클라이언트도 같은 GCP 프로젝트에서 관리
 - 컨테이너는 모두 12-factor(환경변수 설정)로 만들어서 로컬 compose와 Cloud Run에서 같은 이미지 사용
@@ -82,7 +86,7 @@ ml/
 shared/
   golden-replays/      # TS/Python 일치 검증용 리플레이 픽스처
 infra/docker-compose.yml
-infra/terraform/       # GCP (배포 단계에서)
+infra/terraform/       # GCP (추후, 오너 승인 필요)
 ```
 
 ## 3. 게임 코어 인터페이스 (양 언어 공통 규약)
@@ -164,6 +168,8 @@ infra/terraform/       # GCP (배포 단계에서)
 - 리더보드: 유저 Elo와 AI 모델 Elo를 같은 척도로 표시
 
 ## 5-1. UI 디자인 가이드
+game_cat 화면은 전용 테마 **B 캔디 아케이드**를 따른다. 토큰 이름은 아래 디자인 시스템과 같고, 값·글꼴·배지 색은 [화면 명세](screens/README.md)의 "시각 테마" 절이 기준이다.
+
 참고 디자인: Figma "My-Front-Design" (`tq7jtmtNqN50pvj9hqhteY`)의 Foundation, Components, Templates 페이지.
 이 디자인 시스템은 토큰 이름이 **shadcn/ui CSS 변수와 같다**. 그래서 웹은 **Tailwind CSS + shadcn/ui**로 만들고, 아래 토큰을 `globals.css`의 CSS 변수로 그대로 옮긴다. 컴포넌트는 시맨틱 토큰만 쓰고 hex 값을 직접 쓰지 않는다.
 
@@ -229,7 +235,7 @@ Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바�
 
 | Template 요소 | game_cat 화면 |
 |---|---|
-| 사이드바 (로고 + 내비게이션) | 메뉴: 홈, 플레이, 전적, 리더보드, AI 모델, 설정 |
+| 사이드바 (로고 + 내비게이션) | 메뉴(MVP): 홈, 전적, 리더보드. 설정과 AI 모델 상세는 MVP 제외 |
 | 상단바 (브레드크럼, 검색, 알림, 아바타) | 브레드크럼, 유저 검색, 로그인 버튼 또는 아바타 (게스트는 "구글로 로그인" Primary 버튼) |
 | 인사말 + 우측 버튼 ("새 프로젝트") | "안녕하세요, {닉네임}님" + **"빠른 대전"** Primary 버튼 |
 | 지표 카드 4개 (값 + 증감 배지) | 내 Elo(증감), 전적(승/패), 승률, 최근 연승 |
@@ -237,10 +243,10 @@ Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바�
 | 최근 활동 리스트 | 최근 경기 (상대 모델, 점수, 시간) |
 | 프로젝트 테이블 (이름, 담당자, 상태 배지, 진행률 바, 날짜) | **AI 모델 / 리더보드 테이블**: 모델명, 난이도 배지(easy=Positive, normal=Cautionary, hard=Negative, champion=Default), Elo, 유저 상대 승률 바, 배포일 |
 | 모바일 홈 (요약 카드 + 탭 필터 + 리스트) | 모바일 홈: 이번 주 전적 요약 카드, 난이도 탭, 상대 모델 리스트 |
-| 모바일 상세 (헤더 이미지 + 정보 + 하단 버튼) | 모델 상세: 소개, 난이도, Elo, 하단 **"대전 시작"** Primary 버튼 |
+| 모바일 상세 (헤더 이미지 + 정보 + 하단 버튼) | AI 모델 상세 (MVP 제외) |
 
 - 게임 플레이 화면은 대시보드 레이아웃 밖의 전체 화면(Canvas)이다. 점수판, 일시정지 메뉴 같은 오버레이 UI는 같은 토큰(card, primary, radius-lg)을 쓴다.
-- 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트만 primary 계열 블루와 맞춘다.
+- 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트는 B 캔디 아케이드 테마에 맞춘다.
 
 ## 6. 구현 순서 (마일스톤)
 1. **M1 게임 코어** (완료): TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
@@ -248,7 +254,7 @@ Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바�
 3. **M3 서비스**: FastAPI + Postgres, 게스트 ID 및 구글 OAuth, 리플레이 업로드 및 검증, 전적, Elo 리더보드
 4. **M4 자동화**: 평가 잡 → Registry alias → 자동 배포 + manifest, docker compose 통합
 5. **M5 데이터 루프**: 유저 리플레이 → BC 학습 → 다중 모델 배포
-6. **M6 GCP 배포**: Terraform, Cloud Run, Cloud SQL, GCS, Vertex AI, GitHub Actions CI/CD
+6. **M6 GCP 배포** (추후, 오너 승인 필요): Terraform, Cloud Run, Cloud SQL, GCS, Vertex AI, GitHub Actions CI/CD
 
 ## 검증 방법
 - 골든 리플레이 테스트: 같은 리플레이를 TS(vitest)와 Python(pytest)에서 돌려 프레임별 상태 해시가 같은지 CI에서 확인
