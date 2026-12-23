@@ -106,7 +106,7 @@
 | 422 | `VALIDATION_ERROR` | 입력 오류. `fields`에 필드별 사유 코드(아래). 경로 변수 형식 오류(UUID가 아닌 `match_id`, 슬러그 형식이 아닌 `game_id` 등)도 여기로, `fields.<경로 변수>: INVALID_FORMAT`. 본문·쿼리의 모르는 ID(`opponent_id`, `replay.game_id`)도 여기로, `UNKNOWN` | 해당 칸 아래 오류 문구, 또는 저장 실패·불러오기 실패. 경기 시작의 `fields.opponent_id: UNKNOWN`은 상대 목록을 다시 불러온다 |
 | 401 | `UNAUTHORIZED` | 로그인 상태 없음·만료, 회원 경기를 세션 없이 올림, 로그아웃 Origin 확인 실패 | 로그인 만료 → L-01 |
 | 404 | `NOT_FOUND` | 형식은 맞지만 없는 경로 자원: 없는 경기, 남의 경기 조회, 보관 기간이 지난 리플레이, 경로의 등록되지 않은 `game_id`([Q17](#q17-잘못된-game_id는-어떻게-돌려주나)), 경로의 게임과 다른 게임의 경기 | 불러오기 실패, V-01 "볼 수 없는 리플레이예요" |
-| 429 | `RATE_LIMITED` | 로그인, 경기 시작, 결과 저장, 닉네임 변경이 너무 잦음. 게스트 IP 제한(쿠키 없는 경기 시작으로 새 게스트 발급 IP별 1시간 30회, 게스트 경기 시작·결과 저장 IP별 1시간 120회)도 이 코드다. 한도는 #16 8절. `Retry-After` 헤더 | 처리 실패 문구 "잠시 후 다시 시도해 주세요"([Q11](#q11-명세에-없는-상태-문구)). 경기 시작이면 G-01 시작 실패, 결과 저장이면 보관 결과를 남기고 R-01 저장 실패 |
+| 429 | `RATE_LIMITED` | 로그인, 경기 시작, 결과 저장, 닉네임 변경이 너무 잦음. 게스트 IP 제한(쿠키 없는 경기 시작으로 새 게스트 발급 IP별 1시간 30회, 게스트 경기 시작·결과 저장 IP별 1시간 120회)도 이 코드다. 한도는 #16 8절의 시작값이고 설정값이다(PM 결정, 배포 설정으로 바꾼다). `Retry-After` 헤더 | 처리 실패 문구 "잠시 후 다시 시도해 주세요"([Q11](#q11-명세에-없는-상태-문구)). 경기 시작이면 G-01 시작 실패, 결과 저장이면 보관 결과를 남기고 R-01 저장 실패 |
 | 500 | `INTERNAL_ERROR` | 서버 오류 | 불러오기 실패 / 저장 실패 |
 | 401 | `INVALID_CREDENTIALS` | 구글 ID 토큰 검증 실패 | L-01 "로그인하지 못했어요. 다시 시도해 주세요" |
 | 409 | `NICKNAME_TAKEN` | 닉네임 중복 | L-02 "이미 쓰는 닉네임이에요" |
@@ -115,10 +115,11 @@
 | 409 | `GUEST_ALREADY_LINKED` | 이 게스트 쿠키의 기록이 이미 다른 회원에게 옮겨짐. 서버가 게스트 쿠키를 지운다 | 이전 완료로 보고 다시 보내지 않는다. 사용자 문구 없음([4-1](#4-1-게스트-플레이와-로그인-뒤-기록-이전)) |
 | 409 | `MATCH_OWNER_MISMATCH` | 경기를 시작한 회원과 다른 회원이 결과를 올림 | 그 보관 결과를 지운다. 사용자 문구 없음([Q8](#q8-다른-계정으로-다시-로그인하면-보관-결과는)) |
 | 409 | `MATCH_ALREADY_RECORDED` | 같은 `match_id`에 다른 내용을 다시 보냄(PM 결정 2026-12-23): 이미 결과를 저장했거나 서버가 처리를 끝낸 경기에 다른 내용을 올림, 제출 기한이 지난 경기([Q6](#q6-끝내지-않은-경기탭-닫기-새로-고침)) | 보관 결과를 지운다. 사용자 문구 없음 |
+| 409 | `RULES_OUTDATED` | 결과 저장 요청의 `rules_version`(화면 게임 코어의 규칙 버전)이 서버 규칙과 다름(배포 직후 열어 둔 탭, PM 결정) | 보관 결과를 지우고 다시 시도를 숨긴 채 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
 | 422 | `REPLAY_REJECTED` | 리플레이 검증 실패. `fields.replay`에 사유(아래) | 사유별 처리(아래 표 다음 목록) |
 | (응답 없음) | - | 네트워크 끊김, 시간 초과 | 불러오기 실패 / 저장 실패. 경기 결과는 브라우저에 보관([4절](#4-흐름)) |
 
-공통 코드 5개(`VALIDATION_ERROR`, `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`)와 도메인 코드 8개(위 표 아래 8줄)다. `GUEST_MIGRATION_EXPIRED`는 #16 5b68f92에 맞춰 더했다. 재전송 충돌 코드 이름은 `MATCH_ALREADY_RECORDED`로 확정됐다(PM 결정 2026-12-23, #16이 쓰던 `MATCH_ALREADY_SUBMITTED`를 바꿈). #16도 이 목록에 맞춘다. 규칙 버전 불일치는 따로 코드를 두지 않는다(아래 `UNSUPPORTED_VERSION`). `fields` 사유 코드(#16 목록 + `RESERVED`·`TOO_LARGE`):
+공통 코드 5개(`VALIDATION_ERROR`, `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`)와 도메인 코드 9개(위 표 아래 9줄)다. `GUEST_MIGRATION_EXPIRED`는 #16 5b68f92에 맞춰 더했다. 재전송 충돌 코드 이름은 `MATCH_ALREADY_RECORDED`로 확정됐다(PM 결정 2026-12-23, #16이 쓰던 `MATCH_ALREADY_SUBMITTED`를 바꿈). #16도 이 목록에 맞춘다. 규칙 버전 불일치는 `409 RULES_OUTDATED`다(PM 결정으로 되살림). 리플레이 형식 버전(`replay.version`)만 `REPLAY_REJECTED`의 `UNSUPPORTED_VERSION`이다. `fields` 사유 코드(#16 목록 + `RESERVED`·`TOO_LARGE`):
 
 | 사유 코드 | 필드 | 뜻 | 화면 문구·처리 |
 |---|---|---|---|
@@ -129,11 +130,11 @@
 | `TOO_LARGE` | `limit` | 수치 상한 초과: `limit` 101 이상이면 `422`, `fields.limit: TOO_LARGE`(PM 결정) | 불러오기 실패 |
 | `UNKNOWN` | `opponent_id`(경기 시작 본문), 본문의 `replay.game_id` | 형식은 맞지만 모르는 값: 배포에 없거나 다른 게임의 상대, 등록되지 않은 게임 | 경기 시작: 상대 목록을 다시 불러오고 G-01 시작 실패 / 결과 저장: 저장 실패(다시 시도 없이) |
 | `NOT_ALLOWED` | `end_reason` | 게스트 경기의 `forfeit`(게스트 포기는 기록하지 않음, [Q7](#q7-게스트가-중간에-그만둔-경기를-올리나)) | 화면은 보내지 않는다. 오면 보관 결과를 지운다 |
-| `MISMATCH` | `replay`(`REPLAY_REJECTED`) | 리플레이의 게임·시드·규칙 버전이 경기 시작 때 서버가 기록한 값과 다름(본문 `replay.game_id`가 경로와 다른 경우 포함), 재시뮬레이션 점수·끝난 이유·AI 입력이 맞지 않음 | `REPLAY_REJECTED`와 같이 처리 |
-| `UNSUPPORTED_VERSION` | `replay`(`REPLAY_REJECTED`) | 리플레이 규칙 버전·형식 버전을 서버가 받지 않음(배포 직후 열어 둔 탭) | 보관 결과를 지우고 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
+| `MISMATCH` | `replay`(`REPLAY_REJECTED`) | 리플레이의 게임·시드·규칙 버전이 경기 시작 때 서버가 기록한 값과 다름(본문 `replay.game_id`가 경로와 다른 경우 포함), 재시뮬레이션 점수·끝난 이유·AI 입력이 맞지 않음. 불일치 사유는 이 하나다(AI 입력 불일치를 따로 나누지 않는다, PM 확정) | `REPLAY_REJECTED`와 같이 처리 |
+| `UNSUPPORTED_VERSION` | `replay`(`REPLAY_REJECTED`) | 리플레이 형식 버전(`replay.version`)을 서버가 받지 않음. 규칙 버전 불일치는 `RULES_OUTDATED` | 보관 결과를 지우고 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
 | `TOO_FAST` | `replay`(`REPLAY_REJECTED`) | 경기 시작부터 업로드까지 걸린 시간이 리플레이 길이보다 짧음 | `REPLAY_REJECTED`와 같이 처리 |
 
-`REPLAY_REJECTED` 처리: 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. R-01은 "기록을 저장하지 못했어요"만 보인다. `fields.replay: UNSUPPORTED_VERSION`만 위의 새로 고침 안내를 더한다. 그 밖의 사유(`MISMATCH`, `TOO_FAST`)는 문구가 같다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
+`REPLAY_REJECTED` 처리: 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. R-01은 "기록을 저장하지 못했어요"만 보인다. `fields.replay: UNSUPPORTED_VERSION`만 위의 새로 고침 안내를 더한다. 그 밖의 사유(`MISMATCH`, `TOO_FAST`)는 문구가 같다. `RULES_OUTDATED`도 보관 결과를 지우고 다시 시도를 숨기며 새로 고침 안내를 보인다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
 
 - 빈 본문: 변경 요청에 바꿀 필드가 하나도 없으면 `422 VALIDATION_ERROR`(빈 PATCH도 같다). 이 문서에는 PATCH가 없고, `PUT /me/nickname`의 빈 본문은 `fields.nickname: REQUIRED`다.
 
@@ -176,7 +177,7 @@
 
 | 동작 ID | 동작 | 요청 | 인증 | 필요한 오류·상태 |
 |---|---|---|---|---|
-| G01-1 | 경기 시작: 경기 ID·시드 발급(게스트 쿠키가 없으면 함께 발급) | `POST /games/{game_id}/matches` | 게스트·회원(세션이 없으면 게스트) | 준비 중(Canvas 위 로딩), 시작 실패(불러오기 실패 + 다시 시도 + 홈), `VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`, 상대가 배포에서 빠짐 → 상대 목록을 다시 불러온다), 응답의 `rules_version`이 화면 게임 코어와 다르면 경기를 시작하지 않고 새로 고침 안내([Q11](#q11-명세에-없는-상태-문구)), `RATE_LIMITED` |
+| G01-1 | 경기 시작: 경기 ID·시드 발급(게스트 쿠키가 없으면 함께 발급) | `POST /games/{game_id}/matches` | 게스트·회원(세션이 없으면 게스트) | 준비 중(Canvas 위 로딩), 시작 실패(불러오기 실패 + 다시 시도 + 홈), `VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`, 상대가 배포에서 빠짐 → 상대 목록을 다시 불러온다), `RATE_LIMITED`(게스트 IP 제한 포함). 규칙 버전은 시작 때 비교하지 않고 결과 저장에서 확인한다(`RULES_OUTDATED`) |
 | G01-2 | AI 모델 가중치 받기 | `GET {model.url}`(`GET /games/{game_id}/opponents` 응답의 정적 파일 주소. API 아님) | 없음 | 받는 중, 실패는 G01-1 시작 실패와 같음 |
 | G01-3 | 점수판, 상대 이름·난이도·알고리즘 배지, 키 안내 | G01-1 응답의 `opponent`와 화면 상태를 쓴다 | - | - |
 | G01-4 | 일시정지(Esc, 탭 전환·포커스 잃음) / G-02 "계속하기" | 없음(화면) | - | 일시정지한 시간을 버틴 시간에 넣을지는 Back·AI 안을 오너가 확정 |
@@ -193,7 +194,7 @@
 |---|---|---|---|---|
 | R01-1 | "승리!"/"패배", 최종 점수, 상대, 경기 시간 | 없음(경기 끝난 화면 상태를 바로 쓴다. 저장을 기다리지 않는다) | - | - |
 | R01-2 | 회원 "내 Elo 1180 → 1196 (+16)" + 버틴 시간·우승 여부(명세 #21) | G01-5 응답의 `elo`, `record` | 회원 | 저장 중(Elo·버틴 시간 자리 로딩) |
-| R01-3 | 저장 실패 "기록을 저장하지 못했어요" + "다시 시도" | `POST /games/{game_id}/matches/{match_id}/result` 재전송(같은 본문) | 게스트·회원 | 처리 중. `RATE_LIMITED`는 보관 결과를 남기고 "잠시 후 다시 시도해 주세요". `REPLAY_REJECTED`면 다시 시도 버튼 없이 문구만(`UNSUPPORTED_VERSION`이면 새로 고침 안내 추가, [1절](#오류-응답)) |
+| R01-3 | 저장 실패 "기록을 저장하지 못했어요" + "다시 시도" | `POST /games/{game_id}/matches/{match_id}/result` 재전송(같은 본문) | 게스트·회원 | 처리 중. `RATE_LIMITED`는 보관 결과를 남기고 "잠시 후 다시 시도해 주세요". `REPLAY_REJECTED`·`RULES_OUTDATED`면 다시 시도 버튼 없이 문구만(`RULES_OUTDATED`와 `UNSUPPORTED_VERSION`이면 새로 고침 안내 추가, [1절](#오류-응답)) |
 | R01-4 | 경기 중 로그인 만료: 결과 카드 위에 L-01, 다시 로그인하면 자동 저장, "취소"면 브라우저에 보관 | G01-5의 401 → L-01 → `POST /auth/google` → `POST /games/{game_id}/matches/{match_id}/result` 재전송 | 회원 | [4-2 흐름](#4-2-경기-중-로그인-만료) |
 | R01-5 | 게스트 "게스트 경기는 전적과 Elo에 반영되지 않습니다", 가입 안내. 게스트에게도 버틴 시간을 보일지는 명세 #21 | G01-5 응답의 `record`(게스트도 채움) | - | - |
 | R01-6 | "다시 하기" → G-01(같은 상대) | 없음(G-01이 G01-1을 부른다) | - | - |
@@ -300,7 +301,7 @@ API 수: 14개. 게임과 무관한 것 6개(`/auth` 2, `/me` 2, `/guests/me` 1,
 6. 응답 처리:
    - `200`(옮긴 판 수가 0이어도): 이전 완료. 서버가 게스트 쿠키를 지운다. 같은 회원이 같은 게스트를 다시 보내도 `200`, `migrated_count: 0`(멱등).
    - `409 GUEST_ALREADY_LINKED`: 다른 회원에게 이미 옮긴 게스트다. 서버가 게스트 쿠키를 지우고, 화면은 이전 완료로 보고 다시 보내지 않는다. 남의 계정에 섞이지 않는다.
-   - `409 GUEST_MIGRATION_EXPIRED`: 로그인(세션 생성) 뒤 10분이 지났다(#16). 로그인은 유지하고, L-01이 열려 있으면 "게스트 기록을 옮기지 못했어요. 다음에 로그인할 때 다시 옮길게요"(안)를 보인다. 게스트 쿠키는 남으므로 다음 로그인 직후 다시 보낸다. 이번 세션에서는 다시 보내지 않는다(다시 보내도 같은 오류). 그래서 화면은 로그인 성공 뒤 다른 요청을 기다리지 않고 곧바로 이전을 부르고, 보관 게스트 결과 올리기(4번)도 이 시간 안에 끝낸다.
+   - `409 GUEST_MIGRATION_EXPIRED`: 로그인(세션 생성) 뒤 10분이 지났다(#16). 서버는 게스트 쿠키를 지우지 않고, 그 경기들은 게스트 기록으로 남는다(PM 결정). 로그인은 유지하고, L-01이 열려 있으면 "게스트 기록을 옮기지 못했어요. 다음에 로그인할 때 다시 옮길게요"(안)를 보인다. 게스트 쿠키는 남으므로 다음 로그인 직후 다시 보낸다. 이번 세션에서는 다시 보내지 않는다(다시 보내도 같은 오류). 그래서 화면은 로그인 성공 뒤 다른 요청을 기다리지 않고 곧바로 이전을 부르고, 보관 게스트 결과 올리기(4번)도 이 시간 안에 끝낸다.
    - 응답 없음·500·`RATE_LIMITED`: 로그인은 유지한다. 게스트 쿠키가 남아 있으므로 다음 로그인(L01-2 성공) 직후에 다시 보낸다. 그 사이 따로 재시도하지 않는다.
 7. 닉네임이 없으면 L-02(L01-5). 이전과 닉네임 정하기는 서로 기다리지 않는다.
 
@@ -331,7 +332,7 @@ API 수: 14개. 게임과 무관한 것 6개(`/auth` 2, `/me` 2, `/guests/me` 1,
 PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 수 없으므로, 서버 응답을 받지 못해도 다음 사람이 회원 기록을 보지 않게 한다.
 
 1. `POST /auth/logout`을 보내기 **전에** 브라우저 저장소에 로그아웃 표시(`gc.logged_out`)를 남긴다. 응답 전에 탭을 닫아도 표시가 남는다.
-2. 화면 상태(불러온 지표·전적·리더보드 내 순위 캐시, 닉네임)를 지우고 게스트 상태의 H-01로 보낸다. 요청 결과를 기다리지 않는다. game_cat에는 로그인 전용 화면이 없으므로(L-01은 창), 로그아웃 뒤에는 게스트 상태의 홈으로 간다.
+2. 화면 상태(불러온 지표·전적·리더보드 내 순위 캐시, 닉네임)를 지우고 게스트 상태의 H-01로 보낸다. 요청 결과를 기다리지 않는다. 고양이 오락실에는 로그인 전용 화면이 없으므로(L-01은 창), 로그아웃 뒤에는 게스트 상태의 홈으로 간다.
 3. 표시가 있는 동안 화면은 회원 API를 부르지 않고 게스트로 보인다. 주소로 바로 들어오거나 뒤로 가기로 돌아와도 같다. APP-1도 `GET /me`가 200이어도 회원으로 바꾸지 않는다. 경기 시작(G01-1) 전에는 `POST /auth/logout`을 한 번 더 보낸다. 세션이 남아 있으면 게스트로 보이는 화면에서 회원 경기가 시작되기 때문이다.
 4. 응답 `204`면 표시를 지운다. `401`(Origin 확인 실패)이나 응답 없음이면 표시를 남긴 채 게스트 상태로 두고, 다음 실행(앱을 열 때) 때 `POST /auth/logout`을 다시 보낸다.
 5. 표시는 `204`를 받거나 새 로그인(`POST /auth/google`)에 성공할 때만 지운다.
@@ -461,7 +462,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - 같은 회원이 같은 게스트를 다시 보내면 `200`, `migrated_count: 0`(멱등). 게스트 쿠키가 없어도 `200`, `migrated_count: 0`.
 - 다른 회원에게 이미 옮긴 게스트면 `409 GUEST_ALREADY_LINKED`. 서버가 게스트 쿠키를 지운다. 화면은 이전 완료로 본다.
 - 성공하면 서버가 게스트 쿠키를 지운다.
-- 로그인(세션 생성) 뒤 10분 안에만 받는다. 지나면 `409 GUEST_MIGRATION_EXPIRED`(`fields` 없음, #16 5b68f92).
+- 로그인(세션 생성) 뒤 10분 안에만 받는다. 지나면 `409 GUEST_MIGRATION_EXPIRED`(`fields` 없음, #16 5b68f92). 이때 게스트 쿠키는 지우지 않고 그 기록은 게스트 기록으로 남는다(PM 결정).
 - 실패: `401 UNAUTHORIZED`(회원 세션 없음), `409 GUEST_ALREADY_LINKED`, `409 GUEST_MIGRATION_EXPIRED`, `429 RATE_LIMITED`.
 
 ### 상대
@@ -525,7 +526,6 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "game_id": "volleyball",
   "match_id": "c7a4e210-0000-4000-8000-000000001001",
   "seed": 424242,
-  "rules_version": 2,
   "user_side": "left",
   "started_at": "2026-12-23T14:02:00+09:00",
   "opponent": { "opponent_id": "volley-hard", "name": "베테랑 고양이", "difficulty": "hard", "algorithm": "dqn" }
@@ -533,7 +533,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 ```
 
 - 유효한 회원 세션이 있으면 회원 경기, 세션 쿠키가 없으면 게스트 경기다. 세션 쿠키가 있는데 만료·무효면 게스트로 바꾸지 않고 `401 UNAUTHORIZED`(화면은 경기 전이므로 L-01을 바로 연다). 게스트 경기인데 게스트 쿠키가 없으면 서버가 이 응답에 새 게스트 쿠키를 붙인다(APP-2).
-- 요청에 규칙 버전을 보내지 않는다. 서버가 그 상대 배포의 `rules_version`을 응답에 주고, 화면이 지금 게임 코어와 비교한다. 다르면 경기를 시작하지 않고 새로 고침 안내([Q11](#q11-명세에-없는-상태-문구)). 열어 둔 탭에서 경기 중 배포가 바뀌면 업로드의 `REPLAY_REJECTED`(`fields.replay: UNSUPPORTED_VERSION`)로 같은 안내를 한다.
+- 경기 시작에는 규칙 버전을 보내지 않고 응답에도 없다. 규칙 버전은 결과 저장 요청의 `rules_version`으로 서버가 확인한다(PM 결정, 시작 응답으로 화면이 비교하던 방식을 대신함).
 - 요청은 `opponent_id`만 보낸다. 서버는 그 상대의 지금 배포를 경기 행에 기록한다(배포 ID는 API에 없다, PM 결정).
 - `opponent_id`가 배포에 없거나 다른 게임의 상대면 `422 VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`). 본문 값이므로 404가 아니다(PM 결정). 화면은 상대 목록을 다시 불러온다.
 - 시작은 부를 때마다 새 `match_id`를 만든다. 화면은 응답을 받지 못하면 새 요청으로 다시 시작한다. 응답을 받지 못한 경기는 결과가 오지 않으므로 기록되지 않는다(제출 기한 처리는 [Q6](#q6-끝내지-않은-경기탭-닫기-새로-고침)). 그 뒤 결과 저장은 이 `match_id` 기준 멱등이다.
@@ -546,6 +546,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 ```json
 {
   "end_reason": "completed",
+  "rules_version": 2,
   "replay": {
     "game_id": "volleyball",
     "version": 1,
@@ -556,6 +557,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 }
 ```
 
+- `rules_version`: 화면 게임 코어의 규칙 버전(PM 결정). 서버 규칙과 다르면 `409 RULES_OUTDATED`. 화면은 그 보관 결과를 지우고 다시 시도를 숨긴 채 새로 고침 안내를 보인다.
 - 화면 점수·프레임 수(예전 안의 `client_result`)와 끝난 시각은 보내지 않는다. 서버가 리플레이를 재시뮬레이션해 점수·우승 여부·버틴 시간·경기 시간을 계산한다(PM 결정).
 - `replay` 안의 키는 리플레이 공용 형식이라 세부(키 이름 포함)는 AI 몫이다. 이 문서의 예시는 API 규칙대로 snake_case로 적었다.
 - `replay.game_id`·`rules_version`: 리플레이 공용 형식에 들어가는 값(오너 결정). 본문의 `replay.game_id`가 형식이 틀리면 `422 VALIDATION_ERROR`(`fields.replay.game_id: INVALID_FORMAT`), 등록되지 않았으면 `422 VALIDATION_ERROR`(`fields.replay.game_id: UNKNOWN`)다(경로가 아닌 본문 값이므로 404가 아니다, [Q17](#q17-잘못된-game_id는-어떻게-돌려주나)). 등록된 게임이지만 경로·경기 시작 때 값과 다르면 `422 REPLAY_REJECTED`(`fields.replay: MISMATCH`, #16).
@@ -588,7 +590,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - `duration_ms`는 R-01 "경기 시간"(`round(틱 × 1000 / 60)`). `survived_ms`와 같을 수도 다를 수도 있다(계산 방식에 따름). R-01은 저장 전에도 화면 값으로 경기 시간을 먼저 보여 준다.
 - 포기는 `result: "loss"`, `status: "forfeit"`, `record.won: false`, 점수는 포기한 시점 점수다(R-01은 포기 때 열리지 않는다).
 - 멱등: 같은 `match_id`에 같은 본문이면 첫 결과를 `200`으로 다시 준다. 이미 결과가 정해진 경기(다른 본문, 서버가 처리를 끝냄, 제출 기한 지남)면 `409 MATCH_ALREADY_RECORDED`.
-- 실패: `401 UNAUTHORIZED`, `404 NOT_FOUND`(없는 경기, 경로의 게임과 다른 게임의 경기), `409 MATCH_OWNER_MISMATCH`, `409 MATCH_ALREADY_RECORDED`, `422 REPLAY_REJECTED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`.
+- 실패: `401 UNAUTHORIZED`, `404 NOT_FOUND`(없는 경기, 경로의 게임과 다른 게임의 경기), `409 RULES_OUTDATED`, `409 MATCH_OWNER_MISMATCH`, `409 MATCH_ALREADY_RECORDED`, `422 REPLAY_REJECTED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`.
 
 #### `GET /games/{game_id}/me/matches` (S01-2~S01-4, S02-3)
 
@@ -830,7 +832,7 @@ PM 결정(2026-12-23): Q3은 앞서 결정됐고, Q2·Q5·Q7·Q9~Q13·Q15·Q16�
 | 상태 | 문구 |
 |---|---|
 | G-01 시작 실패(`POST /games/{game_id}/matches`·모델 파일) | 공통 "불러오지 못했어요" + "다시 시도" + "홈으로" |
-| 규칙 버전이 다름(시작 응답의 `rules_version`, 업로드의 `fields.replay: UNSUPPORTED_VERSION`) | "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침" |
+| 규칙 버전이 다름(결과 저장의 `RULES_OUTDATED`, 리플레이 형식 버전의 `fields.replay: UNSUPPORTED_VERSION`) | "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침" |
 | `RATE_LIMITED` | "잠시 후 다시 시도해 주세요" |
 | 게스트 기록 이전 시간 지남(`GUEST_MIGRATION_EXPIRED`, #16 5b68f92 뒤 추가, 명세 #21) | "게스트 기록을 옮기지 못했어요. 다음에 로그인할 때 다시 옮길게요"(안) |
 | H-01 배포된 상대 없음 | "지금은 대전할 수 있는 상대가 없어요" |
@@ -876,7 +878,11 @@ PM 결정(2026-12-23): Q3은 앞서 결정됐고, Q2·Q5·Q7·Q9~Q13·Q15·Q16�
 - 본문과 쿼리의 잘못된 값은 경로가 아니므로 `422`다(PM 기준 2026-12-23). 결과 저장의 `replay.game_id`는 형식 오류면 `INVALID_FORMAT`, 등록 안 됨이면 `UNKNOWN`(`VALIDATION_ERROR`), 경로와 다르면 `REPLAY_REJECTED`의 `MISMATCH`다. 경기 시작 본문의 `opponent_id`가 배포에 없거나 다른 게임의 상대면 `VALIDATION_ERROR`, `fields.opponent_id: UNKNOWN`이다(PM 결정, 처음 안의 404에서 바꿈). 쿼리에는 `game_id`가 없다.
 - 화면은 `volleyball` 고정이라 이 오류가 나면 배포 설정 문제다. 공통 "불러오지 못했어요"로 처리하고 따로 문구를 두지 않는다.
 
-## 8. 이 문서에 없는 것
+## 8. 받아들인 위험
+
+- 공유 IP(학교·회사·공용 와이파이)에서 여러 게스트가 함께 놀면 게스트 IP 제한(429 `RATE_LIMITED`)에 걸릴 수 있다. MVP에서는 받아들인다(PM 결정). 제한 값은 설정값이라 운영 중 조정한다. 화면은 "잠시 후 다시 시도해 주세요"와 로그인 안내로 처리한다.
+
+## 9. 이 문서에 없는 것
 
 - MVP 제외 화면(README "MVP 제외")의 API: 설정, AI 모델 상세, 유저 검색, 행동 복제 데이터 루프, 운영, 진영 선택, 남의 전적·리플레이.
 - 개인정보 처리방침·이용약관 본문(정적 페이지), 리플레이 삭제 요청(문의 메일, 오너 확정), 계정 삭제(MVP 밖).
