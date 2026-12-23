@@ -329,7 +329,7 @@ manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `diff
 |---|---|---|
 | 상대 목록 | `GET /games/{game_id}/opponents`(#25) | 상대마다 `opponent_id`, `name`, `difficulty`, `algorithm`, `elo`, 브라우저 실행값(가중치 파일 URL, `layers`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`) |
 | 경기 시작 | `POST /games/{game_id}/matches` | 요청 `{ opponent_id }`(규칙 버전은 보내지 않는다, 3-4). 응답 `{ game_id, match_id, seed, started_at, opponent }`. 회원·게스트 모두 쓴다 |
-| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, rules_version, replay }`(`rules_version`은 화면 게임 코어의 규칙 버전, `replay`는 6-2). 응답에 `status`(`end_reason`은 두지 않는다), `result`, `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
+| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, rules_version, replay }`(`rules_version`은 화면 게임 코어의 규칙 버전, `replay`는 6-2). 응답에 `status`(`end_reason`은 두지 않는다), `result`, `user_side`(유저 쪽, 지금은 늘 `left`), `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
 | 전적·리더보드 | `/games/{game_id}/me/...`, `/games/{game_id}/leaderboard` | 경기마다 `result`, `survived_ms`. 회원 지표 `rated_match_count`(K 구간, 2-2), `best_survived_ms` |
 
 같은 경기를 다시 올릴 때(PM 결정 R-2):
