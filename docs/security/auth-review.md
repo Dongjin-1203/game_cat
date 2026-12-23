@@ -469,23 +469,15 @@ paths:
 
 권장(필수 아님): 로그인·경기 시작·결과 저장 429 문서화, `Set-Cookie` 헤더 문서화, 리플레이 요청 크기 상한, 닉네임 `pattern`·`maxLength`.
 
-## 12. #16과 남은 차이(PR #27 head 845da16 기준, Back이 맞출 것)
+## 12. #16과 남은 차이(PR #27 head 6257084 기준)
 
-PM 최종 기준(2026-12-23, #25 e64b825 기준, Back 확인)과 845da16이 다른 줄만 남긴다.
-
-| 항목 | 이 문서(PM 최종 기준) | #16 PR #27 845da16 | 처리 |
-|---|---|---|---|
-| 경기 시작의 규칙 버전 | 본문 `{ opponent_id }`만, `RULES_OUTDATED` 없음 | 본문에 `rules_version`, 다르면 409 `RULES_OUTDATED` | Back이 맞춤 |
-| 시간 하한 사유 | `MISMATCH`로 합침, `TOO_FAST` 없음 | `TOO_FAST` | Back이 맞춤 |
-| 리플레이 규칙 버전 불일치 | `MISMATCH`. `UNSUPPORTED_VERSION`은 형식 버전(`version`)만 | `UNSUPPORTED_VERSION`(형식·규칙 버전) | Back이 맞춤 |
-| 결과 저장 응답 | `status`만, `end_reason` 없음 | `end_reason` 포함 | Back이 맞춤 |
-
-아래 항목은 #16과 같아졌다.
+남은 차이는 없다. 아래 항목은 #16과 같아졌다.
 
 - 경로, 게스트 쿠키, 세션, 경기 시작 응답, 상태 값(`started`/`completed`/`forfeit`), 없는 `game_id`, 이메일 HMAC.
 - 다른 사용자 결과(409 `MATCH_OWNER_MISMATCH`), 같은 `match_id`의 다른 내용(409 `MATCH_ALREADY_RECORDED`), 구글 검증 실패(401 `INVALID_CREDENTIALS`), 예약어(422 `RESERVED`).
 - 시간 이름(`survived_ms`·`best_survived_ms`, `round`), 점수 이름(`user_score`·`ai_score`), 리플레이 저장 키(`replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`), 보관 기준(`started_at` + 1년), 서버 시각만 씀, `opponent_id` 공개·`deployment_id` 내부, 제출 기한 24시간(오너 확인 대기).
 - 결과 저장 본문 `{ end_reason, rules_version, replay }`(`client_result` 없음)와 결과 저장의 409 `RULES_OUTDATED`, 불일치 공개 사유를 `MISMATCH` 하나로 합침(AI 입력 포함), 포기는 `status` = `forfeit`·`result` = `loss`.
+- 경기 시작 본문 `{ opponent_id }`(`rules_version`·`RULES_OUTDATED` 없음), 시간 하한을 `MISMATCH`로 합침(`TOO_FAST` 없음), 리플레이 규칙 버전 불일치는 `MISMATCH`이고 `UNSUPPORTED_VERSION`은 형식 버전(`version`)만, 결과 저장 응답은 `end_reason` 없이 `status`와 `user_side`(항상 `left`)를 줌.
 - 기록 이전 시간 제한(`claim_guest_id` + 세션 생성 10분 안, 409 `GUEST_MIGRATION_EXPIRED`), 게스트 IP 제한(새 게스트 발급 IP별 1시간 30회, 게스트 경기 IP별 1시간 120회).
 
 ## 13. 별도 제안(이번 범위 밖)
