@@ -48,21 +48,25 @@ game_cat은 사용자가 웹 게임에서 **직접 학습시킨 AI 모델들과 
 | DB | PostgreSQL (SQLAlchemy + Alembic) | 계정, 매치, Elo |
 | 스토리지 | **GCS** (로컬은 `fake-gcs-server` 에뮬레이터) | 리플레이, ONNX, MLflow 아티팩트 공용. 코드는 처음부터 GCS 클라이언트만 사용 |
 | 로컬 실행 | docker compose (postgres, fake-gcs, mlflow, api, web) | 원커맨드 개발 환경, GCP 구성과 1:1 대응 |
-| 파이프라인 오케스트레이션 | MVP는 Cloud Run Jobs + Cloud Scheduler (로컬은 CLI). 이후 Vertex AI Pipelines 검토 | 초기 복잡도 최소화 |
+| 파이프라인 오케스트레이션 | 로컬 CLI. Cloud Run Jobs + Cloud Scheduler, Vertex AI Pipelines는 추후, 오너 승인 필요 | 초기 복잡도 최소화 |
 
-### GCP 배포 구성 (추후)
+### GCP 배포 구성 (추후, 오너 승인 필요)
+- 학습은 로컬에서 한다. MLflow GCP 배포와 클라우드 GPU는 별도 오너 승인 사항이다.
+- 웹 프런트 배포는 Vercel 무료 플랜이 기본이다.
+- 아래 표의 GCP 구성(Cloud Run·Cloud SQL·GCS 운영, Cloud Run의 MLflow, Vertex AI 학습, Terraform)은 모두 추후 검토 대상이고, 쓰려면 오너 승인이 필요하다.
+
 | 구성요소 | GCP 서비스 | 로컬 대응 |
 |---|---|---|
-| 웹 (Next.js) | Cloud Run | `web` 컨테이너 |
+| 웹 (Next.js) | 기본은 Vercel 무료 플랜. Cloud Run은 추후, 오너 승인 필요 | `web` 컨테이너 |
 | API (FastAPI) | Cloud Run | `api` 컨테이너 |
 | DB | Cloud SQL for PostgreSQL | `postgres` |
 | 리플레이, ONNX, 아티팩트 | GCS (ONNX는 Cloud CDN 경유 서빙) | `fake-gcs-server` |
-| MLflow 서버 | Cloud Run (backend store=Cloud SQL, artifact=`gs://`) + IAP로 내부 접근만 허용 | `mlflow` 컨테이너 |
-| 학습 | Vertex AI Custom Job (DQN MLP는 CPU로 충분, 필요할 때 GPU) | 로컬 Python |
+| MLflow 서버 | 추후, 오너 승인 필요: Cloud Run (backend store=Cloud SQL, artifact=`gs://`) + IAP로 내부 접근만 허용 | `mlflow` 컨테이너 |
+| 학습 | 추후, 오너 승인 필요: Vertex AI Custom Job (DQN MLP는 CPU로 충분, 클라우드 GPU는 별도 승인) | 로컬 Python (기본) |
 | 평가, 배포 잡 | Cloud Run Jobs + Cloud Scheduler | CLI |
 | 비밀값 (OAuth 클라이언트, JWT 키) | Secret Manager | `.env` |
 | CI/CD | GitHub Actions → Workload Identity Federation → Artifact Registry → Cloud Run | - |
-| 인프라 정의 | Terraform (`infra/terraform/`), 배포 단계에서 작성 | - |
+| 인프라 정의 | 추후, 오너 승인 필요: Terraform (`infra/terraform/`) | - |
 
 - 구글 OAuth 클라이언트도 같은 GCP 프로젝트에서 관리
 - 컨테이너는 모두 12-factor(환경변수 설정)로 만들어서 로컬 compose와 Cloud Run에서 같은 이미지 사용
@@ -82,7 +86,7 @@ ml/
 shared/
   golden-replays/      # TS/Python 일치 검증용 리플레이 픽스처
 infra/docker-compose.yml
-infra/terraform/       # GCP (배포 단계에서)
+infra/terraform/       # GCP (추후, 오너 승인 필요)
 ```
 
 ## 3. 게임 코어 인터페이스 (양 언어 공통 규약)
@@ -103,7 +107,7 @@ infra/terraform/       # GCP (배포 단계에서)
 
 ## 4. 데이터 및 학습 흐름
 1. 유저가 AI와 경기 → 리플레이 업로드 → API가 Python 코어로 재시뮬레이션해서 결과 검증 → 매치, Elo 저장
-2. 리플레이는 GCS에 쌓이고, 학습 시 (관측, 행동) 쌍으로 변환 (가입 시 데이터 활용 동의 받음)
+2. 리플레이는 GCS에 쌓이고, 학습 시 (관측, 행동) 쌍으로 변환 (회원은 로그인 창과 개인정보 처리방침의 안내 "경기 리플레이는 이름 없이 AI 학습에 쓰이고 1년 보관됩니다"로 알리고 체크박스는 두지 않는다. 리플레이는 1년 보관하고, 삭제 요청은 개인정보 처리방침에 적은 문의 메일로 받는다. 계정 삭제 기능은 MVP 밖이다. (오너 확정 2026-12-23))
 3. 학습: 초기에는 **DQN**으로 시작 (아래 4-1 참고) → 데이터가 쌓이면 BC로 "사람다운" 모델 추가. PPO는 같은 env와 평가 잡으로 나중에 비교 실험
 4. 평가 잡이 후보 모델을 기준 봇(규칙 기반) 및 현 챔피언과 N경기 → MLflow에 Elo 기록
 5. 기준을 통과하면 Registry alias 갱신 → 배포 잡이 ONNX export, GCS 업로드, manifest 갱신 → 웹이 다음 로드 때 새 모델 사용
@@ -148,11 +152,13 @@ infra/terraform/       # GCP (배포 단계에서)
    - 한 사람, 한 경기 기준이라 추정치다. M3부터 쌓이는 실제 대전 기록(난이도별 사람 승률)으로 다시 맞춘다
    - 보정 결과 (관측 20개 모델, 2026-12-17 공동 추정으로 재측정): easy = stage2 + 지연 4 + 온도 0.05 → 919, normal = stage1 + 지연 6 → 1085, hard = stage1 + 지연 4 → 1258, champion = stage2 → 1746. 격자를 다시 돌려도 2026-12-12 첫 보정과 같은 조합이 뽑혔다. 지연이 4→6→8프레임으로 늘 때 강한 봇 득점률이 0.72 → 0.47 → 0.30으로 가파르게 떨어진다
 4. **챔피언 교체 조건**: 새 후보가 현 챔피언 상대로 400경기에서 승률 55% 이상일 때만 교체 (우연한 교체 방지)
-5. **출시 후 보정**: 모델별 "사람 상대 승률"을 집계해서 목표 범위(예: `normal` 40~60%)를 벗어나면 지연과 온도만 조정해 재배포. 이 파라미터는 MLflow 모델 버전 태그와 manifest에 저장하므로 재학습이 필요 없음
+5. **출시 후 보정**: 모델별 "유저 승률"을 집계해서 목표 범위(예: `normal` 40~60%)를 벗어나면 지연과 온도만 조정해 재배포. 이 파라미터는 MLflow 모델 버전 태그와 manifest에 저장하므로 재학습이 필요 없음
+   - 유저 승률: 그 AI와 둔 회원 경기에서 유저가 이긴 비율. 포기는 유저 패로 세고, 게스트 경기는 세지 않는다. 리더보드의 "유저 승률"과 같은 값이다
 6. 봇 기준 Elo와 사람 기준 체감은 다를 수 있으므로 표의 Elo 값은 초기 추정치. 실제 데이터로 조정
 
 ## 5. 서비스 기능 (MVP)
-- 대전 방식: 한 화면(코트)에서 **한쪽은 사람, 한쪽은 AI**. 사람끼리 하는 로컬 2인 모드나 온라인 PvP는 없음. 사람이 왼쪽/오른쪽 중 어디에 설지 고를 수 있고, AI는 관측을 좌우 대칭으로 정규화하므로 어느 쪽이든 같은 모델 사용
+- 대전 방식: 한 화면(코트)에서 **한쪽은 사람, 한쪽은 AI**. 사람끼리 하는 로컬 2인 모드나 온라인 PvP는 없음. MVP는 왼쪽 진영 고정, 선택 화면 없음(오너 확정 2026-12-23)
+  - AI는 관측을 좌우 대칭으로 정규화해 양쪽 진영으로 학습돼 있으므로, 진영 선택은 나중에 추가할 수 있다
 - 플레이어 측 입력은 `PlayerController` 인터페이스로 추상화: `KeyboardController`(사람), `ModelAgentController`(학습 모델), `RuleBotController`(기준 봇). 학습 및 평가 때는 AI 대 AI로 같은 인터페이스 재사용
 - 계정 정책: **게스트 + 선택 가입**
   - 게스트: 가입 없이 바로 플레이. 브라우저(localStorage)에 익명 `guest_id` 발급, 리플레이는 익명으로 수집 (첫 화면에 데이터 수집 안내)
@@ -161,9 +167,12 @@ infra/terraform/       # GCP (배포 단계에서)
   - DB: `users`(google_sub, 닉네임) / `guests`(guest_id, linked_user_id) / `matches`(player_ref, model_version, 결과, replay_key)
 - 상대 선택 화면: manifest의 모델 목록(이름, 난이도, Elo)
 - 전적: 내 경기 목록, 리플레이 재생
-- 리더보드: 유저 Elo와 AI 모델 Elo를 같은 척도로 표시
+- 리더보드: 유저 Elo와 AI 모델 Elo를 같은 척도로 표시 
+  - 유저 Elo도 AI의 고정 Elo를 상대로 랠리 단위로 갱신해 유저와 AI가 같은 척도에 놓인다. 시작값은 1000이고, 포기한 경기는 남은 랠리를 모두 상대 득점으로 센다. 세부 계산식은 1단계에서 AI가 확정한다 (오너 확정 2026-12-23)
 
 ## 5-1. UI 디자인 가이드
+game_cat 화면은 전용 테마 **B 캔디 아케이드**를 따른다. 토큰 이름은 아래 디자인 시스템과 같고, 값·글꼴·배지 색은 [화면 명세](screens/README.md)의 "시각 테마" 절이 기준이다.
+
 참고 디자인: Figma "My-Front-Design" (`tq7jtmtNqN50pvj9hqhteY`)의 Foundation, Components, Templates 페이지.
 이 디자인 시스템은 토큰 이름이 **shadcn/ui CSS 변수와 같다**. 그래서 웹은 **Tailwind CSS + shadcn/ui**로 만들고, 아래 토큰을 `globals.css`의 CSS 변수로 그대로 옮긴다. 컴포넌트는 시맨틱 토큰만 쓰고 hex 값을 직접 쓰지 않는다.
 
@@ -229,26 +238,26 @@ Templates의 웹 대시보드(1440, 사이드바 248 + 상단바 64)와 모바�
 
 | Template 요소 | game_cat 화면 |
 |---|---|
-| 사이드바 (로고 + 내비게이션) | 메뉴: 홈, 플레이, 전적, 리더보드, AI 모델, 설정 |
-| 상단바 (브레드크럼, 검색, 알림, 아바타) | 브레드크럼, 유저 검색, 로그인 버튼 또는 아바타 (게스트는 "구글로 로그인" Primary 버튼) |
+| 사이드바 (로고 + 내비게이션) | 메뉴(MVP): 홈, 전적, 리더보드. 설정과 AI 모델 상세는 MVP 제외 |
+| 상단바 (브레드크럼, 검색, 알림, 아바타) | 브레드크럼, 로그인 버튼 또는 아바타 (게스트는 "구글로 로그인" Primary 버튼). 유저 검색은 MVP 제외 |
 | 인사말 + 우측 버튼 ("새 프로젝트") | "안녕하세요, {닉네임}님" + **"빠른 대전"** Primary 버튼 |
 | 지표 카드 4개 (값 + 증감 배지) | 내 Elo(증감), 전적(승/패), 승률, 최근 연승 |
 | 주간 막대 차트 | 최근 12주 경기 수 또는 Elo 추이 |
 | 최근 활동 리스트 | 최근 경기 (상대 모델, 점수, 시간) |
-| 프로젝트 테이블 (이름, 담당자, 상태 배지, 진행률 바, 날짜) | **AI 모델 / 리더보드 테이블**: 모델명, 난이도 배지(easy=Positive, normal=Cautionary, hard=Negative, champion=Default), Elo, 유저 상대 승률 바, 배포일 |
-| 모바일 홈 (요약 카드 + 탭 필터 + 리스트) | 모바일 홈: 이번 주 전적 요약 카드, 난이도 탭, 상대 모델 리스트 |
-| 모바일 상세 (헤더 이미지 + 정보 + 하단 버튼) | 모델 상세: 소개, 난이도, Elo, 하단 **"대전 시작"** Primary 버튼 |
+| 프로젝트 테이블 (이름, 담당자, 상태 배지, 진행률 바, 날짜) | **AI 모델 / 리더보드 테이블**: 모델명, 난이도 배지(쉬움·보통·어려움·최강, 색은 [화면 명세](screens/README.md) 시각 테마), Elo, 유저 승률 바, 배포일 |
+| 모바일 홈 (요약 카드 + 탭 필터 + 리스트) | 모바일 홈 (MVP 제외. 모바일 375는 리더보드만 확인, LB-M) |
+| 모바일 상세 (헤더 이미지 + 정보 + 하단 버튼) | AI 모델 상세 (MVP 제외) |
 
 - 게임 플레이 화면은 대시보드 레이아웃 밖의 전체 화면(Canvas)이다. 점수판, 일시정지 메뉴 같은 오버레이 UI는 같은 토큰(card, primary, radius-lg)을 쓴다.
-- 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트만 primary 계열 블루와 맞춘다.
+- 게임 내부 그림(고양이 캐릭터, 코트, 공)은 이 디자인 시스템과 별도로 오리지널 에셋을 만든다. 팔레트는 B 캔디 아케이드 테마에 맞춘다.
 
 ## 6. 구현 순서 (마일스톤)
-1. **M1 게임 코어** (완료): TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
-2. **M2 학습** (완료): Gymnasium env, DQN (규칙 봇 상대 → 상대 풀 self-play), MLflow 추적, ONNX export → 브라우저에서 AI 대전
+1. **M1 게임 코어** (완료, 코드는 2026-12-18 초기화로 보관 중. 복원 여부는 1단계 계획에서 정함): TS 코어 + Canvas. 코트 좌우 중 한쪽은 사람(키보드), 다른 한쪽은 AI(처음에는 규칙 기반 봇). Python 코어 포팅 + 골든 리플레이 일치 테스트
+2. **M2 학습** (완료, 코드는 2026-12-18 초기화로 보관 중. 복원 여부는 1단계 계획에서 정함): Gymnasium env, DQN (규칙 봇 상대 → 상대 풀 self-play), MLflow 추적, ONNX export → 브라우저에서 AI 대전
 3. **M3 서비스**: FastAPI + Postgres, 게스트 ID 및 구글 OAuth, 리플레이 업로드 및 검증, 전적, Elo 리더보드
 4. **M4 자동화**: 평가 잡 → Registry alias → 자동 배포 + manifest, docker compose 통합
 5. **M5 데이터 루프**: 유저 리플레이 → BC 학습 → 다중 모델 배포
-6. **M6 GCP 배포**: Terraform, Cloud Run, Cloud SQL, GCS, Vertex AI, GitHub Actions CI/CD
+6. **M6 GCP 배포** (추후, 오너 승인 필요): Terraform, Cloud Run, Cloud SQL, GCS, Vertex AI, GitHub Actions CI/CD
 
 ## 검증 방법
 - 골든 리플레이 테스트: 같은 리플레이를 TS(vitest)와 Python(pytest)에서 돌려 프레임별 상태 해시가 같은지 CI에서 확인
