@@ -57,6 +57,7 @@ cd apps/api && uv sync && uv run ruff check . && uv run ruff format --check . &&
 cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
 cd apps/web && npm run api:types   # openapi.yaml을 바꾸면 웹 API 타입을 다시 만들어 같이 커밋한다
+cd apps/web && npm run api:mock    # openapi.yaml 예시를 바꾸면 화면 가데이터(examples.gen.ts)도 다시 만들어 같이 커밋한다
 ```
 
 테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`은 판정할 수 없으면 거부한다(fail closed). DB 이름을 주소에 적어야 하고(`PGDATABASE`·사용자 이름에 맡기지 않는다) 그 이름이 `_test`로 끝나야 하며, 개발용 `DATABASE_URL`과 DB 이름이 같으면 호스트와 관계없이 안 된다. `service`·`PGSERVICE`, `hostaddr`·`PGHOSTADDR`, 여러 호스트, 호스트 없음, 소켓 경로도 거부한다. 주소에 없는 host·port는 libpq처럼 `PGHOST`·`PGPORT`로 채워 본다. 판정을 통과하면 실제로 접속해 `current_database()`가 `_test`로 끝나는지 한 번 더 본다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`·`--full-trace`를 붙여도 짧은 출력으로 바꾼다(`tests/test_no_password_in_output.py`가 확인). `--noconftest`는 이 안전장치를 함께 끄므로 쓰지 않고, assert와 오류 메시지에 DB 주소를 넣지 않는다(pytest가 비교 값을 그대로 찍는다).
