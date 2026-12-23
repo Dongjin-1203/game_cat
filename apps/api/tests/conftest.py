@@ -1,6 +1,7 @@
 """pytest 공통 설정.
 
-- 테스트 DB가 아니면 테스트를 시작하지 않는다.
+- 테스트 DB가 아니거나 판정할 수 없으면 테스트를 시작하지 않는다(`tests/db_guard.py`).
+  주소 판정을 통과하면 실제로 접속해 `current_database()`가 `_test`로 끝나는지 한 번 더 본다.
 - 실패 출력에 접속 주소(비밀번호 포함)가 찍히지 않게 `--tb=long`, `-l`(지역 변수 출력),
   `--full-trace`를 막는다.
 
@@ -30,7 +31,30 @@ def pytest_configure(config: pytest.Config) -> None:
     config.option.fulltrace = False
 
 
+def _connected_database(url: str) -> str | None:
+    """실제로 접속한 DB 이름. 접속하지 못하면 None(그때는 데이터도 지울 수 없다).
+
+    오류 메시지와 트레이스백에 주소가 들어갈 수 있어 예외는 버린다.
+    """
+    import psycopg
+
+    try:
+        with psycopg.connect(url, connect_timeout=5) as conn:
+            row = conn.execute("SELECT current_database()").fetchone()
+    except Exception:
+        return None
+    return str(row[0]) if row else None
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
-    reason = unsafe_reason(os.environ.get("TEST_DATABASE_URL"), os.environ.get("DATABASE_URL"))
+    test_url = os.environ.get("TEST_DATABASE_URL")
+    reason = unsafe_reason(test_url, os.environ.get("DATABASE_URL"))
     if reason:
         pytest.exit(f"테스트를 멈춥니다: {reason}", returncode=2)
+    if test_url:
+        # 주소 판정을 통과해도 실제 접속한 DB를 한 번 더 본다(판정이 놓친 경로를 막는 마지막 확인).
+        name = _connected_database(test_url)
+        if name is not None and not name.endswith("_test"):
+            pytest.exit(
+                "테스트를 멈춥니다: 실제로 접속한 DB 이름이 '_test'로 끝나지 않습니다", returncode=2
+            )
