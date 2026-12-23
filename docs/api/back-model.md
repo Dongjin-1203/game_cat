@@ -24,7 +24,7 @@
 | PM: 표기 | 필드는 모두 snake_case. Elo는 API에서 정수(반올림), 서버는 소수로 저장. 시간 길이는 밀리초 정수(`_ms`). 상대 ID는 `opponent_id` 하나(배포 ID는 내부 값). 경기 ID는 `match_id` 하나 | 1·2·9절 |
 | PM: 멱등 | 시작·저장은 `match_id` 기준 멱등. 같은 내용이면 첫 결과, 다른 내용이면 `MATCH_ALREADY_RECORDED` 409 | 4절 |
 | PM: 기권 경로 | 결과 저장 하나(`end_reason: forfeit`)로 받는다 | 4절 |
-| PM: 3차 결정(R-1~R-7, #26 이름, Front 필수 6건) | 상태 `started`/`completed`/`forfeit`, 제출 기한 24시간(오너 확인 대기)·넘기면 `forfeit`. 시각은 서버의 `started_at`·`submitted_at`만(브라우저 `ended_at` 없음). 예약어 닉네임은 422 `RESERVED`. 리플레이 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`. 공개 이름 `completed`·`algorithm`·`match_id`·`user_score`·`ai_score`·`rated_match_count`·`user_side`·`best_survival_ms`. 주인은 경기 행의 주인 종류로 판정 | 1·2·3·4·5·6·9절 |
+| PM: 3차 결정(R-1~R-7, #26 이름, Front 필수 6건) | 상태 `started`/`completed`/`forfeit`, 제출 기한 24시간(오너 확인 대기)·넘기면 `forfeit`. 시각은 서버의 `started_at`·`submitted_at`만(브라우저 `ended_at` 없음). 예약어 닉네임은 422 `RESERVED`. 리플레이 키 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`. 공개 이름 `completed`·`algorithm`·`match_id`·`user_score`·`ai_score`·`rated_match_count`·`user_side`·`best_survived_ms`. 주인은 경기 행의 주인 종류로 판정 | 1·2·3·4·5·6·9절 |
 | PM: 리더보드 동점·페이지·이름 | Elo 높은 순. 같으면 유저 행 먼저·AI 행 뒤, 유저끼리는 최고 버틴 시간 긴 순 → 먼저 기록한 순, AI끼리는 배포 순서. 목록은 커서 + `limit`(기본 50, 최대 100, 101 이상은 422 `TOO_LARGE`). 로그인 요청 필드 `id_token`, 전적 필터 쿼리 `result` | 3·5·6·9절 |
 
 화면 명세와 Figma는 이 문서에서 고치지 않는다(PM #21). 대조표에서 새로 생긴 규칙은 "오너 결정 추가, PM #21에서 명세 반영"으로 따로 적었다.
@@ -42,10 +42,10 @@
 | 없는 ID | 경로의 `game_id`가 `games`에 없거나, 경로의 `match_id`가 없거나 남의 것이거나 경로의 게임과 다르면 `NOT_FOUND` 404. 본문·쿼리의 `game_id`·`opponent_id`가 없으면 `VALIDATION_ERROR` 422(`fields.<칸>` = `UNKNOWN`). 404는 경로 값에만 쓴다 | 확정(PM) |
 | 시각 | 시간대를 포함해 저장한다(`timestamptz`, UTC). API는 ISO 8601로 주고, 화면이 한국 시간으로 표시한다("12월 23일 14:02"). 형식은 제안 | 제안 |
 | 서버 시각만 | 경기 시각은 서버가 받은 시각 둘만 기록한다: `started_at`(시작을 받은 시각), `submitted_at`(결과를 받은 시각). 브라우저가 보낸 끝난 시각(`ended_at`)은 받지도 기록하지도 않는다. 목록 정렬·표시, Elo 다시 계산 순서, 보관 만료(`started_at` + 1년)는 모두 `started_at` 기준 | 확정(PM R-1~R-7) |
-| 시간 길이 | 밀리초 정수, 이름은 `_ms`로 끝난다(`duration_ms`, `survival_ms`, `best_survival_ms`). 서버는 틱(프레임, 60틱 = 1초) 수로 저장하고 응답 때 `round(틱 × 1000 / 60)`으로 바꾼다. 브라우저가 보낸 시간은 쓰지 않는다. 학습 파일 안의 틱 값(`total_ticks`, `rallies`)은 AI 쪽 이름 그대로 둔다([4절](#버틴-시간-서버-계산)) | 확정(PM, #25) |
+| 시간 길이 | 밀리초 정수, 이름은 `_ms`로 끝난다(`duration_ms`, `survived_ms`, `best_survived_ms`). 서버는 틱(프레임, 60틱 = 1초) 수로 저장하고 응답 때 `round(틱 × 1000 / 60)`으로 바꾼다. 브라우저가 보낸 시간은 쓰지 않는다. 학습 파일 안의 틱 값(`total_ticks`, `rallies`)은 AI 쪽 이름 그대로 둔다([4절](#버틴-시간-서버-계산)) | 확정(PM, #25) |
 | Elo 값 | 서버는 소수로 저장한다(`double precision`). API는 정수로 반올림해 준다(`elo`, `elo_delta` 등). 값이 없으면 `null` | 확정(PM, #25) |
 | 비율 | 0~1 소수(예: `0.583`). 표본이 없으면 `null` | 확정(#25) |
-| 필드 이름 | API 필드, 리플레이 파일 필드, manifest 필드 모두 snake_case(예: `game_id`, `rules_version`, `match_id`, `user_score`, `ai_score`, `rated_match_count`, `user_side`, `best_survival_ms`). 버전 필드 이름은 `rules_version`. DB 칸과 같다. 옛 코드·design.md의 camelCase 이름(`rulesVersion`, `obsSize` 등)은 코드 복원 때 바꾼다([Q9](#10-열린-질문)) | 확정(PM 2026-12-23) |
+| 필드 이름 | API 필드, 리플레이 파일 필드, manifest 필드 모두 snake_case(예: `game_id`, `rules_version`, `match_id`, `user_score`, `ai_score`, `rated_match_count`, `user_side`, `best_survived_ms`). 버전 필드 이름은 `rules_version`. DB 칸과 같다. 옛 코드·design.md의 camelCase 이름(`rulesVersion`, `obsSize` 등)은 코드 복원 때 바꾼다([Q9](#10-열린-질문)) | 확정(PM 2026-12-23) |
 | 코드 값 | `result`: `win` / `loss` / `forfeit`(포기는 유저 패로 센다). `end_reason`(요청): `completed` / `forfeit`. 경기 상태 `status`(내부): `started` / `completed` / `forfeit`. `difficulty`: `easy` / `normal` / `hard` / `champion`. `algorithm`: `dqn`. `kind`: `user` / `ai`. `user_side`: 항상 `left` | 확정(PM, #25·#26 이름 맞춤) |
 | 오류 응답 | `{ "code": "VALIDATION_ERROR", "message": "...", "fields": { "nickname": "TOO_LONG" } }`. `code`는 대문자 스네이크, `fields`는 칸 이름과 사유 코드. 받은 값을 되돌려 주지 않는다(FastAPI 기본 422 응답을 직접 정의해 입력값을 뺀다). 목록은 [9절](#9-api-후보-pm이-openapiyaml에서-확정) | 확정(형식, PM·#25) |
 | 개인정보 | 구글 실명·이메일 원문·프로필 사진은 저장하지 않는다. 구글 계정은 `google_sub`로, 삭제 요청 확인은 `email_hmac`으로만 구분한다. 로그·테스트·문서에는 합성 데이터만 쓴다 | 확정(PM, L-02 실명 비공개) |
@@ -97,7 +97,7 @@
 | `user_id`, `game_id` | UUID, 문자열 | 복합 PK. 유저와 게임 조합마다 1행. 그 게임의 첫 회원 경기를 저장할 때 만든다 | 확정(오너), 생성 시점은 제안 |
 | `elo` | 숫자 | 그 게임의 현재 Elo(소수). 시작값 1000 | 확정(LB-01, 오너, PM: 소수 저장) |
 | `rated_match_count` | 정수 | 그 게임에서 Elo에 반영된 회원 경기 수(포기 포함). 리더보드 5경기 조건에 쓴다 | 확정(5경기), 칸은 제안 |
-| `best_survival_ticks` | 정수 또는 null | 그 게임 회원 경기 중 가장 긴 버틴 시간(프레임). 응답 `best_survival_ms`, 리더보드 동점 2순위 | 확정(오너 결정 추가, PM 동점 규칙) |
+| `best_survived_ticks` | 정수 또는 null | 그 게임 회원 경기 중 가장 긴 버틴 시간(프레임). 응답 `best_survived_ms`, 리더보드 동점 2순위 | 확정(오너 결정 추가, PM 동점 규칙) |
 | `best_record_match_id` | UUID 또는 null | 리더보드 유저 행 `best_record`로 보일 경기. 추천안은 버틴 시간이 가장 긴 경기(그 사람의 최고 기록), [Q1](#10-열린-질문) 오너 확인 대기 | 확정(오너 결정 추가), 기준은 Q1 |
 | `last_rated_at` | 일시 또는 null | 지금 Elo를 만든 마지막 경기의 `started_at`. 리더보드 동점 3순위("먼저 기록한 순") | 확정(PM 동점 규칙), 칸은 제안 |
 | `updated_at` | 일시 | 필수 | 제안 |
@@ -161,7 +161,7 @@
 | `rally_results` | 비트열 또는 null | 랠리 순서별 득점자(유저 1, AI 0). Elo 다시 계산에 쓴다 | 제안 |
 | `point_frames` | 정수 배열 또는 null | 득점한 프레임 번호. V-01 이전·다음 득점 이동에 준다 | 제안(#25 리플레이 응답) |
 | `frames` | 정수 또는 null | 리플레이 전체 프레임 수. 응답 `duration_ms`(R-01 경기 시간) | 제안 |
-| `survival_ticks` | 정수 또는 null | 버틴 시간. 일시정지를 뺀 실제 플레이 틱 수(추천안, [4절](#버틴-시간-서버-계산)). 응답 `record.survival_ms` | 확정(오너 결정 추가), 계산은 [Q2](#10-열린-질문) 오너 확인 |
+| `survived_ticks` | 정수 또는 null | 버틴 시간. 일시정지를 뺀 실제 플레이 틱 수(추천안, [4절](#버틴-시간-서버-계산)). 응답 `record.survived_ms` | 확정(오너 결정 추가), 계산은 [Q2](#10-열린-질문) 오너 확인 |
 | `user_side` | 코드 | 항상 `left`(P1). 경기 응답에 그대로 준다 | 확정(G-01 왼쪽 고정, PM 공개 이름) |
 | `ai_elo_at_match` | 숫자 또는 null | 시작 때 상대 AI의 고정 Elo를 복사. 다시 계산해도 같은 값이 나오게 한다 | 제안 |
 | `user_elo_before`, `user_elo_after` | 숫자 또는 null | 회원 경기의 Elo 변화(소수). 게스트 경기와 Elo 없는 AI 상대 경기는 null. 응답 `elo.before`·`elo.after`·`elo.delta`는 각각 반올림한 정수이고 `delta` = `after − before`(반올림한 값끼리) | 확정(R-01, PM 정수), null 규칙은 [Q5](#10-열린-질문) |
@@ -223,7 +223,7 @@
    - 전제: 서버가 AI 입력을 다시 만들려면 AI의 난수(온도 샘플링 등)가 경기 시드에서 나온 시드 난수여야 하고, 같은 관측에 Python 모델과 TS(브라우저) 모델의 출력이 비트 단위로 같아야 한다. 이 비트 일치 테스트는 2단계 요구사항이다.
    - 전제를 지키지 못하면 AI 입력 대조는 하지 않고, 이상치 감시(AI 득점 비율·랠리 길이·버틴 시간이 같은 상대의 분포에서 크게 벗어난 경기 표시)로 대신한다. 제안.
 4. 시각 검사: `submitted_at − started_at`이 `frames ÷ 60`초보다 2초 넘게 짧으면 거부한다(`REPLAY_REJECTED`, `TOO_FAST`). 실제 시간보다 빨리 만든 리플레이를 막는다.
-5. 점수·승패·랠리 순서·득점 프레임·`frames`·`survival_ticks`를 재시뮬레이션 결과로 정한다. 왼쪽(P1)이 유저다.
+5. 점수·승패·랠리 순서·득점 프레임·`frames`·`survived_ticks`를 재시뮬레이션 결과로 정한다. 왼쪽(P1)이 유저다.
 6. 리플레이 파일을 GCS에 올리고 행을 `completed`/`forfeit`으로 바꾼다. 회원 경기면 그 게임의 `user_game_ratings`(Elo와 집계 칸)를 갱신한다([5절](#5-elo와-전적)).
 
 - 같은 회원·같은 게임의 결과 처리는 `user_game_ratings` 행을 잠그고(`SELECT … FOR UPDATE`, 없으면 만들고 잠금) 순서대로 한다. Elo가 동시에 두 번 갱신되지 않게 한다.
@@ -252,7 +252,7 @@
 
 ### 응답 (R-01)
 
-`{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `record`는 MatchRecord `{ won, survival_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 확정(#25).
+`{ game_id, match_id, result, end_reason, started_at, duration_ms, user_side, record, elo }`. `record`는 MatchRecord `{ won, survived_ms, user_score, ai_score }`, `elo`는 `{ before, after, delta }`(정수, 게스트와 Elo 없는 상대는 `null`). 확정(#25).
 
 ### 기권(포기) 처리
 
@@ -291,7 +291,7 @@
 
 ### 전적 지표 (`GET /games/{game_id}/me/stats`, S-01, H-01 회원 영역)
 
-응답 `{ game_id, elo, elo_delta_last, rated_match_count, wins, losses, forfeits, win_rate, recent10_win_rate, current_streak, best_streak, best_survival_ms }`(#25 모양). MVP 화면은 `volleyball`만 부른다.
+응답 `{ game_id, elo, elo_delta_last, rated_match_count, wins, losses, forfeits, win_rate, recent10_win_rate, current_streak, best_streak, best_survived_ms }`(#25 모양). MVP 화면은 `volleyball`만 부른다.
 
 | 지표 | 정의 | 상태 |
 |---|---|---|
@@ -300,7 +300,7 @@
 | `win_rate` | 그 게임 회원 경기 전체의 유저 승 ÷ 경기 수. 포기는 패. 0경기면 null | 확정 |
 | `recent10_win_rate` | 최근 `min(10, 경기 수)`경기의 승 ÷ 그 경기 수 | 확정(#25) |
 | `current_streak`, `best_streak` | 가장 최근 경기부터 이어진 승 수(포기·패에서 끊김)와 최고 연승 | 확정(#25) |
-| `best_survival_ms` | `user_game_ratings.best_survival_ticks`를 밀리초로. 경기가 없으면 null | 확정(오너 결정 추가), 화면 자리는 PM #21 |
+| `best_survived_ms` | `user_game_ratings.best_survived_ticks`를 밀리초로. 경기가 없으면 null | 확정(오너 결정 추가), 화면 자리는 PM #21 |
 
 - 순서 기준은 `started_at`이고, 결과가 정해진 경기(`completed`, `forfeit`)만 센다. 승률·연승은 조회 때 계산한다(MVP 규모). 느려지면 `user_game_ratings`에 집계 칸을 더한다. 제안.
 
@@ -320,7 +320,7 @@
 5. 성공하면 게스트 쿠키를 지운다. 이후 이 브라우저의 게스트 경기는 새 게스트로 시작한다. 확정(#23).
 6. 이미 같은 회원에 연결된 게스트면 아무것도 바꾸지 않고 `migrated_count: 0`(다시 시도 안전). 다른 회원에 연결돼 있으면 `GUEST_ALREADY_LINKED` 409이고, 서버가 게스트 쿠키 삭제 `Set-Cookie`를 함께 준다(같은 브라우저를 둘이 쓴 경우). 확정(PM, #25의 `migrated_count: 0` 안을 대신함).
 7. 순서: 화면은 보관한 게스트 결과가 있으면 그것을 먼저 결과 저장으로 올린 뒤(게스트 쿠키로 비교) `POST /me/guest-claims`를 부른다. 이전이 끝나면 게스트 쿠키가 지워져 그 뒤에는 보관한 게스트 결과를 올릴 수 없기 때문이다. 제안(Front 필수 3).
-8. 응답: `{ migrated_count, games: [{ game_id, migrated_count, elo, rated_match_count, best_survival_ms }] }`. 확정(#25).
+8. 응답: `{ migrated_count, games: [{ game_id, migrated_count, elo, rated_match_count, best_survived_ms }] }`. 확정(#25).
 
 - L-01·S-02의 "게스트 경기 N판"은 `GET /guests/me`(게스트 쿠키)의 `match_count`(아직 옮기지 않은, 결과가 정해진 게스트 경기 수, 모든 게임 합계)로 준다. 응답은 `{ match_count }`뿐이다(`guest_id`는 내부 값). 경기 목록·리플레이는 게스트에게 주지 않는다. 확정(#23 3절, PM).
 - 게스트 쿠키 없이 부르면 `match_count: 0`으로 답한다(401이 아님. 첫 방문 화면이 오류를 보지 않게). 제안.
@@ -352,7 +352,7 @@
 |---|---|---|
 | 1 | Elo 높은 순(저장된 소수 값으로 비교) | 모든 행 |
 | 2 | Elo가 같으면 유저 행을 먼저, AI 행을 뒤에 둔다 | 유저와 AI 사이 |
-| 3 | 유저끼리: 최고 버틴 시간(`best_survival_ticks`) 긴 순 | 유저 행 |
+| 3 | 유저끼리: 최고 버틴 시간(`best_survived_ticks`) 긴 순 | 유저 행 |
 | 4 | 유저끼리: 먼저 기록한 순(`last_rated_at` 이른 순) | 유저 행 |
 | 5 | AI끼리: 배포 순서(`deployed_at` 이른 순) | AI 행 |
 
@@ -363,7 +363,7 @@
 | 행 | 값 | 상태 |
 |---|---|---|
 | 공통 | `rank`, `kind`(`user`/`ai`), `elo`(정수), `is_me` | 확정(LB-01 열) |
-| 유저 행 | `user: { nickname, rated_match_count, win_rate, best_record }`. `best_record`는 `{ opponent, won, survival_ms, user_score, ai_score, started_at }`이고 `best_record_match_id` 경기에서 만든다 | 확정(경기 수·승률, 오너 결정 추가), 고르는 기준은 [Q1](#10-열린-질문) |
+| 유저 행 | `user: { nickname, rated_match_count, win_rate, best_record }`. `best_record`는 `{ opponent, won, survived_ms, user_score, ai_score, started_at }`이고 `best_record_match_id` 경기에서 만든다 | 확정(경기 수·승률, 오너 결정 추가), 고르는 기준은 [Q1](#10-열린-질문) |
 | AI 행 | `ai: { opponent_id, name, difficulty, algorithm, user_win_rate, deployed_at }` | 확정(LB-01, #25) |
 | 내 순위 (`GET /games/{game_id}/leaderboard/me`) | `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `rank`는 5경기 미만이면 null, `required_matches`는 5. `above`는 바로 위 행 `{ kind, opponent_id, name, elo, elo_gap }`(유저면 `opponent_id` null) | 확정(LB-01 내 순위 카드, #25) |
 
@@ -558,11 +558,11 @@
 | # | 규칙 | 이 문서 |
 |---|---|---|
 | D1 | 경기별 우승 여부 저장 | 2절 matches `result`, 응답 `record.won` |
-| D2 | 경기별 버틴 시간 저장 | 2절 matches `survival_ticks`, 응답 `record.survival_ms` |
+| D2 | 경기별 버틴 시간 저장 | 2절 matches `survived_ticks`, 응답 `record.survived_ms` |
 | D3 | 버틴 시간을 서버 검증 관점으로 계산, 일부러 끄는 플레이가 유리하지 않게 | 4절 버틴 시간·기한이 지난 경기, Q2·Q3 |
 | D4 | 리더보드에 최고 버틴 시간·우승 여부 표시 | 2절 user_game_ratings, 6절 보일 값(`best_record`)·순서, Q1 |
 | D5 | 결과(R-01)에 같은 값 | 4절 응답 `record` |
-| D6 | 전적(S-01)에 같은 값 | 5절 전적 지표 `best_survival_ms`, 경기 목록 `record` |
+| D6 | 전적(S-01)에 같은 값 | 5절 전적 지표 `best_survived_ms`, 경기 목록 `record` |
 | D7 | 게임 등록표 `games`(game_id, 이름, 규칙 버전), 등록 게임은 `volleyball` 하나 | 2절 games |
 | D8 | 경기·리플레이·유저 Elo·리더보드에 `game_id`, 게임별 Elo·리더보드(조합마다 시작 1000) | 2절 matches·user_game_ratings·ai_models, 5절 Elo, 6절 표 |
 | D9 | 리플레이에 `game_id`와 규칙 버전 저장(형식은 AI #17) | 2절 matches, 7절 수집 |
