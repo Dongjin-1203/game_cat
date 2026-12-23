@@ -11,7 +11,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "golden": "node scripts/gen-golden.ts"
+    "golden": "node scripts/gen-golden.ts",
+    "model-parity": "node scripts/gen-model-parity.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

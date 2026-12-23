@@ -16,6 +16,7 @@ from .core import (
     to_array,
     winner,
 )
+from .model import Model, ModelAgent, ModelError, ScoreNetwork, choose_action, load_model
 from .observe import NUM_ACTIONS, OBS_SIZE, action_to_input, mirror_input, observe
 from .replay import (
     GAME_ID,
@@ -26,7 +27,14 @@ from .replay import (
     pack_inputs,
     run_replay,
 )
-from .verify import MAX_REPLAY_FRAMES, Rally, ReplayRejected, ReplaySummary, verify_replay
+from .verify import (
+    MAX_REPLAY_FRAMES,
+    Rally,
+    ReplayRejected,
+    ReplaySummary,
+    verify_ai_inputs,
+    verify_replay,
+)
 
 __all__ = [
     "BOT_STRONG",
@@ -38,12 +46,17 @@ __all__ = [
     "REPLAY_VERSION",
     "Ball",
     "GameState",
+    "Model",
+    "ModelAgent",
+    "ModelError",
     "Player",
     "Rally",
     "ReplayRejected",
     "ReplaySummary",
+    "ScoreNetwork",
     "action_to_input",
     "bot_input",
+    "choose_action",
     "constants",
     "decode_inputs",
     "div",
@@ -51,6 +64,7 @@ __all__ = [
     "hash_state",
     "init",
     "is_terminal",
+    "load_model",
     "make_replay",
     "mirror_input",
     "observe",
@@ -62,6 +76,7 @@ __all__ = [
     "step",
     "step_ball_free",
     "to_array",
+    "verify_ai_inputs",
     "verify_replay",
     "winner",
 ]

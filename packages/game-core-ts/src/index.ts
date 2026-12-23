@@ -13,3 +13,4 @@ export {
   type Replay,
   type ReplayResult,
 } from "./replay.ts";
+export { ScoreNetwork, ModelAgent, chooseAction, type ModelAgentOptions } from "./model.ts";
