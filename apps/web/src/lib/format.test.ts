@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDateTime, formatDelta, formatDuration, formatRate, isTimeLimitForfeit, outcomeBadge } from "./format";
+import { formatDateTime, formatDelta, formatDuration, formatDurationKo, formatRate, isTimeLimitForfeit, outcomeBadge } from "./format";
 
 describe("표시 형식", () => {
   it("UTC 시각을 한국 시간으로 보인다", () => {
@@ -11,6 +11,16 @@ describe("표시 형식", () => {
     expect(formatDuration(180200)).toBe("3:00");
     expect(formatDuration(1800000)).toBe("30:00");
     expect(formatDuration(null)).toBe("—");
+  });
+
+  it("내 순위 카드의 버틴 시간은 \"3분 12초\" 형식", () => {
+    expect(formatDurationKo(192000)).toBe("3분 12초");
+    expect(formatDurationKo(241800)).toBe("4분 01초");
+    expect(formatDurationKo(0)).toBe("0분 00초");
+    expect(formatDurationKo(999)).toBe("0분 00초");
+    expect(formatDurationKo(3599999)).toBe("59분 59초");
+    expect(formatDurationKo(3600000)).toBe("1시간 00분 00초");
+    expect(formatDurationKo(null)).toBe("—");
     expect(formatRate(0.583)).toBe("58%");
     expect(formatRate(null)).toBe("—");
     expect(formatDelta(16)).toBe("+16");

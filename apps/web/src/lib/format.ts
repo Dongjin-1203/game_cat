@@ -39,6 +39,16 @@ export function formatDuration(ms: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** 길이(ms)를 "3분 12초"로(Figma LB-01 내 순위 카드). 초는 두 자리, 1시간 이상이면 "1시간 02분 05초". 값이 없으면 "—". */
+export function formatDurationKo(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "—";
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const ss = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}시간 ${String(m).padStart(2, "0")}분 ${ss}초` : `${m}분 ${ss}초`;
+}
+
 /** 0~1 비율을 "58%"로. 값이 없으면 "—". */
 export function formatRate(rate: number | null | undefined): string {
   if (rate === null || rate === undefined) return "—";

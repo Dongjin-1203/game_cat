@@ -19,7 +19,7 @@ import {
 import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
 import { Button } from "@/components/ui/button";
 import type { LeaderboardFilter, LeaderboardMe, LeaderboardRow, MyStats } from "@/lib/api/types";
-import { formatDate, formatDuration, formatRate } from "@/lib/format";
+import { formatDate, formatDuration, formatDurationKo, formatRate } from "@/lib/format";
 import { useApiQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
 
@@ -129,8 +129,9 @@ function MyRankCard({
   canPlay: boolean;
 }) {
   // 최고 버틴 시간은 leaderboard/me에 없어서 me/stats 값을 쓴다(completed 경기만으로 서버가 구한 값).
+  // 표기는 Figma대로 "3분 12초"(순위표 칸은 m:ss).
   const record = [
-    stats && `최고 버틴 시간 ${formatDuration(stats.best_survived_ms)}`,
+    stats && `최고 버틴 시간 ${formatDurationKo(stats.best_survived_ms)}`,
     `AI 이김 ${card.has_won_vs_ai ? "있음" : "아직 없음"}`,
   ].filter(Boolean);
   const panelClass = "flex-row items-center gap-3 px-5 py-4 text-body-2 max-md:flex-wrap max-md:px-4 max-md:py-3";
