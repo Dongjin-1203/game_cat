@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Query, Request
+from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -40,7 +41,8 @@ router = APIRouter(tags=["leaderboard"])
 
 GameIdPath = Annotated[str, Path(pattern=GAME_ID_PATTERN, description="게임 ID")]
 Limit = Annotated[int, Query(ge=1, le=100, description="한 페이지 개수")]
-Cursor = Annotated[str | None, Query(description="앞 응답의 next_cursor")]
+# 선택 쿼리이고 null 값은 없다(빠지면 첫 페이지)
+Cursor = Annotated[str | SkipJsonSchema[None], Query(description="앞 응답의 next_cursor")]
 REQUIRED_MATCHES = 5
 
 

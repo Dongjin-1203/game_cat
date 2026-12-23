@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
 MAX_REPLAY_FRAMES = 108_000
@@ -32,10 +33,41 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+ErrorCode = Literal[
+    "VALIDATION_ERROR",
+    "UNAUTHORIZED",
+    "NOT_FOUND",
+    "RATE_LIMITED",
+    "INTERNAL_ERROR",
+    "INVALID_CREDENTIALS",
+    "NICKNAME_TAKEN",
+    "NICKNAME_ALREADY_SET",
+    "GUEST_ALREADY_LINKED",
+    "GUEST_MIGRATION_EXPIRED",
+    "MATCH_OWNER_MISMATCH",
+    "MATCH_ALREADY_RECORDED",
+    "RULES_OUTDATED",
+    "REPLAY_REJECTED",
+]
+FieldReason = Literal[
+    "REQUIRED",
+    "TOO_SHORT",
+    "TOO_LONG",
+    "INVALID_FORMAT",
+    "TOO_LARGE",
+    "UNKNOWN",
+    "NOT_ALLOWED",
+    "RESERVED",
+    "MISMATCH",
+    "UNSUPPORTED_VERSION",
+]
+
+
 class Error(BaseModel):
-    code: str
+    code: ErrorCode
     message: str
-    fields: dict[str, str] | None = None
+    # 선택 칸이고 null은 보내지 않는다(없으면 본문에서 뺀다, errors.error_body)
+    fields: dict[str, FieldReason] | SkipJsonSchema[None] = None
 
 
 # --- 인증·회원 ---

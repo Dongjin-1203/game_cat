@@ -103,6 +103,18 @@ def test_me_requires_session(client):
     assert response.json() == {"code": "UNAUTHORIZED", "message": "login required"}
 
 
+def test_errors_without_fields_omit_the_key(client):
+    # fields는 선택 칸이고 null로 보내지 않는다(openapi.yaml Error)
+    responses = [
+        client.get(f"{BASE}/me"),
+        client.post(f"{BASE}/auth/google", json={"id_token": "nope"}),
+        client.get(f"{BASE}/games/no-such-game/leaderboard"),
+    ]
+    for response in responses:
+        assert response.status_code in (401, 404)
+        assert set(response.json()) == {"code", "message"}
+
+
 def _nickname(client, value):
     return client.put(f"{BASE}/me/nickname", json={"nickname": value})
 
