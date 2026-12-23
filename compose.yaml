@@ -30,6 +30,9 @@ services:
   api:
     build:
       context: ./apps/api
+      # 리플레이 재시뮬레이션에 쓰는 Python 게임 코어
+      additional_contexts:
+        core: ./game_core_py
       target: dev
     environment:
       DATABASE_URL: postgresql://game_cat:${POSTGRES_PASSWORD}@db:5432/game_cat
@@ -99,6 +102,8 @@ services:
     profiles: [test]
     build:
       context: ./apps/api
+      additional_contexts:
+        core: ./game_core_py
       target: dev
     environment:
       # 개발용 DATABASE_URL과 .env의 비밀값은 일부러 넘기지 않는다.
