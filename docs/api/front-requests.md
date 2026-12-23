@@ -97,7 +97,7 @@
 {
   "code": "VALIDATION_ERROR",
   "message": "nickname must be 2-12 characters",
-  "fields": { "nickname": "INVALID_FORMAT" }
+  "fields": { "nickname": "TOO_LONG" }
 }
 ```
 
@@ -124,16 +124,17 @@
 | 사유 코드 | 필드 | 뜻 | 화면 문구·처리 |
 |---|---|---|---|
 | `REQUIRED` | 필수 칸 | 비어 있음 | L-02 "2~12자, 한글·영문·숫자만 쓸 수 있어요" / 그 밖은 저장 실패 |
-| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, `end_reason`, `result`(전적 쿼리), `filter`(리더보드 쿼리), 본문의 `replay.game_id`, 경로 변수(`game_id`, `match_id`) | 형식·길이·허용 문자·코드 값이 틀림(코드 값 오류도 이 코드, 따로 `INVALID_VALUE`를 두지 않는다. #16도 같음). 닉네임은 길이(2자 미만, 12자 초과)와 문자 오류를 모두 이 코드 하나로 준다(화면 문구가 하나) | L-02 같은 문구 / 저장 실패·불러오기 실패 |
+| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, `end_reason`, `result`(전적 쿼리), `filter`(리더보드 쿼리), 본문의 `replay.game_id`, 경로 변수(`game_id`, `match_id`) | 형식·길이·허용 문자·코드 값이 틀림(코드 값 오류도 이 코드, 따로 `INVALID_VALUE`를 두지 않는다. #16도 같음). 닉네임은 허용 문자 밖(공백·기호·자모)만 이 코드다. 길이는 `TOO_SHORT`·`TOO_LONG`, 예약어는 `RESERVED`(PM 결정) | L-02 같은 문구 / 저장 실패·불러오기 실패 |
 | `RESERVED` | `nickname` | 예약어 닉네임(운영·시스템용으로 막아 둔 이름. 목록은 Back이 관리)(PM 결정 2026-12-23) | L-02 "쓸 수 없는 닉네임이에요"(안, 문구는 명세 #21) |
-| `TOO_LONG` | `replay` | 리플레이 프레임 수 상한(#16: 108,000프레임, 30분) 초과 | 저장 실패(다시 시도 없이) |
+| `TOO_SHORT` | `nickname` | 2자 미만(PM 결정, #16 bd516b8과 같음) | L-02 "2~12자, 한글·영문·숫자만 쓸 수 있어요" |
+| `TOO_LONG` | `nickname`, `replay.inputs` | 닉네임 12자 초과 / 리플레이 프레임 108,000개(60fps로 30분) 초과(#16 bd516b8과 같음) | L-02 같은 문구 / 저장 실패(다시 시도 없이) |
 | `TOO_LARGE` | `limit` | 수치 상한 초과: `limit` 101 이상이면 `422`, `fields.limit: TOO_LARGE`(PM 결정) | 불러오기 실패 |
 | `UNKNOWN` | `opponent_id`(경기 시작 본문), 본문의 `replay.game_id` | 형식은 맞지만 모르는 값: 배포에 없거나 다른 게임의 상대, 등록되지 않은 게임 | 경기 시작: 상대 목록을 다시 불러오고 G-01 시작 실패 / 결과 저장: 저장 실패(다시 시도 없이) |
 | `NOT_ALLOWED` | `end_reason` | 게스트 경기의 `forfeit`(게스트 포기는 기록하지 않음, [Q7](#q7-게스트가-중간에-그만둔-경기를-올리나)) | 화면은 보내지 않는다. 오면 보관 결과를 지운다 |
 | `MISMATCH` | `replay`(`REPLAY_REJECTED`) | 리플레이의 게임·시드·규칙 버전이 경기 시작 때 서버가 기록한 값과 다름(본문 `replay.game_id`가 경로와 다른 경우 포함), 재시뮬레이션 점수·끝난 이유·AI 입력이 맞지 않음, 서버 시각 검사 실패(시작부터 제출까지 걸린 시간이 리플레이 길이보다 짧음). 불일치 사유는 이 하나다(AI 입력 불일치와 시각 검사 실패를 따로 나누지 않고, 어느 쪽인지는 서버 로그에만 남긴다, PM 확정·#16 6257084) | `REPLAY_REJECTED`와 같이 처리 |
 | `UNSUPPORTED_VERSION` | `replay`(`REPLAY_REJECTED`) | 리플레이 형식 버전(`replay.version`)을 서버가 받지 않음. 규칙 버전 불일치는 `RULES_OUTDATED` | 보관 결과를 지우고 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
 
-`REPLAY_REJECTED` 처리(PM 결정): 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. 사유는 `UNSUPPORTED_VERSION`과 `MISMATCH` 둘뿐이다. `UNSUPPORTED_VERSION`만 새로 고침 안내("새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침")를 따로 보인다. `MISMATCH`는 어떤 불일치든 하나로 처리해 R-01에 "기록을 저장하지 못했어요"만 보인다. `RULES_OUTDATED`도 보관 결과를 지우고 다시 시도를 숨기며 새로 고침 안내를 보인다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
+`REPLAY_REJECTED` 처리(PM 결정): 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. 사유는 `UNSUPPORTED_VERSION`과 `MISMATCH` 둘뿐이다. `UNSUPPORTED_VERSION`만 새로 고침 안내("새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침")를 따로 보인다. `MISMATCH`는 어떤 불일치든 하나로 처리해 R-01에 "기록을 저장하지 못했어요"만 보인다. `RULES_OUTDATED`도 보관 결과를 지우고 다시 시도를 숨기며 새로 고침 안내를 보인다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay.inputs: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
 
 - 빈 본문: 변경 요청에 바꿀 필드가 하나도 없으면 `422 VALIDATION_ERROR`(빈 PATCH도 같다). 이 문서에는 PATCH가 없고, `PUT /me/nickname`의 빈 본문은 `fields.nickname: REQUIRED`다.
 
@@ -210,7 +211,7 @@
 | L01-5 | 첫 로그인(닉네임 없음) → L-02, 아니면 원래 화면 | L01-2 응답의 `user.nickname`(`null`이면 L-02) | - | - |
 | L01-6 | "취소" → 원래 화면(만료로 연 창이면 결과는 계속 보관) | 없음 | - | - |
 | L01-7 | 약관·리플레이 안내 문구, 처리방침 링크 | 없음(정적) | - | - |
-| L02-1 | "시작하기": 닉네임 정하기 | `PUT /me/nickname` | 회원 | 처리 중, `VALIDATION_ERROR`(fields `nickname`: `REQUIRED`·`INVALID_FORMAT`·`RESERVED`), `NICKNAME_TAKEN`, `NICKNAME_ALREADY_SET`, 로그인 만료, 저장 실패 |
+| L02-1 | "시작하기": 닉네임 정하기 | `PUT /me/nickname` | 회원 | 처리 중, `VALIDATION_ERROR`(fields `nickname`: `REQUIRED`·`TOO_SHORT`·`TOO_LONG`·`INVALID_FORMAT`·`RESERVED`), `NICKNAME_TAKEN`, `NICKNAME_ALREADY_SET`, 로그인 만료, 저장 실패 |
 | L02-2 | 입력 중 형식 확인(2~12자, 한글·영문·숫자) | 없음(화면에서 같은 규칙으로 먼저 확인, 최종 판정은 서버) | - | - |
 | L02-3 | 닉네임 없이 창을 닫거나 새로 고침 → 다음 접속 때 L-02 다시 | APP-1 응답의 `nickname: null` | 회원 | - |
 
@@ -399,7 +400,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - 서버 검사([Q12](#q12-닉네임-규칙-세부) 결정됨): 2~12자, 완성형 한글(가~힣)·영문·숫자만(`^[가-힣A-Za-z0-9]{2,12}$`). 중복 판정은 영문 대소문자를 구분하지 않는다([Q12](#q12-닉네임-규칙-세부)).
 - 응답 `200`: `GET /me`와 같은 본문.
 - 예약어 닉네임은 `422 VALIDATION_ERROR`, `fields.nickname: RESERVED`(PM 결정). 화면은 입력 중 확인(L02-2)에서 예약어를 검사하지 않고 서버 판정을 따른다.
-- 실패: `422 VALIDATION_ERROR`(fields `nickname`: `REQUIRED`·`INVALID_FORMAT`·`RESERVED`), `409 NICKNAME_TAKEN`, `409 NICKNAME_ALREADY_SET`, `401 UNAUTHORIZED`.
+- 실패: `422 VALIDATION_ERROR`(fields `nickname`: 빈 값 `REQUIRED`, 2자 미만 `TOO_SHORT`, 12자 초과 `TOO_LONG`, 허용 문자 밖 `INVALID_FORMAT`, 예약어 `RESERVED`), `409 NICKNAME_TAKEN`, `409 NICKNAME_ALREADY_SET`, `401 UNAUTHORIZED`.
 
 #### `GET /games/{game_id}/me/stats` (H01-5, S01-1, S02-3)
 
@@ -564,7 +565,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - 서버 검사(#16 4절): 시드·규칙 버전이 시작 때 기록과 같은지, 재시뮬레이션 결과가 `end_reason`과 맞는지(`completed`는 한쪽 15점, `forfeit`은 15점 전), 업로드가 리플레이 길이보다 너무 빠르지 않은지(서버 시각 검사). 어긋나면 `422 REPLAY_REJECTED`, `fields.replay: MISMATCH`(1절). 리플레이 형식 버전만 `UNSUPPORTED_VERSION`이다.
 - 게스트 경기는 `completed`만 올린다. `forfeit`이면 `422 VALIDATION_ERROR`(`fields.end_reason: NOT_ALLOWED`).
 - 버틴 시간은 화면이 보내지 않는다. 서버가 리플레이로 계산한다(계산 방식은 Back·AI 안을 오너가 확정). 일시정지 동안은 리플레이 프레임이 진행되지 않는다. 일시정지 시간이나 포기 시각을 따로 세야 하는 계산 방식으로 정해지면 요청 필드를 추가한다.
-- 프레임 수 상한은 #16의 108,000프레임(30분)이다. 넘으면 `422 VALIDATION_ERROR`(`fields.replay: TOO_LONG`).
+- 프레임 수 상한은 #16의 108,000프레임(30분)이다. 넘으면 `422 VALIDATION_ERROR`(`fields.replay.inputs: TOO_LONG`, #16 bd516b8과 같음).
 - 주인 판정은 경기 행의 주인 종류로 한다(1절 인증). 회원 경기를 세션 없이 올리면 `401`, 다른 회원이면 `409 MATCH_OWNER_MISMATCH`.
 
 응답 `200`(회원):
