@@ -18,7 +18,7 @@
 | design.md:46 | "MLP 18→256→256→9"는 지금 배포 모델과 다르다. 실제는 **20→256→256→9**(관측 20개). 수정은 별도 제안(9장) |
 | 난이도 | 4단계, 배포 때 잰 고정 Elo(지금 규칙 버전 2 모델): 아기 고양이 919, 훈련생 1085, 베테랑 1258, 챔피언 1746. 배지는 DQN, PPO는 자리만 둔다. 물리 값을 바꾸면(8-5) 다시 학습하고 다시 잰다 |
 | 리플레이 | 경기 하나에 파일 하나, 틱마다 입력 1바이트. 사용자 식별자 없음. 1년 보관(결정). 합성 경기 기준 약 15KB(gzip 약 3KB) |
-| 게임별 구분 | 유저 Elo, AI 모델·난이도·고정 Elo, 리플레이, 리더보드는 `gameId`(지금 `volleyball`)마다 따로다. 학습 환경은 Gymnasium 규약을 전제로 하고, 백업 환경은 이미 그 규약을 지킨다(4-4) |
+| 게임별 구분 | 유저 Elo, AI 모델·난이도·고정 Elo, 리플레이, 리더보드는 `game_id`(지금 `volleyball`)마다 따로다. 학습 환경은 Gymnasium 규약을 전제로 하고, 백업 환경은 이미 그 규약을 지킨다(4-4) |
 | 백업 코드 | 골든 테스트 TS 25개, Python 15개 모두 통과. 학습 파이프라인 테스트 262개도 통과. 골든 재생성 결과도 저장된 픽스처와 같다. 코드는 2단계 첫 PR에서 올린다. 2단계에서 물리 값 4개를 바꾸고 DQN을 로컬에서 다시 학습한다(8-5, 결정) |
 
 ## 2. 유저 Elo (확정)
@@ -42,7 +42,7 @@ R_U'   = R_U + ΔR
 
 - AI의 Elo는 바뀌지 않는다(결정). AI는 이 식의 기준점이다.
 - 이 척도는 AI 내부 Elo(4장)와 같다. AI Elo도 규칙 봇 앵커 상대 랠리 단위 400 척도로 쟀기 때문에 유저 Elo와 바로 비교된다.
-- 유저 Elo는 게임별이다(결정). `(유저, gameId)`마다 따로 1000에서 시작하고, 그 게임의 AI하고 둔 경기로만 갱신한다. 게임이 다르면 앵커와 척도가 달라 Elo끼리 비교하지 않는다. 지금은 `volleyball` 하나다.
+- 유저 Elo는 게임별이다(결정). `(유저, game_id)`마다 따로 1000에서 시작하고, 그 게임의 AI하고 둔 경기로만 갱신한다. 게임이 다르면 앵커와 척도가 달라 Elo끼리 비교하지 않는다. 지금은 `volleyball` 하나다.
 
 ### 2-2. K값
 
@@ -108,7 +108,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 |---|---|
 | 경기 시작 기록 | 회원 경기는 시작할 때 서버에 "시작"을 남긴다. 결과가 오지 않은 시작 기록을 "열린 경기"라 한다 |
 | 열린 경기는 하나 | 회원은 열린 경기가 있으면 새 경기를 시작하기 전에 그 결과를 먼저 보낸다 |
-| 중간 저장 | 브라우저는 랠리가 끝날 때마다 지금까지의 리플레이를 이 브라우저에 저장한다. 페이지를 떠날 때(`pagehide`) 그 리플레이를 `endReason: "abandoned"`로 보내 본다 |
+| 중간 저장 | 브라우저는 랠리가 끝날 때마다 지금까지의 리플레이를 이 브라우저에 저장한다. 페이지를 떠날 때(`pagehide`) 그 리플레이를 `end_reason: "abandoned"`로 보내 본다 |
 | 끊긴 경기 처리 | `abandoned`는 포기와 같게 센다(남은 랠리는 AI 득점). 리플레이가 전혀 없으면 0:0에서 포기한 것으로 보고 15랠리를 모두 AI 득점으로 센다 |
 | 마감 | 열린 경기는 새 경기를 시작할 때, 또는 시작 후 7일(제안 값)이 지나면 위 규칙으로 닫는다. 닫힌 뒤 도착한 리플레이는 Elo에 쓰지 않는다(학습용 보관은 한다) |
 
@@ -119,12 +119,12 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 화면 명세(`docs/screens/README.md` 공통 상태, `R-01.md`)는 경기 중 로그인이 만료되면 결과를 브라우저에 두고 다시 로그인할 때 저장하게 한다. 그 결과의 Elo 적용 규칙:
 
 1. **서버가 받은 순서대로, 받은 때의 유저 Elo에 적용한다.** 이미 반영된 다른 경기의 Elo를 다시 계산하지 않는다. 유저가 R-01과 S-01에서 이미 본 숫자가 나중에 바뀌지 않게 하기 위해서다.
-2. 한 번에 여러 경기가 도착하면(늦게 저장된 회원 경기, 게스트 기록 이전) 브라우저가 매긴 경기 순번 `localSeq` 순서로 적용한다. 브라우저 시계는 믿지 않는다.
-3. 같은 경기가 두 번 와도 한 번만 적용한다. 브라우저가 경기마다 만든 임의 값 `clientMatchId`로 구분하고, 두 번째 요청에는 처음 결과를 그대로 돌려준다.
+2. 한 번에 여러 경기가 도착하면(늦게 저장된 회원 경기, 게스트 기록 이전) 브라우저가 매긴 경기 순번 `local_seq` 순서로 적용한다. 브라우저 시계는 믿지 않는다.
+3. 같은 경기가 두 번 와도 한 번만 적용한다. 브라우저가 경기마다 만든 임의 값 `client_match_id`로 구분하고, 두 번째 요청에는 처음 결과를 그대로 돌려준다.
 4. `R_AI`는 도착할 때의 manifest 값이 아니라 그 경기에 쓴 모델 버전의 배포 Elo다(2-1).
 5. 2-5의 "열린 경기는 하나" 규칙 때문에 회원 경기는 도착 순서가 곧 경기 순서다. 그래서 1번 규칙으로도 경기 순서가 뒤바뀌지 않는다.
 6. 열린 경기 마감(7일) 뒤에 도착한 결과는 Elo에 쓰지 않는다(2-5).
-7. 게스트 기록 이전: 처음 로그인하는 계정이면 1000에서 시작해 게스트 경기를 `localSeq` 순서로 적용한다. 이미 Elo가 있는 계정이면 지금 Elo에 이어서 적용한다. 이전된 경기의 K도 2-2 표를 따른다.
+7. 게스트 기록 이전: 처음 로그인하는 계정이면 1000에서 시작해 게스트 경기를 `local_seq` 순서로 적용한다. 이미 Elo가 있는 계정이면 지금 Elo에 이어서 적용한다. 이전된 경기의 K도 2-2 표를 따른다.
 
 ### 2-7. 유저 승률
 
@@ -137,19 +137,19 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 항목 | 제안 | 이유 |
 |---|---|---|
 | 단위 | 게임 틱(코어 `step` 1번 = 1/60초). 화면에는 `분:초`(초는 버림) | 브라우저 시계는 믿을 수 없다. 틱은 리플레이로 서버가 다시 셀 수 있다 |
-| 세는 구간 | 랠리 진행 중 틱(`PHASE_PLAYING`). 랠리 하나 = 서브 뒤 첫 진행 틱 `serveTick`부터 득점 틱 `endTick`까지 | "실제로 공을 주고받은 시간"만 센다 |
+| 세는 구간 | 랠리 진행 중 틱(`PHASE_PLAYING`). 랠리 하나 = 서브 뒤 첫 진행 틱 `serve_tick`부터 득점 틱 `end_tick`까지 | "실제로 공을 주고받은 시간"만 센다 |
 | 득점 뒤 대기(서브 대기) | 뺀다. 득점마다 60틱(1초)으로 고정된 대기다(`POINT_PAUSE_FRAMES`) | 실력과 무관하다 |
 | 일시정지(G-02, Esc) | 뺀다. 일시정지 중에는 게임이 진행되지 않아 틱이 없다 | 오래 멈춰도 늘지 않는다 |
 | 탭 이탈·창 포커스 잃음 | 뺀다. 자동 일시정지(`docs/screens/G-01.md`)라 틱이 없다 | 같은 이유 |
 | 랠리 하나의 상한 | 3,600틱(60초)까지만 센다(제안 값) | 공을 끝없이 주고받는 고리로 시간을 늘리지 못하게 한다. 규칙 봇끼리(약한 봇 대 강한 봇) 40경기의 랠리 길이는 중앙값 448틱, 95%가 1,363틱 이하, 최대 2,474틱이었다. 사람 기록이 쌓이면 다시 정한다 |
-| 경기 상한 | 진행 틱 108,000(30분, 제안 값)에 이르면 경기를 끝낸다(`endReason: "tick_limit"`) | 리플레이 크기와 검증 시간을 묶는다. 강한 봇끼리는 4만 틱 안에 15점이 나지 않을 만큼 랠리가 길어질 수 있다 |
+| 경기 상한 | 진행 틱 108,000(30분, 제안 값)에 이르면 경기를 끝낸다(`end_reason: "tick_limit"`) | 리플레이 크기와 검증 시간을 묶는다. 강한 봇끼리는 4만 틱 안에 15점이 나지 않을 만큼 랠리가 길어질 수 있다 |
 | 버틴 시간 | 패배 경기의 `min(랠리 진행 틱, 3600)` 합 | "AI가 15점을 낼 때까지 버틴 시간" |
 | 경기 시간 | 모든 경기의 같은 합. 승리 경기는 버틴 시간 대신 이 값을 보여 준다 | R-01의 "경기 시간"과 같은 값으로 쓸 수 있다 |
 | 우승 여부 | 15점을 먼저 냈으면 승리. 포기·`abandoned`·`tick_limit`는 승리가 아니다 | |
 
 ### 3-2. 종료 사유별 처리
 
-| `endReason` | 언제 | Elo | 전적 결과 | 버틴 시간 |
+| `end_reason` | 언제 | Elo | 전적 결과 | 버틴 시간 |
 |---|---|---|---|---|
 | `complete` | 한쪽이 15점 | 2-1 식 | 승 또는 패 | 패배면 기록 |
 | `forfeit` | G-02 "경기 포기하고 홈으로", "처음부터 다시"(회원) | 남은 랠리를 AI 득점으로 | 포기(패로 셈) | 포기까지 센 값. 리더보드 최장 기록에는 넣지 않음(제안) |
@@ -204,7 +204,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 - 근거: `docs/design.md` 4-2(목표와 보정 결과, 2026-12-17 재측정), `docs/devlog/2026-12-12_m2-dqn-volley-cat.md`(체크포인트), 백업 `apps/web/public/models/manifest.json`. 모두 관측 20개, RULES_VERSION 2, frame-skip 4.
 - 실제 가중치 파일은 둘이다. 아기 고양이와 챔피언이 같은 파일(SHA-256 앞자리 `2fb3df9d`), 훈련생과 베테랑이 같은 파일(`8bce4aa7`)이고 손잡이만 다르다.
-- 위 표는 지금 규칙(버전 2) 모델의 값이다. 2단계에서 물리 값 4개를 바꾸므로(8-5, 결정) 규칙 버전을 올리고, DQN을 다시 학습해 같은 방법으로 4단계를 다시 보정하고 Elo를 다시 잰다. 체크포인트 선택, 지연, 온도는 그때 다시 정해지고, 목표 Elo(950/1100/1250, 챔피언은 최고 모델)와 4단계 틀은 그대로 둔다. 웹은 manifest의 `rulesVersion`으로 옛 모델을 자동으로 거른다(5장).
+- 위 표는 지금 규칙(버전 2) 모델의 값이다. 2단계에서 물리 값 4개를 바꾸므로(8-5, 결정) 규칙 버전을 올리고, DQN을 다시 학습해 같은 방법으로 4단계를 다시 보정하고 Elo를 다시 잰다. 체크포인트 선택, 지연, 온도는 그때 다시 정해지고, 목표 Elo(950/1100/1250, 챔피언은 최고 모델)와 4단계 틀은 그대로 둔다. 웹은 manifest의 `rules_version`으로 옛 모델을 자동으로 거른다(5장).
 
 ### 4-3. 모델 표기
 
@@ -214,10 +214,10 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 ### 4-4. 게임별 구분과 학습 환경 규약
 
-- AI 모델, 난이도 4단계, 고정 Elo, 앵커 봇은 게임별이다(결정). 모델은 `(gameId, modelId)`로 구분한다. 예: `volleyball` / `volley-hard`. manifest 항목과 리플레이 `opponent`에 `gameId`를 넣는다. MLflow 등록 모델 이름도 게임별로 둔다(지금 `volley-agent`가 `volleyball` 것이다).
+- AI 모델, 난이도 4단계, 고정 Elo, 앵커 봇은 게임별이다(결정). 모델은 `(game_id, model_id)`로 구분한다. 예: `volleyball` / `volley-hard`. manifest 항목과 리플레이 `opponent`에 `game_id`를 넣는다. MLflow 등록 모델 이름도 게임별로 둔다(지금 `volley-agent`가 `volleyball` 것이다).
 - 난이도 이름(쉬움·보통·어려움·최강)과 4단계 틀은 게임마다 같게 쓰고, 목표 Elo와 모델은 게임마다 따로 보정한다. 위 4-2 표는 `volleyball` 것이다.
 - 학습 환경 공용 규약: Gymnasium `Env`(`reset(seed=..., options=...) → (obs, info)`, `step(action) → (obs, reward, terminated, truncated, info)`, `observation_space`, `action_space`). 게임마다 이 규약을 지키는 환경을 하나씩 두고, 학습·평가·보정 코드는 이 규약에만 기대게 한다.
-- 백업 환경과의 차이: `ml/src/volley_ml/env.py: VolleyEnv`는 `gym.Env`를 상속하고 `Box(20,) float32` 관측, `Discrete(9)` 행동, 위 `reset`/`step` 형식을 지키며 `gymnasium.utils.env_checker.check_env` 테스트(`ml/tests/test_env.py`)를 통과한다. 다만 게임 코어(`volley_core`)를 직접 불러 쓰고 `gameId`나 `gym.register` 등록이 없어, 두 번째 게임을 붙일 때는 환경 이름 등록과 보정·내보내기 코드의 배구 전용 가정(관측 20, 행동 9, 규칙 봇 앵커)을 게임별 설정으로 빼야 한다. 이번 이슈에서는 코드를 고치지 않는다.
+- 백업 환경과의 차이: `ml/src/volley_ml/env.py: VolleyEnv`는 `gym.Env`를 상속하고 `Box(20,) float32` 관측, `Discrete(9)` 행동, 위 `reset`/`step` 형식을 지키며 `gymnasium.utils.env_checker.check_env` 테스트(`ml/tests/test_env.py`)를 통과한다. 다만 게임 코어(`volley_core`)를 직접 불러 쓰고 `game_id`나 `gym.register` 등록이 없어, 두 번째 게임을 붙일 때는 환경 이름 등록과 보정·내보내기 코드의 배구 전용 가정(관측 20, 행동 9, 규칙 봇 앵커)을 게임별 설정으로 빼야 한다. 이번 이슈에서는 코드를 고치지 않는다.
 
 ## 5. AI 상대 실행 방식 (확정)
 
@@ -227,22 +227,22 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 쓰지 않는 것 | 서버 추론(비용과 왕복 지연), onnxruntime-web(WASM 약 14MB, 추론이 비동기라 결정이 1틱 늦고 강한 봇 상대 득점률이 0.90 → 0.82로 떨어짐, `docs/design.md`:46), TF.js(라이브러리가 크고, 이 크기의 MLP는 직접 계산으로 충분하다) |
 | 결정 주기 | 4틱마다 한 번(15Hz), 서브마다 주기를 새로 시작한다. 계산은 동기라 결정한 그 틱에 바로 적용된다. 학습 환경과 같다 |
 | 구조 | 입력 20(관측) → 256 → 256 → 9(행동 점수), 층 사이 ReLU, 마지막 층은 활성화 없음. 행동 9개 = {정지, 좌, 우} × {없음, 점프, 스파이크/다이브} |
-| 행동 고르기 | 온도 0이면 점수가 가장 큰 행동, 아니면 `softmax(점수 / 온도)`에서 뽑는다. 관측은 `reactionDelay`틱 전 것을 쓴다 |
+| 행동 고르기 | 온도 0이면 점수가 가장 큰 행동, 아니면 `softmax(점수 / 온도)`에서 뽑는다. 관측은 `reaction_delay`틱 전 것을 쓴다 |
 | 기준 형식과 배포 형식 | 학습 결과의 기준은 ONNX다. 배포 때 ONNX에서 가중치를 뽑아 `.bin`으로 쓰고, onnxruntime 결과와 맞는지 검증한다(`export.py`). 브라우저는 `.bin`만 받는다 |
 | `.bin` 형식 | 리틀 엔디언 float32 배열. 층마다 가중치 `[출력][입력]` 행 우선, 그다음 편향. 머리글 없음. 층 모양은 manifest `layers`에 있다 |
 | 크기 | 73,481개 × 4바이트 = **293,924바이트(약 287KB)**. gzip해도 274,223바이트라 거의 줄지 않는다. 지금 4단계는 파일 2개라 처음 한 번 약 574KB를 받는다(파일마다 캐시) |
 | 지연 | 순전파 1번 평균 **0.11~0.15ms**(로컬 Node v26, Intel Core Ultra 5 228V, 2만 번 평균). 4틱마다 한 번이라 한 틱(16.7ms)에 비해 무시할 만하다 |
-| 거르기 | manifest의 `obsSize`, `numActions`, `rulesVersion`이 지금 코어와 다르면 목록에서 뺀다(`fetchManifest`) |
+| 거르기 | manifest의 `obs_size`, `num_actions`, `rules_version`이 지금 코어와 다르면 목록에서 뺀다(`fetchManifest`) |
 
-manifest 항목 필드(백업 기준): `id`, `name`, `difficulty`, `algo`(선택), `file`, `layers`, `elo`, `rulesVersion`, `obsSize`, `numActions`, `frameSkip`, `temperature`, `reactionDelay`, `source`(MLflow 모델 URI). 게임별로 나누기 위해 `gameId`를 더한다(4-4).
+manifest 항목 필드(백업 기준): `id`, `name`, `difficulty`, `algo`(선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`, `source`(MLflow 모델 URI). 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
 
 ## 6. 학습용 리플레이 형식 (확정, 비식별)
 
 ### 6-1. 원칙
 
 - 경기 하나에 파일 하나. 입력은 **틱 단위**(틱마다 1바이트: 아래 4비트 P1, 위 4비트 P2)로 남기고, 랠리 단위 정보는 목록으로 덧붙인다. 지금 코어의 리플레이(`seed` + 입력)를 그대로 포함하므로 Python 코어로 다시 돌리면 경기 전체가 틱 단위로 되살아난다.
-- **사용자 식별자를 넣지 않는다.** 회원 ID, `guest_id`, 닉네임, 구글 계정 정보, IP, 브라우저 정보, 정확한 시각을 넣지 않는다. `clientMatchId`, `localSeq`도 업로드 요청에만 쓰고 이 파일에는 넣지 않는다.
-- 사람과 리플레이의 연결은 서비스 DB의 경기 기록(`matches.replay_key`)에만 둔다. 삭제 요청은 그 연결로 파일을 찾아 지운다. 학습 데이터는 학습할 때마다 보관 중인 파일에서 다시 만들고, 지워진 `replayId`는 다음 학습부터 빠진다.
+- **사용자 식별자를 넣지 않는다.** 회원 ID, `guest_id`, 닉네임, 구글 계정 정보, IP, 브라우저 정보, 정확한 시각을 넣지 않는다. `client_match_id`, `local_seq`도 업로드 요청에만 쓰고 이 파일에는 넣지 않는다.
+- 사람과 리플레이의 연결은 서비스 DB의 경기 기록(`matches.replay_key`)에만 둔다. 삭제 요청은 그 연결로 파일을 찾아 지운다. 학습 데이터는 학습할 때마다 보관 중인 파일에서 다시 만들고, 지워진 `replay_id`는 다음 학습부터 빠진다.
 - 보관 1년(결정). 날짜는 서버가 받은 날(UTC, 일 단위)만 남기고, 그 날부터 1년 뒤 지운다.
 - 게스트와 회원 리플레이는 같은 형식이다. 회원인지 게스트인지도 넣지 않는다.
 
@@ -250,25 +250,25 @@ manifest 항목 필드(백업 기준): `id`, `name`, `difficulty`, `algo`(선택
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|
-| `schemaVersion` | 정수 | 이 형식의 버전. 지금 1 |
-| `replayId` | 문자열 | 서버가 만드는 임의 값. 사람·경기 기록에서 계산할 수 없어야 한다 |
-| `gameId` | 문자열 | 게임 식별자. 지금 `"volleyball"` 하나(결정). DB 열 이름은 `game_id` |
-| `rulesVersion` | 정수 | 그 게임의 규칙 버전(배구는 지금 2, 코어 `RULES_VERSION`). DB 열 이름은 `rules_version`. `gameId`와 함께 있어야 어느 코어로 다시 돌릴지 정해진다 |
-| `recordedOn` / `expiresOn` | `YYYY-MM-DD` | 서버가 받은 날, 지울 날(1년 뒤) |
-| `replayVersion` | 정수 | 코어 리플레이 버전(지금 1) |
+| `schema_version` | 정수 | 이 형식의 버전. 지금 1 |
+| `replay_id` | 문자열 | 서버가 만드는 임의 값. 사람·경기 기록에서 계산할 수 없어야 한다 |
+| `game_id` | 문자열 | 게임 식별자. 지금 `"volleyball"` 하나(결정). DB 열 이름은 `game_id` |
+| `rules_version` | 정수 | 그 게임의 규칙 버전(배구는 지금 2, 코어 `RULES_VERSION`). DB 열 이름은 `rules_version`. `game_id`와 함께 있어야 어느 코어로 다시 돌릴지 정해진다 |
+| `recorded_on` / `expires_on` | `YYYY-MM-DD` | 서버가 받은 날, 지울 날(1년 뒤) |
+| `replay_version` | 정수 | 코어 리플레이 버전(지금 1) |
 | `seed` | 정수 | 경기 시드(서브 방향 난수) |
-| `humanSide` | 0 또는 1 | 사람 자리. MVP는 왼쪽 고정이라 0(`docs/design.md` 5장) |
-| `opponent` | 객체 | `gameId`, `modelId`, `difficulty`, `algo`, `source`, `elo`, `frameSkip`, `reactionDelay`, `temperature`. 그 경기에 쓴 모델과 손잡이 |
-| `endReason` | 문자열 | `complete`, `forfeit`, `abandoned`, `tick_limit`(3-2) |
-| `finalScore` | `[P1, P2]` | 리플레이 끝의 실제 점수. 포기에서 더하는 남은 랠리는 넣지 않는다(Elo 계산 때만 더함) |
-| `totalTicks` | 정수 | 기록된 틱 수(득점 뒤 대기 포함) |
-| `activeTicks` | 정수 | 랠리 진행 틱 합(상한 적용 전) |
-| `rallies` | 배열 | 랠리마다 `{serveTick, endTick, winner, fault}`. `winner`는 득점한 자리, `fault`는 4번째 터치 반칙 여부. 끝나지 않은 마지막 랠리(포기 등)는 `winner: null` |
-| `pauses` | 배열 | 일시정지마다 `{atTick, reason}`. `reason`은 `menu`(Esc·G-02) 또는 `blur`(탭 이탈·포커스 잃음). 멈춘 시간 길이는 넣지 않는다(브라우저 시계라 믿을 수 없고 시간 계산에 쓰지 않음) |
+| `human_side` | 0 또는 1 | 사람 자리. MVP는 왼쪽 고정이라 0(`docs/design.md` 5장) |
+| `opponent` | 객체 | `game_id`, `model_id`, `difficulty`, `algo`, `source`, `elo`, `frame_skip`, `reaction_delay`, `temperature`. 그 경기에 쓴 모델과 손잡이 |
+| `end_reason` | 문자열 | `complete`, `forfeit`, `abandoned`, `tick_limit`(3-2) |
+| `final_score` | `[P1, P2]` | 리플레이 끝의 실제 점수. 포기에서 더하는 남은 랠리는 넣지 않는다(Elo 계산 때만 더함) |
+| `total_ticks` | 정수 | 기록된 틱 수(득점 뒤 대기 포함) |
+| `active_ticks` | 정수 | 랠리 진행 틱 합(상한 적용 전) |
+| `rallies` | 배열 | 랠리마다 `{serve_tick, end_tick, winner, fault}`. `winner`는 득점한 자리, `fault`는 4번째 터치 반칙 여부. 끝나지 않은 마지막 랠리(포기 등)는 `winner: null` |
+| `pauses` | 배열 | 일시정지마다 `{at_tick, reason}`. `reason`은 `menu`(Esc·G-02) 또는 `blur`(탭 이탈·포커스 잃음). 멈춘 시간 길이는 넣지 않는다(브라우저 시계라 믿을 수 없고 시간 계산에 쓰지 않음) |
 | `inputs` | base64 | 틱마다 1바이트 입력. 일시정지 중에는 틱이 없으므로 입력도 없다 |
 
-- `rallies`, `activeTicks`, `totalTicks`, `finalScore`는 `seed`와 `inputs`로 다시 계산할 수 있다. 서버가 다시 계산한 값과 같을 때만 받는다(3-5). 학습 쪽은 다시 계산하지 않고 바로 랠리를 잘라 쓸 수 있다.
-- 버틴 시간은 `rallies`에서 `min(endTick − serveTick + 1, 3600)`의 합으로 바로 나온다.
+- `rallies`, `active_ticks`, `total_ticks`, `final_score`는 `seed`와 `inputs`로 다시 계산할 수 있다. 서버가 다시 계산한 값과 같을 때만 받는다(3-5). 학습 쪽은 다시 계산하지 않고 바로 랠리를 잘라 쓸 수 있다.
+- 버틴 시간은 `rallies`에서 `min(end_tick − serve_tick + 1, 3600)`의 합으로 바로 나온다.
 - 학습 때 (관측, 행동) 쌍으로 바꾸는 방법(사람 입력 16가지를 행동 9개로 줄이는 규칙 등)은 M5 행동 복제 때 정한다.
 
 ### 6-3. 크기 추정
@@ -284,56 +284,56 @@ manifest 항목 필드(백업 기준): `id`, `name`, `difficulty`, `algo`(선택
 
 ```json
 {
-  "schemaVersion": 1,
-  "replayId": "rp_7c1e9a40d2b5",
-  "gameId": "volleyball",
-  "rulesVersion": 2,
-  "recordedOn": "2026-12-23",
-  "expiresOn": "2027-12-23",
-  "replayVersion": 1,
+  "schema_version": 1,
+  "replay_id": "rp_7c1e9a40d2b5",
+  "game_id": "volleyball",
+  "rules_version": 2,
+  "recorded_on": "2026-12-23",
+  "expires_on": "2027-12-23",
+  "replay_version": 1,
   "seed": 4242,
-  "humanSide": 0,
+  "human_side": 0,
   "opponent": {
-    "gameId": "volleyball",
-    "modelId": "volley-hard",
+    "game_id": "volleyball",
+    "model_id": "volley-hard",
     "difficulty": "hard",
     "algo": "dqn",
     "source": "runs:/<run-id>/onnx",
     "elo": 1258,
-    "frameSkip": 4,
-    "reactionDelay": 4,
+    "frame_skip": 4,
+    "reaction_delay": 4,
     "temperature": 0.0
   },
-  "endReason": "complete",
-  "finalScore": [4, 15],
-  "totalTicks": 10110,
-  "activeTicks": 8970,
+  "end_reason": "complete",
+  "final_score": [4, 15],
+  "total_ticks": 10110,
+  "active_ticks": 8970,
   "rallies": [
-    { "serveTick": 61, "endTick": 414, "winner": 1, "fault": false },
-    { "serveTick": 475, "endTick": 1047, "winner": 1, "fault": false },
-    { "serveTick": 1108, "endTick": 1204, "winner": 1, "fault": false },
-    { "serveTick": 9535, "endTick": 10110, "winner": 1, "fault": false }
+    { "serve_tick": 61, "end_tick": 414, "winner": 1, "fault": false },
+    { "serve_tick": 475, "end_tick": 1047, "winner": 1, "fault": false },
+    { "serve_tick": 1108, "end_tick": 1204, "winner": 1, "fault": false },
+    { "serve_tick": 9535, "end_tick": 10110, "winner": 1, "fault": false }
   ],
-  "pauses": [{ "atTick": 2210, "reason": "blur" }],
+  "pauses": [{ "at_tick": 2210, "reason": "blur" }],
   "inputs": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA..."
 }
 ```
 
-이 경기의 버틴 시간: 랠리 19개가 모두 3,600틱 아래라 상한이 걸리지 않고 8,970틱 = 2분 29초. 득점 뒤 대기 19 × 60 = 1,140틱이 빠져 `totalTicks` 10,110과 차이 난다.
+이 경기의 버틴 시간: 랠리 19개가 모두 3,600틱 아래라 상한이 걸리지 않고 8,970틱 = 2분 29초. 득점 뒤 대기 19 × 60 = 1,140틱이 빠져 `total_ticks` 10,110과 차이 난다.
 
 ## 7. AI가 필요한 API 모양 (제안, `openapi.yaml`은 PM이 확정)
 
-오류 응답은 `{ code, message, fields? }`, `code`는 대문자 스네이크다. 모든 경로와 응답은 게임별이다(결정). 아래는 `gameId`를 경로나 요청에 넣는다고 보고 적었다. 넣는 위치는 PM이 정한다.
+오류 응답은 `{ code, message, fields? }`, `code`는 대문자 스네이크다. 모든 경로와 응답은 게임별이다(결정). 아래는 `game_id`를 경로나 요청에 넣는다고 보고 적었다. 넣는 위치는 PM이 정한다.
 
 | 용도 | 제안 | AI 쪽에서 필요한 값 |
 |---|---|---|
-| 상대 목록 | `GET /games/{gameId}/models` (지금은 정적 `manifest.json`) | 5장의 manifest 필드 전부와 `gameId`. 가중치 파일은 정적 경로나 CDN |
-| 회원 경기 시작 | `POST /matches` | 요청 `{ clientMatchId, gameId, modelId, modelSource, rulesVersion }`. 응답 `{ matchId }`. 열린 경기가 있으면 `OPEN_MATCH_EXISTS` |
-| 경기 결과 | `POST /matches/{matchId}/result` (게스트는 시작 없이 결과만 보내는 별도 경로) | 요청 `{ localSeq, endReason, replay }`(6-2에서 서버가 붙이는 `replayId`, `recordedOn`, `expiresOn` 뺀 것). 응답 `{ result, finalScore, countedScore, activeTicks, survivalTicks, eloBefore, eloAfter, eloDelta, k }` |
-| 전적 | 경기 목록 | 경기마다 `result`, `endReason`, `finalScore`, `survivalTicks` 또는 경기 시간, `eloDelta` |
-| 리더보드 | 게임별 유저 행 | `gameId`, `elo`, `ratedMatches`, `bestWinDifficulty`, `bestSurvival: { difficulty, ticks }` |
+| 상대 목록 | `GET /games/{game_id}/models` (지금은 정적 `manifest.json`) | 5장의 manifest 필드 전부와 `game_id`. 가중치 파일은 정적 경로나 CDN |
+| 회원 경기 시작 | `POST /matches` | 요청 `{ client_match_id, game_id, model_id, model_source, rules_version }`. 응답 `{ match_id }`. 열린 경기가 있으면 `OPEN_MATCH_EXISTS` |
+| 경기 결과 | `POST /matches/{match_id}/result` (게스트는 시작 없이 결과만 보내는 별도 경로) | 요청 `{ local_seq, end_reason, replay }`(6-2에서 서버가 붙이는 `replay_id`, `recorded_on`, `expires_on` 뺀 것). 응답 `{ result, final_score, counted_score, active_ticks, survival_ticks, elo_before, elo_after, elo_delta, k }` |
+| 전적 | 경기 목록 | 경기마다 `result`, `end_reason`, `final_score`, `survival_ticks` 또는 경기 시간, `elo_delta` |
+| 리더보드 | 게임별 유저 행 | `game_id`, `elo`, `rated_matches`, `best_win_difficulty`, `best_survival: { difficulty, ticks }` |
 
-`countedScore`는 Elo 계산에 쓴 점수다(포기면 남은 랠리를 더한 값, 예시 C의 7:15).
+`counted_score`는 Elo 계산에 쓴 점수다(포기면 남은 랠리를 더한 값, 예시 C의 7:15).
 
 AI 쪽에서 쓰는 오류 코드 후보:
 
@@ -341,9 +341,9 @@ AI 쪽에서 쓰는 오류 코드 후보:
 |---|---|
 | `REPLAY_INVALID` | 리플레이 형식이 틀림(base64, 필드 누락, 틱 상한 넘음) |
 | `REPLAY_MISMATCH` | 서버가 다시 돌린 점수·랠리·틱이 보낸 요약과 다름 |
-| `GAME_NOT_FOUND` | 등록되지 않은 `gameId` |
+| `GAME_NOT_FOUND` | 등록되지 않은 `game_id` |
 | `RULES_VERSION_MISMATCH` | 그 게임의 지금 서버 코어와 규칙 버전이 다름 |
-| `MODEL_NOT_FOUND` | `modelId`·`modelSource`를 배포 기록에서 찾을 수 없음 |
+| `MODEL_NOT_FOUND` | `model_id`·`model_source`를 배포 기록에서 찾을 수 없음 |
 | `OPEN_MATCH_EXISTS` | 결과가 오지 않은 회원 경기가 있음(2-5) |
 | `MATCH_CLOSED` | 마감된 경기에 결과가 도착함(2-6의 6번) |
 
