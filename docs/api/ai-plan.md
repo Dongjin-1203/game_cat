@@ -106,7 +106,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 | 항목 | 내용 |
 |---|---|
-| 경기 상태 | `started`(시작 API가 만듦) → `completed` 또는 `forfeit`(PM 결정). 회원·게스트 모두 같은 시작 API로 시작한다 |
+| 경기 상태 | `started`(시작 API가 만듦) → `completed` 또는 `forfeit`(PM 결정). 포기는 `status = forfeit`, `result = loss`로 적는다. 회원·게스트 모두 같은 시작 API로 시작한다 |
 | 올리는 종료 사유 | `end_reason`은 `completed`, `forfeit` 둘만 받는다 |
 | 제출 기한 | `started_at` + 24시간(**오너 확인 대기**, #16 Q3·#15 Q6과 같은 질문). 기한 안에 결과가 없으면 서버가 `forfeit`으로 닫는다 |
 | 기한 초과 Elo | 점수를 모르므로 0:0에서 포기한 것으로 보고 15랠리를 모두 AI 득점으로 센다(2-5 포기 규칙과 같음). 그래서 창을 닫는 쪽이 끝까지 하는 것보다 유리하지 않다 |
@@ -130,7 +130,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 ### 2-7. 유저 승률
 
-`docs/design.md` 4-2의 5번, `docs/screens/LB-01.md`와 같은 정의를 쓴다. 그 AI와 둔 회원 경기에서 유저가 이긴 비율이고, 포기(기한 초과 포함)는 유저 패로 세고, 게스트 경기는 세지 않는다. 출시 후 난이도 보정(4-3)의 입력이다.
+`docs/design.md` 4-2의 5번, `docs/screens/LB-01.md`와 같은 정의를 쓴다. 그 AI와 둔 회원 경기에서 유저가 이긴 비율이고, 포기(기한 초과 포함, `result = loss`)는 유저 패로 세고, 게스트 경기는 세지 않는다. 출시 후 난이도 보정(4-3)의 입력이다.
 
 ## 3. 버틴 시간과 우승 여부
 
@@ -144,7 +144,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 빠지는 것 | 득점 뒤 서브 대기(`POINT_PAUSE_FRAMES`), G-02 일시정지, 탭 이탈·창 포커스 잃음(자동 일시정지라 틱이 없음) |
 | 포기 | 포기한 틱까지. 기한 초과 포기는 버틴 시간 없음 |
 | 리더보드 | 그 사람의 그 게임 최고 기록(가장 긴 버틴 시간). 순위는 Elo(결정)이고 버틴 시간은 동점 2순위와 표시 항목이다(#16) |
-| 우승 여부 | 15점을 먼저 냈으면 승리(`result = win`). 포기는 승리가 아니다 |
+| 우승 여부 | 15점을 먼저 냈으면 승리(`result = win`). 포기는 `status = forfeit`, `result = loss`다 |
 | 단위 | 서버는 틱으로 저장하고, API는 `round(틱 × 1000 / 60)` ms로 준다(PM 결정). `틱 × 1000 / 60 = 50 × 틱 / 3`이라 소수 부분은 0, 1/3, 2/3뿐이고 정확히 0.5가 나오지 않으므로 반올림 방식에 따른 차이가 없다 |
 
 - 경기 시간(R-01)은 리플레이 전체 틱을 같은 식으로 바꾼 값이다(서브 대기 포함, 일시정지는 틱이 없어 빠짐).
@@ -167,9 +167,11 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 ### 3-4. 서버 검증 연결점 (Back #16)
 
-1. 리플레이(6장)를 Python 코어로, 서버가 준 시드로 다시 돌려 점수, 랠리, 틱, 버틴 시간을 서버가 직접 센다. 브라우저가 보낸 요약과 다르면 `REPLAY_REJECTED`(`MISMATCH`).
-2. **서버 시각 검사**: `submitted_at − started_at ≥ total_ticks ÷ 60초 − 여유(2초)`가 아니면 `REPLAY_REJECTED`(`TOO_FAST`)로 거부한다. 일시정지는 실제 시간만 늘리므로 정상 경기는 항상 통과한다. 오프라인으로 빨리 만든 리플레이를 막는다.
-3. **AI 입력 대조**: 서버가 AI 쪽 입력을 다시 만들어 비교한다(`AI_INPUT_MISMATCH`). 전제 두 가지는 5장의 2단계 요구사항이다.
+1. 리플레이(6장)를 Python 코어로, 서버가 준 시드로 다시 돌려 점수, 랠리, 틱, 버틴 시간을 서버가 직접 센다(PM 결정). 브라우저는 점수 같은 요약을 보내지 않으므로 서버가 재현한 결과가 곧 판정이다. 리플레이를 처리하지 못하거나 재현이 끝까지 되지 않으면 `REPLAY_REJECTED`(`MISMATCH`).
+2. **서버 시각 검사**: `submitted_at − started_at ≥ total_ticks ÷ 60초 − 여유(2초)`가 아니면 `REPLAY_REJECTED`(`MISMATCH`)로 거부한다. 일시정지는 실제 시간만 늘리므로 정상 경기는 항상 통과한다. 오프라인으로 빨리 만든 리플레이를 막는다.
+3. **AI 입력 대조**: 서버가 AI 쪽 입력을 다시 만들어 비교하고, 다르면 `REPLAY_REJECTED`(`MISMATCH`). 전제 두 가지는 5장의 2단계 요구사항이다.
+
+공개 API의 `REPLAY_REJECTED` 사유는 `MISMATCH` 하나뿐이다(PM 결정). 1~3 중 어느 검사에서, 어느 쪽(유저 입력·AI 입력·시각)이 어긋났는지는 응답에 넣지 않고 서버 로그와 이상치 감시에만 남긴다.
 4. 버틴 시간·경기 시간·Elo는 서버가 센 값으로만 계산한다.
 
 ## 4. AI 모델 내부 Elo와 난이도 4단계
@@ -249,7 +251,7 @@ manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `diff
 | `seed` | 정수 | 시작 API가 준 시드 |
 | `inputs` | base64 | 틱마다 1바이트 입력. 일시정지 중에는 틱이 없으므로 입력도 없다. 최대 108,000틱 |
 
-점수·틱 같은 요약은 리플레이 밖의 `client_result`로 보내고, 서버는 대조에만 쓴다(#16).
+점수·틱 같은 요약은 보내지 않는다(PM 결정). 서버가 리플레이를 재현해서 판정한다(3-4).
 
 ### 6-3. 저장 파일
 
@@ -325,7 +327,7 @@ manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `diff
 |---|---|---|
 | 상대 목록 | `GET /games/{game_id}/opponents`(#25) | 상대마다 `opponent_id`, `name`, `difficulty`, `algorithm`, `elo`, 브라우저 실행값(가중치 파일 URL, `layers`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`) |
 | 경기 시작 | `POST /games/{game_id}/matches` | 요청 `{ opponent_id, rules_version }`. 응답 `{ game_id, match_id, seed, started_at, opponent }`. 회원·게스트 모두 쓴다 |
-| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, replay, client_result }`(`replay`는 6-2). 응답에 `result`, `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
+| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, replay }`(`replay`는 6-2). 응답에 `result`, `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
 | 전적·리더보드 | `/games/{game_id}/me/...`, `/games/{game_id}/leaderboard` | 경기마다 `result`, `survived_ms`. 회원 지표 `rated_match_count`(K 구간, 2-2), `best_survived_ms` |
 
 같은 경기를 다시 올릴 때(PM 결정 R-2):
@@ -342,10 +344,7 @@ AI·리플레이와 관련된 오류(#16 목록):
 | `VALIDATION_ERROR` 422 | `fields.<칸>` = `UNKNOWN` | 본문의 없는 `game_id`·`opponent_id` |
 | `NOT_FOUND` 404 | | 경로의 없는 `game_id`·`match_id` |
 | `RULES_OUTDATED` 409 | | 시작 요청의 `rules_version`이 지금 서버와 다름(#16) |
-| `REPLAY_REJECTED` | `fields.replay` = `UNSUPPORTED_VERSION` | 리플레이 `version`·`rules_version`을 지금 서버 코어가 처리하지 못함 |
-| `REPLAY_REJECTED` | `MISMATCH` | 재시뮬레이션 결과가 보낸 요약·경기와 다름 |
-| `REPLAY_REJECTED` | `AI_INPUT_MISMATCH` | 서버가 다시 만든 AI 입력과 다름(3-4) |
-| `REPLAY_REJECTED` | `TOO_FAST` | 서버 시각 검사 실패(3-4) |
+| `REPLAY_REJECTED` | `fields.replay` = `MISMATCH` | 3-4 검사 실패(서버 코어가 리플레이 버전을 처리하지 못함, 재현 실패, AI 입력 불일치, 서버 시각 검사 실패). 공개 사유는 이것 하나이고, 자세한 사유는 서버 로그와 이상치 감시에만 남긴다(PM 결정) |
 | `MATCH_ALREADY_RECORDED` 409 | | 위 R-2 |
 | `MATCH_OWNER_MISMATCH` 409 | | 위 R-2 |
 
