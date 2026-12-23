@@ -202,7 +202,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 
 ## 8. 백업 코드 공개 전 비밀값·개인정보 검사 기준
 
-백업(`game_cat.bundle`)의 코드를 2단계 첫 PR로 공개 저장소에 다시 올리기 전에 적용한다.
+백업 번들의 코드를 2단계 첫 PR로 공개 저장소에 다시 올리기 전에 적용한다.
 
 ### 이력 포함 여부
 
@@ -217,12 +217,12 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 | A. 번들 전체 이력 | 모든 브랜치·커밋의 파일 내용과 커밋 메타데이터 |
 | B. 올릴 파일 트리 | 2단계 PR에 실제로 들어갈 파일 전부 |
 | C. 노트북·이미지·로그 | `.ipynb` 출력 칸, PNG 캡처, `*.log`, `manifest.json` |
-| D. 백업 밖 ML 폴더 | `C:\dev\archive\2026-12-18\game_cat-ml`. 올리지 않는다. 섞여 들어가지 않았는지만 확인 |
+| D. 백업 밖 ML 폴더 | 학습 산출물 보관 폴더. 올리지 않는다. 섞여 들어가지 않았는지만 확인 |
 
 ### 도구와 방법
 
 1. 비밀값: **gitleaks**(로컬 실행, 계정·키 불필요). A는 번들을 작업 폴더 밖 임시 폴더에 clone해 `gitleaks git <폴더> --report-format sarif`, B는 `gitleaks dir <폴더>`. 기본 규칙에 구글 OAuth 시크릿(`GOCSPX-`), GCP 서비스 계정 키(`"type": "service_account"`), MLflow 주소 속 계정(`://user:pass@`)이 들어 있는지 확인하고 없으면 사용자 규칙으로 더한다.
-2. 개인정보: 전체 이력에서 정규식 검사 — 메일 주소, 로컬 절대 경로(`C:\Users\<이름>` 등), 전화번호 형식, 실명. 커밋 메타데이터는 `git log --all --format='%ae %ce'`로 따로 본다.
+2. 개인정보: 전체 이력에서 정규식 검사 — 메일 주소, 로컬 절대 경로(사용자 홈 폴더 경로 등), 전화번호 형식, 실명. 커밋 메타데이터는 `git log --all --format='%ae %ce'`로 따로 본다.
 3. 금지 파일: AGENTS.md 금지 목록(`.env*`, `ml/mlflow.db`, `ml/mlruns/`, `ml/mlartifacts/`, `*.zip`, `*.onnx`, `*.pt`, 로그, `node_modules/`, `.next/`, `.venv/`, `dist/`)이 B에 없는지 파일 이름으로 확인한다. 예외는 `apps/web/public/models/*.bin`과 `manifest.json`뿐.
 4. 사람 확인: C의 노트북 출력·이미지는 눈으로 본다(이름·연락처·내부 프로젝트명·토큰이 화면에 보이는지).
 5. `.env`·비밀 파일은 열지 않는다. 이름으로 존재 여부만 기록한다.
@@ -234,14 +234,14 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 - 개인정보 B: 0건. A의 메타데이터에서 나온 것은 이력을 가져오지 않으면 통과로 본다.
 - 금지 파일 B: 0건.
 - C 사람 확인 완료.
-- 검사 원본(SARIF)과 결과는 비공개 `records/security/game_cat/`에 두고, 공개 PR에는 건수와 통과 여부만 적는다.
+- 검사 원본(SARIF)과 결과는 비공개 보관소에 두고, 공개 PR에는 건수와 통과 여부만 적는다.
 
 ### 예비 확인 결과(2026-12-23, 정규식 수준, gitleaks 아님)
 
 이 검토 중 번들을 임시 폴더에 clone해 읽기만 했다. gitleaks는 이 PC에 설치돼 있지 않아 돌리지 않았다.
 
 - 전체 이력의 파일 이름: `.env`·키·인증서·서비스 계정 형태의 파일 0개.
-- 내용 패턴(AWS·구글 API 키, OpenAI·GitHub 토큰, 개인 키, OAuth 시크릿, 메일 주소, `C:\Users\` 경로): 0건.
+- 내용 패턴(AWS·구글 API 키, OpenAI·GitHub 토큰, 개인 키, OAuth 시크릿, 메일 주소, 사용자 홈 폴더 경로): 0건.
 - `password` 일치 2개 파일: MLflow 주소에 계정을 넣지 못하게 막는 코드의 설명과 합성 테스트 값. 오탐.
 - 커밋 메타데이터에 개인 메일 주소 1종이 있다. 이력을 가져오지 않으면 다시 공개되지 않는다.
 - 추적된 산출물: 웹 모델 `.bin` 6개(허용 예외), 노트북 3개, PNG 2개 → C 사람 확인 대상.
@@ -318,7 +318,7 @@ paths:
 
 ### 오류 코드
 
-공통(meal-tracker와 같은 형식 `{ code, message, fields? }`):
+공통 오류 형식 `{ code, message, fields? }`:
 
 | 코드 | 상태 | 쓰임 |
 |---|---|---|
