@@ -109,15 +109,17 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 
 ### 시작(`POST /games/{game_id}/matches`)
 
-- 받는 값: `{ opponent_id, rules_version }`. 서버가 경기 행을 `status` = `started`로 만든다: `match_id`, `game_id`, 상대 배포(`deployment_id`, 서버 내부 값), `seed`(서버가 무작위로 정함), `rules_version`, `started_at`(서버 시각), `submit_deadline`, 주인(`user_id` 또는 `guest_id`).
+- 받는 값: `{ opponent_id }`. 규칙 버전은 받지 않는다(규칙 버전 확인은 결과 저장에서만 한다, PM 2026-12-23). 서버가 경기 행을 `status` = `started`로 만든다: `match_id`, `game_id`, 상대 배포(`deployment_id`, 서버 내부 값), `seed`(서버가 무작위로 정함), `rules_version`(서버의 현재 값), `started_at`(서버 시각), `submit_deadline`, 주인(`user_id` 또는 `guest_id`).
 - 응답 201: `{ game_id, match_id, seed, started_at, opponent }`. 시드를 화면이 고르지 못하므로 미리 계산해 둔 "반드시 이기는 입력표"를 다시 쓸 수 없다.
-- 경로의 `game_id`가 `games`에 없으면 404 `NOT_FOUND`. `opponent_id`가 그 게임의 현재 상대가 아니면 422 `VALIDATION_ERROR`(`fields.opponent_id` = `UNKNOWN`). `rules_version`이 서버와 다르면 409 `RULES_OUTDATED`(#16).
+- 경로의 `game_id`가 `games`에 없으면 404 `NOT_FOUND`. `opponent_id`가 그 게임의 현재 상대가 아니면 422 `VALIDATION_ERROR`(`fields.opponent_id` = `UNKNOWN`).
 
 ### 저장(`POST /games/{game_id}/matches/{match_id}/result`)
 
-- 받는 값: `{ end_reason, replay, client_result }`. `end_reason`은 `completed` / `forfeit`. 점수·승패·시간·Elo는 서버가 리플레이로 계산하고, `client_result`는 대조용으로만 쓴다. 브라우저 시각은 받지 않는다.
+- 받는 값: `{ end_reason, rules_version, replay }`. `end_reason`은 `completed` / `forfeit`. 점수·승패·시간·Elo는 서버가 리플레이로 계산한다. 화면이 계산한 결과(`client_result`)와 브라우저 시각은 받지 않는다.
+- 요청의 `rules_version`이 서버 규칙과 다르면 409 `RULES_OUTDATED`(배포 뒤 열어 둔 탭, 화면은 새로 고침 안내).
+- 응답 200에는 `status`(`completed` / `forfeit`)와 `result`(`win` / `loss`)를 주고 `end_reason`은 주지 않는다. 포기는 `status` = `forfeit`, `result` = `loss`다.
 - 경로의 `match_id`가 없거나 경로의 게임과 다르면 404 `NOT_FOUND`. 주인이 다르면 409 `MATCH_OWNER_MISMATCH`(3절).
-- 서버는 `game_id`·규칙 버전·시드를 **경기 행에 기록된 값**으로 쓰고, 리플레이에 든 값은 대조만 한다. 다르면 422 `REPLAY_REJECTED`.
+- 서버는 `game_id`·규칙 버전·시드를 **경기 행에 기록된 값**으로 쓰고, 리플레이에 든 값은 대조만 한다. 다르면 422 `REPLAY_REJECTED`(`fields.replay` = `MISMATCH`).
 - **멱등 재시도:** 같은 `match_id`로 같은 내용을 다시 보내면 처음 결과를 200으로 그대로 준다(R-01 "다시 시도"가 저장 후 응답이 끊긴 경우에도 결과를 그릴 수 있음). 결과가 이미 정해진 경기에 다른 내용을 보내면 409 `MATCH_ALREADY_RECORDED`. 처음 저장이면 검증 후 `status`를 `completed` 또는 `forfeit`으로 바꾸고 `submitted_at`(서버 시각)을 적는다.
 - **포기:** 같은 경로에 `end_reason` = `forfeit`과 포기 시점까지의 리플레이를 싣는다. 회원 세션에서만 받는다. 게스트 포기는 422 `VALIDATION_ERROR`, `fields.end_reason` = `NOT_ALLOWED`(G-02, #16). 서버는 리플레이로 포기 시점 점수를 계산하고 남은 랠리는 Elo 계산에만 더한다.
 - **제출 기한:** `submit_deadline` = `started_at` + 24시간(오너 확인 대기). 기한 안에 결과가 오지 않은 회원 경기는 `forfeit`으로 처리한다(질 것 같은 경기를 꺼서 Elo를 지키는 것 방지, 처리 세부는 #16 4절). 기한 뒤에 온 저장은 409 `MATCH_ALREADY_RECORDED`.
@@ -125,9 +127,10 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 
 ### 보안 검사
 
-1. **AI 입력 재계산.** 리플레이에는 P2(AI) 입력도 들어 있다. 업로드된 AI 입력을 믿으면 "아무것도 안 하는 AI"를 상대로 이긴 리플레이를 만들 수 있다. 서버는 그 배포의 모델과 손잡이(지연·온도, 온도 난수는 시드에서)로 AI 입력을 프레임마다 다시 계산하고, 다르면 422 `REPLAY_REJECTED`(`fields.replay` = `AI_INPUT_MISMATCH`, #16). 브라우저와 Python의 계산이 프레임 단위로 같아야 하므로 AI(#17)·Back(#16) 확인 사항이다.
-2. **시간 하한.** 서버 시각 기준 `submitted_at − started_at ≥ frames ÷ 60초 − 2초`여야 한다. 실제 경기 시간보다 빨리 온 저장은 422 `REPLAY_REJECTED`(`fields.replay` = `TOO_FAST`, #16).
-3. 규칙 버전·리플레이 형식 버전 불일치는 422 `REPLAY_REJECTED`(`fields.replay` = `UNSUPPORTED_VERSION`). 재시뮬레이션 불일치는 `MISMATCH`.
+1. **AI 입력 재계산.** 리플레이에는 P2(AI) 입력도 들어 있다. 업로드된 AI 입력을 믿으면 "아무것도 안 하는 AI"를 상대로 이긴 리플레이를 만들 수 있다. 서버는 그 배포의 모델과 손잡이(지연·온도, 온도 난수는 시드에서)로 AI 입력을 프레임마다 다시 계산하고, 다르면 422 `REPLAY_REJECTED`(`fields.replay` = `MISMATCH`). 브라우저와 Python의 계산이 프레임 단위로 같아야 하므로 AI(#17)·Back(#16) 확인 사항이다.
+2. **시간 하한.** 서버 시각 기준 `submitted_at − started_at ≥ frames ÷ 60초 − 2초`여야 한다. 실제 경기 시간보다 빨리 온 저장은 422 `REPLAY_REJECTED`(`fields.replay` = `MISMATCH`).
+3. 리플레이 안의 규칙 버전이 그 경기 시작 기록과 다르거나 재시뮬레이션이 어긋나면 422 `REPLAY_REJECTED`(`fields.replay` = `MISMATCH`). `UNSUPPORTED_VERSION`은 리플레이 형식 버전(`version`)이 맞지 않을 때만 쓴다.
+4. 공개 사유는 `MISMATCH`(규칙 버전·시드·게임·재시뮬레이션·AI 입력·시간 하한 불일치를 하나로)와 `UNSUPPORTED_VERSION`(형식 버전) 둘뿐이다. 어느 검사에서 걸렸는지는 서버 로그와 이상치 감시(S-1)에만 남긴다. 부정 사용자에게 판정 단서를 덜 주기 위해서다(PM 2026-12-23).
 
 ### 버틴 시간
 
@@ -143,7 +146,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 ### 비식별(가명) 처리
 
 - 리플레이 파일 내용과 형식은 AI #17이 정한다. 보안 조건은 하나다: 이름·닉네임·`google_sub`·`user_id`·`guest_id`·게스트 토큰을 넣지 않는다. `game_id`와 `rules_version`은 사람을 가리키지 않으므로 넣어도 비식별에 영향이 없다.
-- 저장 키는 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`다(결정 PM 2026-12-23). 연월은 서버 `started_at` 기준이고 확장자는 AI #17이 정한다. 키에 회원·게스트 ID를 넣지 않고, 키는 화면에 주지 않는다.
+- 저장 키는 `replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`다(결정 PM 2026-12-23). 연월은 서버 `started_at`(UTC) 기준이고 파일은 gzip으로 압축한 JSON이다. 안의 필드 형식은 AI #17이 정한다. 키에 회원·게스트 ID를 넣지 않고, 키는 화면에 주지 않는다.
 - 사람과의 연결은 DB `matches`(`user_id`·`guest_id` ↔ `replay_key`)에만 있다. 따라서 보관 중의 리플레이는 **익명이 아니라 가명 정보**다. 처리방침 문구 "이름 없이"와 맞지만 "익명"이라고 적지 않는 것을 권장한다(법무 확인 필요).
 - 학습용 내보내기에는 리플레이 내용과 `replay_key`, `game_id`, `rules_version`, 상대 배포만 넣고 `user_id`·`guest_id`·닉네임은 넣지 않는다(#16 7절과 같음). 데이터셋 목록(`replay_key` 목록)을 남겨 삭제 요청 때 다음 학습에서 뺄 수 있게 한다.
 - 리플레이 버킷은 비공개(균일 버킷 수준 접근, 공개 ACL 금지)로 두고 ONNX·manifest용 공개 버킷과 나눈다. V-01 재생은 API가 본인 확인 후 내용을 직접 준다(버킷 주소를 주지 않음).
@@ -363,13 +366,13 @@ paths:
   /games/{game_id}/matches:
     post:
       security: [ { sessionCookie: [] }, { guestCookie: [] }, {} ]   # 게스트 쿠키가 없으면 발급
-      # 본문 { opponent_id, rules_version }. 201 { game_id, match_id, seed, started_at, opponent },
-      # 404, 409 RULES_OUTDATED, 422 VALIDATION_ERROR(UNKNOWN), 429
+      # 본문 { opponent_id }. 201 { game_id, match_id, seed, started_at, opponent },
+      # 404, 422 VALIDATION_ERROR(UNKNOWN), 429
   /games/{game_id}/matches/{match_id}/result:
     post:
       security: [ { sessionCookie: [] }, { guestCookie: [] } ]
-      # 본문 { end_reason, replay, client_result }. 200(처음 저장과 같은 내용 재전송 모두 처음 결과),
-      # 404, 409 MATCH_OWNER_MISMATCH | MATCH_ALREADY_RECORDED, 422 VALIDATION_ERROR(NOT_ALLOWED·TOO_LONG), 422 REPLAY_REJECTED, 429
+      # 본문 { end_reason, rules_version, replay }. 200 { status, result, ... }(end_reason 없음, 같은 내용 재전송은 처음 결과),
+      # 404, 409 MATCH_OWNER_MISMATCH | MATCH_ALREADY_RECORDED | RULES_OUTDATED, 422 VALIDATION_ERROR(NOT_ALLOWED·TOO_LONG), 422 REPLAY_REJECTED, 429
   /me/guest-claims:
     post:
       security: [ { sessionCookie: [], guestCookie: [] } ]          # 둘 다 필요(AND)
@@ -396,8 +399,8 @@ paths:
 | `GUEST_MIGRATION_EXPIRED` | 409 | 세션 생성 10분 뒤의 기록 이전 요청 |
 | `MATCH_OWNER_MISMATCH` | 409 | 경기를 시작한 주인과 저장하는 주인이 다름. 화면은 보관 결과를 지움 |
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 보냄 |
-| `RULES_OUTDATED` | 409 | 경기 시작의 `rules_version`이 서버와 다름 |
-| `REPLAY_REJECTED` | 422 | 재시뮬레이션 불일치(`MISMATCH`), AI 입력 불일치(`AI_INPUT_MISMATCH`), 버전 불일치(`UNSUPPORTED_VERSION`), 시간 하한(`TOO_FAST`) |
+| `RULES_OUTDATED` | 409 | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름(경기 시작에는 없음). 화면은 새로 고침 안내 |
+| `REPLAY_REJECTED` | 422 | `fields.replay` 사유 둘: `MISMATCH`(리플레이 규칙 버전·시드·게임·재시뮬레이션·AI 입력·시간 하한 불일치를 하나로, 어느 쪽인지는 서버 로그에만), `UNSUPPORTED_VERSION`(리플레이 형식 버전 `version`만) |
 
 ## 10. PM 질문과 결정
 
@@ -434,7 +437,7 @@ paths:
 | R-15 | 422 기본 응답·로그·테스트 출력으로 토큰 노출 | 중간 | 오류 스키마 직접 정의, 로그 금지 항목, `--tb=short` | 2단계 구현 |
 | R-16 | 백업 코드 공개 때 비밀값·개인정보·산출물이 함께 올라감 | 중간 | 8절 검사 기준, 이력 미포함 | 2단계 첫 PR 전 |
 | R-17 | 리더보드·상대 목록 응답에 내부 ID(`user_id`, `deployment_id`)·`google_sub` 노출 | 낮음 | 6절 허용 칸만, 공개 상대 ID는 `opponent_id` | 1-1단계 명세 |
-| R-18 | AI 입력 재계산의 부동소수점 차이로 정상 경기가 거부됨 | 중간 | 프레임 대조 테스트, 불일치 처리 방식(거부 또는 보류 저장 후 리더보드 제외)을 AI #17과 정함 | 2단계 |
+| R-18 | AI 입력 재계산의 부동소수점 차이로 정상 경기가 거부됨 | 중간 | 프레임 대조 테스트, 불일치 처리 방식(거부 또는 보류 저장 후 리더보드 제외)을 AI #17과 정함. 공개 사유는 `MISMATCH` 하나이므로 원인 구분은 서버 로그로 한다 | 2단계 |
 | R-19 | 브라우저 시각을 보관·정렬 기준으로 써서 위조된 시각으로 보관 기한·Elo 순서를 바꿈 | 해소 | 서버 시각(`started_at`, `submitted_at`)만 씀 | 결정(PM 2026-12-23) |
 
 심각도는 설계 단계의 추정이다. 실제 점검·판정은 7단계에서 한다.
@@ -451,28 +454,38 @@ paths:
 | C-04 | 세션·게스트 토큰은 쿠키로만 주고받고 응답 본문에 없다 | 1-1 |
 | C-05 | 인증이 필요한 모든 경로에 401 `UNAUTHORIZED`, 경로에 자원 ID가 있는 경로에 404 `NOT_FOUND`가 있다(남의 것도 404). `/auth/google`의 실패는 401 `INVALID_CREDENTIALS`다 | 1-1 |
 | C-06 | 오류 스키마는 `{ code, message, fields? }`이고 입력값을 되돌려 주는 칸이 없다 | 1-1 |
-| C-07 | 시드는 경기 시작 응답으로만 나오고, 결과 저장은 경로의 `match_id`로 받으며 시드·`game_id`·규칙 버전·시각을 저장 요청에서 믿지 않는다 | 1-1 |
-| C-08 | 결과 저장에 200(같은 내용 재전송은 처음 결과), 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 422 `REPLAY_REJECTED`(`TOO_FAST` 포함), 422 `VALIDATION_ERROR`(게스트 `NOT_ALLOWED`)가 있고, 포기는 같은 경로의 `end_reason` = `forfeit`이다. 제출 기한(24시간, 오너 확인 대기)이 적혀 있다 | 1-1 |
+| C-07 | 시드는 경기 시작 응답으로만 나오고, 결과 저장은 경로의 `match_id`로 받으며 시드·`game_id`·규칙 버전·시각을 저장 요청에서 믿지 않는다(본문 `rules_version`은 `RULES_OUTDATED` 판정에만 쓰고 검증은 경기 행의 값으로 한다) | 1-1 |
+| C-08 | 결과 저장에 200(같은 내용 재전송은 처음 결과), 409 `MATCH_OWNER_MISMATCH`·`MATCH_ALREADY_RECORDED`, 409 `RULES_OUTDATED`(본문 `rules_version`), 422 `REPLAY_REJECTED`(사유 `MISMATCH`·`UNSUPPORTED_VERSION`만), 422 `VALIDATION_ERROR`(게스트 `NOT_ALLOWED`)가 있고, 본문에 `client_result`가 없다. 경기 시작에는 `rules_version`·`RULES_OUTDATED`가 없다. 포기는 같은 경로의 `end_reason` = `forfeit`이고, 응답은 `end_reason` 없이 `status` = `forfeit`, `result` = `loss`다. 제출 기한(24시간, 오너 확인 대기)이 적혀 있다 | 1-1 |
 | C-09 | 기록 이전은 로그인과 별도 경로(`POST /me/guest-claims`)이고 세션과 게스트 쿠키를 둘 다 요구하며, 로그인 때의 게스트만 옮기고 세션 생성 10분 뒤에는 거부한다 | 1-1 |
 | C-10 | 리플레이 조회는 `/games/{game_id}/me/...` 아래 본인 것만이고 리플레이 파일 주소(버킷 경로)를 공개하지 않는다 | 1-1 |
 | C-16 | 경로에 `game_id`가 있는 모든 API는 없는 값에 404 `NOT_FOUND`, 쿼리·본문의 `game_id`·`opponent_id`는 없는 값에 422 `VALIDATION_ERROR`(`UNKNOWN`)다 | 1-1 |
 | C-17 | 닉네임 설정에 422 `VALIDATION_ERROR`(`INVALID_FORMAT`·`RESERVED` 등)와 409 `NICKNAME_TAKEN`(중복만)·`NICKNAME_ALREADY_SET`이 있다 | 1-1 |
 | C-11 | 구글 ID 토큰을 라이브러리로 검증(서명·`aud`·`iss`·`exp`)하고, 다른 `aud`·만료 토큰 거부 테스트가 있다 | 2 |
 | C-12 | 사용자 2명·게스트 2명 합성 데이터로 교차 접근이 404·409, 무인증이 401인 테스트가 경로마다 있다 | 2 |
-| C-13 | 서버가 AI 입력을 다시 계산해 업로드 값과 비교하고, 시간 하한 검사와 제출 기한 처리가 있다. 기한·보관·Elo 순서는 서버 시각만 쓴다 | 2 |
-| C-14 | 리플레이 내용·저장 키·학습 내보내기에 `user_id`·`guest_id`가 없고, 저장 키는 `replays/{game_id}/{yyyy}/{mm}/{match_id}.{확장자}`다. `started_at` + 1년 삭제 작업과 버킷 수명 주기 규칙이 있다. 삭제 요청 처리가 모든 게임의 행에 적용된다 | 2 |
+| C-13 | 서버가 AI 입력을 다시 계산해 업로드 값과 비교하고, 시간 하한 검사와 제출 기한 처리가 있다. 이 검사들의 실패는 공개 응답에서 `MISMATCH` 하나로 나오고, 어느 검사인지는 서버 로그에만 남는다. 기한·보관·Elo 순서는 서버 시각만 쓴다 | 2 |
+| C-14 | 리플레이 내용·저장 키·학습 내보내기에 `user_id`·`guest_id`가 없고, 저장 키는 `replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`다. `started_at` + 1년 삭제 작업과 버킷 수명 주기 규칙이 있다. 삭제 요청 처리가 모든 게임의 행에 적용된다 | 2 |
 | C-15 | 백업 코드 공개 PR에 8절 검사 결과(건수·통과 여부)가 있다 | 2 첫 PR |
 
 권장(필수 아님): 로그인·경기 시작·결과 저장 429 문서화, `Set-Cookie` 헤더 문서화, 리플레이 요청 크기 상한, 닉네임 `pattern`·`maxLength`.
 
-## 12. #16과 남은 차이(PR #27 head 990298e 기준, Back이 맞추거나 PM이 정할 것)
+## 12. #16과 남은 차이(PR #27 head 845da16 기준, Back이 맞출 것)
 
-경로, 게스트 쿠키, 세션, 경기 시작 API, 상태 값(`completed`), 없는 `game_id`, 이메일 HMAC, 다른 사용자 결과(409), 같은 `match_id`의 다른 내용(409 `MATCH_ALREADY_RECORDED`), 구글 검증 실패(401 `INVALID_CREDENTIALS`), 예약어(422 `RESERVED`), 시간 이름(`survived_ms`·`best_survived_ms`, `round`), 점수 이름(`user_score`·`ai_score`), 리플레이 저장 키, 보관 기준(`started_at` + 1년), 서버 시각만 씀, `opponent_id` 공개·`deployment_id` 내부, 제출 기한 24시간(오너 확인 대기)은 #16과 같아져 표에서 뺐다. 아래 두 줄은 #16에 들어갈 예정이다(PM).
+PM 최종 기준(2026-12-23, #25 e64b825 기준, Back 확인)과 845da16이 다른 줄만 남긴다.
 
-| 항목 | 이 문서(PM 결정) | #16 PR #27 | 처리 |
+| 항목 | 이 문서(PM 최종 기준) | #16 PR #27 845da16 | 처리 |
 |---|---|---|---|
-| 기록 이전 시간 제한 | `claim_guest_id` + 세션 생성 10분 안, `GUEST_MIGRATION_EXPIRED` 409 | `claim_guest_id`만, 시간 제한 없음 | #16에 들어갈 예정(PM) |
-| 게스트 IP 제한 | 새 게스트 발급 IP별 1시간 30회, 게스트 경기 IP별 1시간 120회 | 게스트 쿠키가 없을 때만 IP로 셈 | #16에 들어갈 예정(PM) |
+| 경기 시작의 규칙 버전 | 본문 `{ opponent_id }`만, `RULES_OUTDATED` 없음 | 본문에 `rules_version`, 다르면 409 `RULES_OUTDATED` | Back이 맞춤 |
+| 시간 하한 사유 | `MISMATCH`로 합침, `TOO_FAST` 없음 | `TOO_FAST` | Back이 맞춤 |
+| 리플레이 규칙 버전 불일치 | `MISMATCH`. `UNSUPPORTED_VERSION`은 형식 버전(`version`)만 | `UNSUPPORTED_VERSION`(형식·규칙 버전) | Back이 맞춤 |
+| 결과 저장 응답 | `status`만, `end_reason` 없음 | `end_reason` 포함 | Back이 맞춤 |
+
+아래 항목은 #16과 같아졌다.
+
+- 경로, 게스트 쿠키, 세션, 경기 시작 응답, 상태 값(`started`/`completed`/`forfeit`), 없는 `game_id`, 이메일 HMAC.
+- 다른 사용자 결과(409 `MATCH_OWNER_MISMATCH`), 같은 `match_id`의 다른 내용(409 `MATCH_ALREADY_RECORDED`), 구글 검증 실패(401 `INVALID_CREDENTIALS`), 예약어(422 `RESERVED`).
+- 시간 이름(`survived_ms`·`best_survived_ms`, `round`), 점수 이름(`user_score`·`ai_score`), 리플레이 저장 키(`replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`), 보관 기준(`started_at` + 1년), 서버 시각만 씀, `opponent_id` 공개·`deployment_id` 내부, 제출 기한 24시간(오너 확인 대기).
+- 결과 저장 본문 `{ end_reason, rules_version, replay }`(`client_result` 없음)와 결과 저장의 409 `RULES_OUTDATED`, 불일치 공개 사유를 `MISMATCH` 하나로 합침(AI 입력 포함), 포기는 `status` = `forfeit`·`result` = `loss`.
+- 기록 이전 시간 제한(`claim_guest_id` + 세션 생성 10분 안, 409 `GUEST_MIGRATION_EXPIRED`), 게스트 IP 제한(새 게스트 발급 IP별 1시간 30회, 게스트 경기 IP별 1시간 120회).
 
 ## 13. 별도 제안(이번 범위 밖)
 
