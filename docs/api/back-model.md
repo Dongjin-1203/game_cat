@@ -367,6 +367,7 @@
 | AI 행 | `ai: { opponent_id, name, difficulty, algorithm, user_win_rate, deployed_at }` | 확정(LB-01, #25) |
 | 내 순위 (`GET /games/{game_id}/leaderboard/me`) | `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `rank`는 5경기 미만이면 null, `required_matches`는 5. `above`는 바로 위 행 `{ kind, opponent_id, name, elo, elo_gap }`(유저면 `opponent_id` null) | 확정(LB-01 내 순위 카드, #25) |
 
+- `elo_gap`: 리더보드에서 바로 위 행(AI 행 포함)의 API 정수 Elo에서 내 API 정수 Elo를 뺀 값. 정수, 0 이상(Elo가 같아 순서 규칙으로 뒤에 선 경우 0). 반올림한 값끼리 빼므로 화면에 보이는 두 Elo의 차와 같다. 내가 1위이면 바로 위 행이 없으므로 `above`는 null이고 `elo_gap`도 null이다. 확정(PM 2026-12-23).
 - 바로 위 행이 유저면 화면이 대전 버튼을 숨긴다(LB-01). 서버는 `kind`만 준다.
 - 모바일(LB-M)도 같은 API를 쓴다. 화면이 열을 숨긴다.
 
@@ -422,7 +423,7 @@
 | S-01 | `GET /games/{game_id}/me/matches?result=&limit=&cursor=` | 세션 | `result=all|win|loss`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`). `{ items, next_cursor }` |
 | V-01 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 세션 | 본인 경기만. 7절 조회 응답 |
 | LB-01 | `GET /games/{game_id}/leaderboard?filter=&limit=&cursor=` | 없음(세션 있으면 `is_me`) | `filter=all|user|ai`, 기본 50, 최대 100(101 이상은 422 `TOO_LARGE`), 전체 순위 번호 유지 |
-| LB-01 | `GET /games/{game_id}/leaderboard/me` | 세션 | 그 게임의 내 순위 카드 |
+| LB-01 | `GET /games/{game_id}/leaderboard/me` | 세션 | 그 게임의 내 순위 카드 `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `above.elo_gap` = 바로 위 행(AI 행 포함)의 정수 Elo − 내 정수 Elo(정수, 0 이상), 1위이면 null([6절](#6-리더보드-게임별)) |
 
 - 경로의 없는 `game_id`·`match_id`는 `NOT_FOUND` 404, 본문·쿼리의 없는 `game_id`·`opponent_id`는 `VALIDATION_ERROR` 422(`UNKNOWN`). 확정(PM).
 - 등록 게임 목록 API(`GET /games`)는 MVP 화면이 쓰지 않아 두지 않는다(웹은 `volleyball` 고정). 제안.
