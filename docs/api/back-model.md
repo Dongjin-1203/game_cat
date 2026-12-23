@@ -177,7 +177,7 @@
 | 검증 실패 | 401 `INVALID_CREDENTIALS` 하나로 답한다(사유를 나누지 않음). 화면은 "로그인하지 못했어요. 다시 시도해 주세요". #25의 `GOOGLE_AUTH_FAILED`는 이 이름으로 바꾼다 | 확정(PM, #23, L-01) |
 | 로그인 CSRF | `Origin`이 허용 출처인지 보고, 본문은 `application/json`만 받는다. 기록 이전은 로그인과 별도 요청이다 | #23 2절 |
 | 첫 로그인 | 회원을 만들고 `nickname`은 null로 둔다. 화면은 `nickname: null`이면 L-02를 연다. 게임별 Elo는 그 게임 첫 경기 때 1000으로 시작한다 | 확정(L-02, 시작 1000, #25) |
-| 닉네임 형식 | 앞뒤 공백을 지우고 NFC 정규화한 뒤 `^[가-힣A-Za-z0-9]{2,12}$`. 공백·기호·자모(ㄱ, ㅏ) 불가. 사유 코드(`fields.nickname`): 빈 값 `REQUIRED`, 2자 미만 `TOO_SHORT`, 12자 초과 `TOO_LONG`, 허용 문자 밖 `INVALID_FORMAT`. 화면 문구는 모두 같다 | 확정(2~12자, 한글·영문·숫자), 정규식은 #23, 사유 코드는 #25 |
+| 닉네임 형식 | 앞뒤 공백을 지우고 NFC 정규화한 뒤 `^[가-힣A-Za-z0-9]{2,12}$`. 공백·기호·자모(ㄱ, ㅏ) 불가. 사유 코드(`fields.nickname`): 빈 값 `REQUIRED`, 2자 미만 `TOO_SHORT`, 12자 초과 `TOO_LONG`, 허용 문자 밖 `INVALID_FORMAT`. 화면 문구는 모두 같다 | 확정(2~12자, 한글·영문·숫자), 정규식은 #23, 사유 코드는 공통 사유 코드 규칙 |
 | 닉네임 중복 | 영문 대소문자를 구분하지 않고 겹치면 `NICKNAME_TAKEN` 409(이 코드는 중복에만 쓴다). 유일 제약으로 동시 요청도 막는다 | 확정(중복 불가), 대소문자는 #23·#25 |
 | 닉네임 예약어 | AI 상대 이름(`ai_models.name` 전체, 예: 아기 고양이·챔피언 고양이), `AI`, `운영자`, `관리자`, `admin`, `gamecat`. 공백을 뺀 `nickname_key`가 예약어와 같거나 예약어를 포함하면 거부한다. 응답은 `VALIDATION_ERROR` 422(`fields.nickname` = `RESERVED`) | 확정(PM), 목록은 제안 |
 | 닉네임 변경 | 한 번 정하면 바꿀 수 없다. 다시 정하려 하면 `NICKNAME_ALREADY_SET` 409 | 확정(MVP 변경 불가) |
@@ -229,7 +229,7 @@
 
 - 같은 회원·같은 게임의 결과 처리는 `user_game_ratings` 행을 잠그고(`SELECT … FOR UPDATE`, 없으면 만들고 잠금) 순서대로 한다. Elo가 동시에 두 번 갱신되지 않게 한다.
 - GCS 업로드가 실패하면 행을 `started`로 두고 `INTERNAL_ERROR`를 준다. 화면은 R-01 "기록을 저장하지 못했어요. 다시 시도"로 같은 `match_id`를 다시 올린다.
-- `REPLAY_REJECTED`의 사유 코드는 `fields.replay`에 하나 준다: `UNSUPPORTED_VERSION`, `MISMATCH` 둘뿐이다. 불일치는 리플레이 안의 규칙 버전·재시뮬레이션·시드·게임·AI 입력·서버 시각 검사 어느 쪽이든 공개 API에서는 `MISMATCH` 하나로 합친다. 어느 쪽이 어긋났는지는 서버 로그와 이상치 감시에만 남긴다(부정 사용자에게 판정 단서를 덜 주기 위해). 화면은 `UNSUPPORTED_VERSION`만 따로 새로 고침 안내를 보인다(형식 버전 차이는 오래된 화면 탓이라 부정 판정 단서가 되지 않는다). `MISMATCH`는 하나로 처리해 사유를 나눠 보이지 않고, 다시 시도 없이 저장 실패 문구를 보인다. 확정(PM 2026-12-23).
+- `REPLAY_REJECTED`의 사유 코드는 `fields.replay`에 하나 준다: `UNSUPPORTED_VERSION`, `MISMATCH` 둘뿐이다. 불일치는 리플레이 안의 규칙 버전·재시뮬레이션·시드·게임·AI 입력·서버 시각 검사 어느 쪽이든 공개 API에서는 `MISMATCH` 하나로 합친다. 어느 쪽이 어긋났는지는 서버 로그와 이상치 감시에만 남긴다(부정 사용자에게 판정 단서를 덜 주기 위해). `REPLAY_REJECTED`를 받으면 화면은 보관한 결과를 지운다(다시 보내도 같은 결과다). 화면은 `UNSUPPORTED_VERSION`만 따로 새로 고침 안내를 보인다(형식 버전 차이는 오래된 화면 탓이라 부정 판정 단서가 되지 않는다). `MISMATCH`는 하나로 처리해 사유를 나눠 보이지 않고, 다시 시도 없이 저장 실패 문구를 보인다. 확정(PM 2026-12-23).
 
 ### 기한이 지난 경기 (`started`인 채 `submit_deadline` 지남)
 
@@ -466,7 +466,7 @@
 | `MATCH_OWNER_MISMATCH` | 409 | 경기를 시작한 주인과 저장하는 주인이 다름. 화면은 보관 결과를 지운다 |
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 올림. 화면은 보관 결과를 지운다 |
 | `RULES_OUTDATED` | 409 | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름(경기 시작에서는 확인하지 않음). 화면은 보관한 결과를 지우고 새로 고침 안내 |
-| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(리플레이 형식 버전만), `MISMATCH`(리플레이 안의 규칙 버전·재시뮬레이션·시드·게임·AI 입력 불일치와 서버 시각 검사 실패를 하나로, 어느 쪽인지는 서버 로그·이상치 감시에만). 요청 규칙 버전 차이는 `RULES_OUTDATED`. 화면은 `UNSUPPORTED_VERSION`이면 새로 고침 안내, `MISMATCH`면 사유를 나누지 않고 다시 시도 없이 저장 실패를 보인다(다시 보내도 같으므로) |
+| `REPLAY_REJECTED` | 422 | 리플레이 검증 실패. `fields.replay` 사유: `UNSUPPORTED_VERSION`(리플레이 형식 버전만), `MISMATCH`(리플레이 안의 규칙 버전·재시뮬레이션·시드·게임·AI 입력 불일치와 서버 시각 검사 실패를 하나로, 어느 쪽인지는 서버 로그·이상치 감시에만). 요청 규칙 버전 차이는 `RULES_OUTDATED`. 화면은 보관한 결과를 지우고, `UNSUPPORTED_VERSION`이면 새로 고침 안내, `MISMATCH`면 사유를 나누지 않고 다시 시도 없이 저장 실패를 보인다(다시 보내도 같으므로) |
 
 `VALIDATION_ERROR`의 `fields` 사유 코드:
 
