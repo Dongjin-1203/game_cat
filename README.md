@@ -4,7 +4,7 @@
 에이전트와 기여자 작업 기준(브랜치·커밋·PR·머지 규칙, 검증 절차)은 [AGENTS.md](AGENTS.md)를 본다.
 
 ## 현재 상태
-지금 레포에는 문서만 있다. 코드는 2026-12-18 초기화로 내렸다. 예전 코드를 되살릴지는 1단계 계획에서 정한다.
+1단계: 로컬 개발 환경과 CI 뼈대만 있다(기능 구현 없음). 코드는 2026-12-18 초기화로 내렸고, 예전 코드(게임 코어, 학습)를 되살리는 일은 2단계에서 한다.
 
 0~8단계 개발 흐름으로 진행하고, 단계마다 GitHub 마일스톤과 이슈로 작업을 나눈다.
 
@@ -14,5 +14,61 @@
 - [docs/devlog/](docs/devlog/) — 개발 일지 (초기화 전 기록)
 - [docs/ppo-integration-plan.md](docs/ppo-integration-plan.md) — PPO 도입 계획 (초기화 전 기록)
 
-## 코드·실행·학습
-게임 코어(`packages/game-core-ts`, `game_core_py`), 골든 리플레이(`shared/golden-replays`), 웹 앱(`apps/web`), 학습 파이프라인(`ml`)과 그 실행·테스트·학습 명령은 지금 없다. 1단계 이후 복원 예정이다.
+## 구성
+| 경로 | 내용 | 버전을 적는 파일 |
+| --- | --- | --- |
+| `apps/api/` | API 서버(FastAPI, uv로 의존성 관리). 지금은 라우트 없음 | `apps/api/.python-version`, `apps/api/uv.lock`, `Dockerfile` |
+| `apps/web/` | 웹(Next.js). 지금은 개발 환경 확인용 임시 화면 | `apps/web/.nvmrc`, `apps/web/package-lock.json` |
+| `compose.yaml` | 로컬 개발 환경(PostgreSQL, API, 웹) | 이미지 태그를 파일 안에 고정 |
+| `openapi.yaml` | API 명세의 유일한 기준. 1-1단계에서 PM이 확정해 추가한다 | |
+
+게임 코어(`packages/game-core-ts`, `game_core_py`), 골든 리플레이(`shared/golden-replays`), 학습 파이프라인(`ml`)은 아직 없다. 2단계에서 복원한다. 학습은 로컬 Python에서 돌리고, MLflow·fake-gcs 컨테이너는 그 코드가 생길 때 `compose.yaml`에 더한다.
+
+## 로컬 실행
+필요한 것: Docker(Compose v2 포함), Python 3(`.env` 생성 스크립트용). 명령은 저장소 루트에서 실행한다.
+
+```bash
+python scripts/init_env.py        # 처음 한 번: .env를 만든다(DB 비밀번호는 무작위)
+docker compose up --build         # DB, API, 웹을 띄운다
+```
+
+- 웹: http://localhost:3000
+- API 문서: http://localhost:8000/docs
+- DB: `127.0.0.1:5432`(이 PC에서만 접속)
+
+`init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣는다. `compose.yaml`은 프로젝트 이름(`name:`)을 고정하지 않으므로, 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. `.env`를 직접 만들었다면 이 값을 폴더마다 다르게 적는다.
+
+`apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
+
+끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터까지 삭제).
+
+## 테스트와 검사
+CI(GitHub Actions)가 PR마다 같은 검사를 한다. 로컬에서 따로 돌릴 때:
+
+```bash
+docker compose run --rm --build api-test      # API 테스트(테스트 전용 DB 사용)
+docker compose --profile test down            # 테스트 DB 끄기
+```
+
+Docker 없이 돌릴 때(uv와 Node.js 26 필요):
+
+```bash
+cd apps/api && uv sync && uv run ruff check . && uv run ruff format --check . && uv run pytest
+cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
+```
+
+테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 그 DB 이름이 `_test`로 끝나야 하고 개발용 `DATABASE_URL`과 같은 DB면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`).
+
+## CI 검사
+| 검사 이름 | 하는 일 |
+| --- | --- |
+| `api (lint, test)` | ruff 린트·형식, pytest(테스트 전용 PostgreSQL) |
+| `web (lint, typecheck, test, build)` | ESLint, TypeScript, Vitest, Next.js 빌드 |
+| `openapi.yaml contract` | `openapi.yaml`이 있으면 형식을 검증하고 FastAPI 문서와 대조한다. 없으면 건너뛴다(1-1단계 전) |
+| `dev environment (docker compose)` | 깨끗한 클론에서 위 "로컬 실행"대로 띄워 응답과 컨테이너 테스트를 확인한다 |
+| `GitGuardian Security Checks` | 비밀값 검사. 레포에 설치된 GitGuardian 앱이 올린다 |
+
+`openapi.yaml` 대조가 지금 비교하는 것은 엔드포인트 목록(메서드·경로), 파라미터의 위치·이름·필수 여부, 요청 본문의 필수 여부와 content-type, 응답 상태 코드뿐이다. 구현에만 있는 API와 이 항목이 다른 API는 실패, 명세에만 있는 API(미구현)는 경고이고 `OPENAPI_STRICT`를 켜면 실패가 된다.
+
+아직 비교하지 않는 것(2단계 보강 항목): 요청·응답 스키마의 필드와 타입, 파라미터 타입, `security`(인증), 응답 content-type, 422 오류 응답. 그래서 지금 통과해도 "명세와 일치"라는 뜻은 아니다. 개발 DB의 준비 상태를 API healthcheck에 넣는 것도 2단계 보강 항목이다(지금 API healthcheck는 서버 응답만 본다).
