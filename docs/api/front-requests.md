@@ -27,7 +27,7 @@
 | 항목 | 요청 |
 |---|---|
 | 경로 | `/api/v1` 아래. 아래 표에서는 접두어를 생략한다([Q2](#q2-경로-접두어)) |
-| 본문 | JSON, 필드 이름은 snake_case |
+| 본문 | JSON. 요청·응답 필드와 쿼리 이름은 모두 snake_case(PM 결정 2026-12-23, meal-tracker와 같음). 코드 값(`easy`, `forfeit` 등)과 오류 코드(`VALIDATION_ERROR` 등)는 각자 표기 그대로. `OpponentRef`·`MatchRecord`는 문서 안 스키마 이름이라 필드가 아니다 |
 | 일시 | ISO 8601, 시간대 포함(예: `2026-12-23T14:02:00+09:00`). 화면은 한국 시간으로 표시한다 |
 | 시간 길이 | 밀리초 정수(`_ms`). 화면이 `분:초`로 표시한다(예: `183400` → "3:03") |
 | ID | 회원·게스트·경기는 UUID 문자열. AI 상대는 배포 ID 문자열(예: `volley-hard`). 게임은 소문자 슬러그(`volleyball`) |
@@ -111,8 +111,8 @@
 | `REQUIRED` | 필수 칸 | 비어 있음 | L-02 "2~12자, 한글·영문·숫자만 쓸 수 있어요" / 그 밖은 저장 실패 |
 | `TOO_SHORT` | `nickname` | 2자 미만 | L-02 같은 문구 |
 | `TOO_LONG` | `nickname`, `replay.inputs` | 문자열 상한 초과: 12자 초과 / 리플레이 프레임 수 상한 초과 | L-02 같은 문구 / 저장 실패 |
-| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 경로 변수(`game_id`, `match_id`) | 허용 문자 밖, base64 아님, 형식 틀림 | L-02 같은 문구 / 저장 실패·불러오기 실패 |
-| `INVALID_VALUE` | `end_reason`, `filter` | 코드 값 밖 | 저장 실패·불러오기 실패 |
+| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, 본문의 `replay.game_id`, 경로 변수(`game_id`, `match_id`) | 허용 문자 밖, base64 아님, 형식 틀림 | L-02 같은 문구 / 저장 실패·불러오기 실패 |
+| `INVALID_VALUE` | `end_reason`, `filter`, 본문의 `replay.game_id` | 코드 값 밖 / 등록되지 않은 게임이거나 경로의 `game_id`와 다름 | 저장 실패·불러오기 실패 |
 | `TOO_LARGE` | `limit`, `client_result`의 점수·프레임 수 | 수치 상한 초과(예: `limit` 51 이상) | 불러오기 실패·저장 실패 |
 
 - 빈 본문: 변경 요청에 바꿀 필드가 하나도 없으면 `422 VALIDATION_ERROR`(meal-tracker의 빈 PATCH 규칙과 같음). 이 문서에는 PATCH가 없고, `PUT /me/nickname`의 빈 본문은 `fields.nickname: REQUIRED`다.
@@ -528,7 +528,7 @@ meal-tracker와 같은 방식이다(PM 결정 2026-12-23). `HttpOnly` 쿠키는 
 }
 ```
 
-- `replay.game_id`·`rules_version`: 리플레이 공용 형식에 들어가는 값(오너 결정, 형식 세부는 AI 몫). 경로의 `game_id`와 다르면 `422 REPLAY_REJECTED`.
+- `replay.game_id`·`rules_version`: 리플레이 공용 형식에 들어가는 값(오너 결정, 형식 세부는 AI 몫). 본문의 `replay.game_id`가 형식이 틀리면 `422 VALIDATION_ERROR`(`fields.replay.game_id: INVALID_FORMAT`), 등록되지 않았거나 경로의 `game_id`와 다르면 `422 VALIDATION_ERROR`(`fields.replay.game_id: INVALID_VALUE`)다(경로가 아닌 본문 값이므로 404가 아니다, [Q17](#q17-잘못된-game_id는-어떻게-돌려주나)).
 - `inputs`: 프레임별 1바이트(하위 4비트 = 유저 P1, 상위 4비트 = AI P2)의 base64. 위 값은 합성 예시다.
 - 서버는 `seed`가 발급값과 같은지, Python 코어로 재시뮬레이션한 점수가 `client_result`와 같은지 확인한다. `finished`는 한쪽이 15점에 닿아야 하고, `forfeit`은 닿기 전이어야 한다. 어긋나면 `422 REPLAY_REJECTED`.
 - 버틴 시간은 화면이 보내지 않는다. 서버가 리플레이로 계산한다(계산 방식은 Back·AI 안을 오너가 확정). 일시정지 동안은 리플레이 프레임이 진행되지 않는다. 일시정지 시간이나 포기 시각을 따로 세야 하는 계산 방식으로 정해지면 요청 필드를 추가한다.
@@ -828,6 +828,7 @@ PM 결정(2026-12-23): Q3은 앞서 결정됐고, Q1·Q2·Q4·Q5·Q7~Q13·Q15~Q1
 
 - **결정됨(PM 2026-12-23): 추천안대로.**
 - 결정: 등록되지 않은 `game_id`(예: `/games/tennis/...`)는 `404 NOT_FOUND`로 돌려준다. 경로의 자원이 없는 것과 같은 뜻이고 새 오류 코드가 필요 없다. 형식이 틀린 값(대문자, 공백 등)은 meal-tracker 공통 규칙대로 `422 VALIDATION_ERROR`, `fields.game_id: INVALID_FORMAT`이다. 다른 게임의 `match_id`·`opponent_id`를 섞어 부르는 경우도 404.
+- 본문과 쿼리의 잘못된 `game_id`(형식 오류, 등록 안 됨, 경로와 다름)는 경로가 아니므로 `422 VALIDATION_ERROR`다(PM 기준 2026-12-23). 지금 본문에 `game_id`가 들어가는 곳은 결과 저장의 `replay.game_id`뿐이고, 쿼리에는 없다.
 - 화면은 `volleyball` 고정이라 이 오류가 나면 배포 설정 문제다. 공통 "불러오지 못했어요"로 처리하고 따로 문구를 두지 않는다.
 
 ## 8. 이 문서에 없는 것
