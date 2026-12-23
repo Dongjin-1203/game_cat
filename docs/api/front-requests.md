@@ -124,17 +124,16 @@
 | 사유 코드 | 필드 | 뜻 | 화면 문구·처리 |
 |---|---|---|---|
 | `REQUIRED` | 필수 칸 | 비어 있음 | L-02 "2~12자, 한글·영문·숫자만 쓸 수 있어요" / 그 밖은 저장 실패 |
-| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, `end_reason`, `result`(전적 쿼리), `filter`(리더보드 쿼리), 본문의 `replay.game_id`, 경로 변수(`game_id`, `match_id`) | 형식·길이·허용 문자·코드 값이 틀림(코드 값 오류도 이 코드, 따로 `INVALID_VALUE`를 두지 않는다). 닉네임은 길이(2자 미만, 12자 초과)와 문자 오류를 모두 이 코드 하나로 준다(화면 문구가 하나) | L-02 같은 문구 / 저장 실패·불러오기 실패 |
+| `INVALID_FORMAT` | `nickname`, `replay.inputs`, `opponent_id`, `cursor`, `end_reason`, `result`(전적 쿼리), `filter`(리더보드 쿼리), 본문의 `replay.game_id`, 경로 변수(`game_id`, `match_id`) | 형식·길이·허용 문자·코드 값이 틀림(코드 값 오류도 이 코드, 따로 `INVALID_VALUE`를 두지 않는다. #16도 같음). 닉네임은 길이(2자 미만, 12자 초과)와 문자 오류를 모두 이 코드 하나로 준다(화면 문구가 하나) | L-02 같은 문구 / 저장 실패·불러오기 실패 |
 | `RESERVED` | `nickname` | 예약어 닉네임(운영·시스템용으로 막아 둔 이름. 목록은 Back이 관리)(PM 결정 2026-12-23) | L-02 "쓸 수 없는 닉네임이에요"(안, 문구는 명세 #21) |
 | `TOO_LONG` | `replay` | 리플레이 프레임 수 상한(#16: 108,000프레임, 30분) 초과 | 저장 실패(다시 시도 없이) |
 | `TOO_LARGE` | `limit` | 수치 상한 초과: `limit` 101 이상이면 `422`, `fields.limit: TOO_LARGE`(PM 결정) | 불러오기 실패 |
 | `UNKNOWN` | `opponent_id`(경기 시작 본문), 본문의 `replay.game_id` | 형식은 맞지만 모르는 값: 배포에 없거나 다른 게임의 상대, 등록되지 않은 게임 | 경기 시작: 상대 목록을 다시 불러오고 G-01 시작 실패 / 결과 저장: 저장 실패(다시 시도 없이) |
 | `NOT_ALLOWED` | `end_reason` | 게스트 경기의 `forfeit`(게스트 포기는 기록하지 않음, [Q7](#q7-게스트가-중간에-그만둔-경기를-올리나)) | 화면은 보내지 않는다. 오면 보관 결과를 지운다 |
-| `MISMATCH` | `replay`(`REPLAY_REJECTED`) | 리플레이의 게임·시드·규칙 버전이 경기 시작 때 서버가 기록한 값과 다름(본문 `replay.game_id`가 경로와 다른 경우 포함), 재시뮬레이션 점수·끝난 이유·AI 입력이 맞지 않음. 불일치 사유는 이 하나다(AI 입력 불일치를 따로 나누지 않는다, PM 확정) | `REPLAY_REJECTED`와 같이 처리 |
+| `MISMATCH` | `replay`(`REPLAY_REJECTED`) | 리플레이의 게임·시드·규칙 버전이 경기 시작 때 서버가 기록한 값과 다름(본문 `replay.game_id`가 경로와 다른 경우 포함), 재시뮬레이션 점수·끝난 이유·AI 입력이 맞지 않음, 서버 시각 검사 실패(시작부터 제출까지 걸린 시간이 리플레이 길이보다 짧음). 불일치 사유는 이 하나다(AI 입력 불일치와 시각 검사 실패를 따로 나누지 않고, 어느 쪽인지는 서버 로그에만 남긴다, PM 확정·#16 6257084) | `REPLAY_REJECTED`와 같이 처리 |
 | `UNSUPPORTED_VERSION` | `replay`(`REPLAY_REJECTED`) | 리플레이 형식 버전(`replay.version`)을 서버가 받지 않음. 규칙 버전 불일치는 `RULES_OUTDATED` | 보관 결과를 지우고 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
-| `TOO_FAST` | `replay`(`REPLAY_REJECTED`) | 경기 시작부터 업로드까지 걸린 시간이 리플레이 길이보다 짧음 | `REPLAY_REJECTED`와 같이 처리 |
 
-`REPLAY_REJECTED` 처리: 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. R-01은 "기록을 저장하지 못했어요"만 보인다. `fields.replay: UNSUPPORTED_VERSION`만 위의 새로 고침 안내를 더한다. 그 밖의 사유(`MISMATCH`, `TOO_FAST`)는 문구가 같다. `RULES_OUTDATED`도 보관 결과를 지우고 다시 시도를 숨기며 새로 고침 안내를 보인다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
+`REPLAY_REJECTED` 처리(PM 결정): 다시 보내도 같은 결과이므로 사유와 관계없이 보관 결과를 지우고 다시 시도 버튼을 숨긴다. 사유는 `UNSUPPORTED_VERSION`과 `MISMATCH` 둘뿐이다. `UNSUPPORTED_VERSION`만 새로 고침 안내("새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침")를 따로 보인다. `MISMATCH`는 어떤 불일치든 하나로 처리해 R-01에 "기록을 저장하지 못했어요"만 보인다. `RULES_OUTDATED`도 보관 결과를 지우고 다시 시도를 숨기며 새로 고침 안내를 보인다. 같은 처리를 `VALIDATION_ERROR`의 `fields.replay: TOO_LONG`, `fields.replay.game_id: UNKNOWN`, `fields.end_reason: NOT_ALLOWED`에도 쓴다(다시 보내도 같은 결과).
 
 - 빈 본문: 변경 요청에 바꿀 필드가 하나도 없으면 `422 VALIDATION_ERROR`(빈 PATCH도 같다). 이 문서에는 PATCH가 없고, `PUT /me/nickname`의 빈 본문은 `fields.nickname: REQUIRED`다.
 
@@ -177,7 +176,7 @@
 
 | 동작 ID | 동작 | 요청 | 인증 | 필요한 오류·상태 |
 |---|---|---|---|---|
-| G01-1 | 경기 시작: 경기 ID·시드 발급(게스트 쿠키가 없으면 함께 발급) | `POST /games/{game_id}/matches` | 게스트·회원(세션이 없으면 게스트) | 준비 중(Canvas 위 로딩), 시작 실패(불러오기 실패 + 다시 시도 + 홈), `VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`, 상대가 배포에서 빠짐 → 상대 목록을 다시 불러온다), `RATE_LIMITED`(게스트 IP 제한 포함). 규칙 버전은 시작 때 비교하지 않고 결과 저장에서 확인한다(`RULES_OUTDATED`) |
+| G01-1 | 경기 시작: 경기 ID·시드 발급(게스트 쿠키가 없으면 함께 발급) | `POST /games/{game_id}/matches` | 게스트·회원(세션이 없으면 게스트) | 준비 중(Canvas 위 로딩), 시작 실패(불러오기 실패 + 다시 시도 + 홈), `VALIDATION_ERROR`(`fields.opponent_id: UNKNOWN`, 상대가 배포에서 빠짐 → 상대 목록을 다시 불러온다), `RATE_LIMITED`(게스트 IP 제한 포함), 로그인 만료(세션 쿠키가 있는데 만료·무효면 `401 UNAUTHORIZED`, 경기 전이므로 L-01을 바로 연다). 규칙 버전은 시작 때 비교하지 않고 결과 저장에서 확인한다(`RULES_OUTDATED`) |
 | G01-2 | AI 모델 가중치 받기 | `GET {model.url}`(`GET /games/{game_id}/opponents` 응답의 정적 파일 주소. API 아님) | 없음 | 받는 중, 실패는 G01-1 시작 실패와 같음 |
 | G01-3 | 점수판, 상대 이름·난이도·알고리즘 배지, 키 안내 | G01-1 응답의 `opponent`와 화면 상태를 쓴다 | - | - |
 | G01-4 | 일시정지(Esc, 탭 전환·포커스 잃음) / G-02 "계속하기" | 없음(화면) | - | 일시정지한 시간을 버틴 시간에 넣을지는 Back·AI 안을 오너가 확정 |
@@ -562,7 +561,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 - `replay` 안의 키는 리플레이 공용 형식이라 세부(키 이름 포함)는 AI 몫이다. 이 문서의 예시는 API 규칙대로 snake_case로 적었다.
 - `replay.game_id`·`rules_version`: 리플레이 공용 형식에 들어가는 값(오너 결정). 본문의 `replay.game_id`가 형식이 틀리면 `422 VALIDATION_ERROR`(`fields.replay.game_id: INVALID_FORMAT`), 등록되지 않았으면 `422 VALIDATION_ERROR`(`fields.replay.game_id: UNKNOWN`)다(경로가 아닌 본문 값이므로 404가 아니다, [Q17](#q17-잘못된-game_id는-어떻게-돌려주나)). 등록된 게임이지만 경로·경기 시작 때 값과 다르면 `422 REPLAY_REJECTED`(`fields.replay: MISMATCH`, #16).
 - `inputs`: 프레임별 1바이트(하위 4비트 = 유저 P1, 상위 4비트 = AI P2)의 base64. 위 값은 합성 예시다.
-- 서버 검사(#16 4절): 시드·규칙 버전이 시작 때 기록과 같은지, 재시뮬레이션 결과가 `end_reason`과 맞는지(`completed`는 한쪽 15점, `forfeit`은 15점 전), 업로드가 리플레이 길이보다 너무 빠르지 않은지. 어긋나면 `422 REPLAY_REJECTED`와 `fields.replay` 사유(1절).
+- 서버 검사(#16 4절): 시드·규칙 버전이 시작 때 기록과 같은지, 재시뮬레이션 결과가 `end_reason`과 맞는지(`completed`는 한쪽 15점, `forfeit`은 15점 전), 업로드가 리플레이 길이보다 너무 빠르지 않은지(서버 시각 검사). 어긋나면 `422 REPLAY_REJECTED`, `fields.replay: MISMATCH`(1절). 리플레이 형식 버전만 `UNSUPPORTED_VERSION`이다.
 - 게스트 경기는 `completed`만 올린다. `forfeit`이면 `422 VALIDATION_ERROR`(`fields.end_reason: NOT_ALLOWED`).
 - 버틴 시간은 화면이 보내지 않는다. 서버가 리플레이로 계산한다(계산 방식은 Back·AI 안을 오너가 확정). 일시정지 동안은 리플레이 프레임이 진행되지 않는다. 일시정지 시간이나 포기 시각을 따로 세야 하는 계산 방식으로 정해지면 요청 필드를 추가한다.
 - 프레임 수 상한은 #16의 108,000프레임(30분)이다. 넘으면 `422 VALIDATION_ERROR`(`fields.replay: TOO_LONG`).
@@ -833,7 +832,7 @@ PM 결정(2026-12-23): Q3은 앞서 결정됐고, Q2·Q5·Q7·Q9~Q13·Q15·Q16�
 | 상태 | 문구 |
 |---|---|
 | G-01 시작 실패(`POST /games/{game_id}/matches`·모델 파일) | 공통 "불러오지 못했어요" + "다시 시도" + "홈으로" |
-| 규칙 버전이 다름(결과 저장의 `RULES_OUTDATED`, 리플레이 형식 버전의 `fields.replay: UNSUPPORTED_VERSION`) | "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침" |
+| 규칙 버전이 다름(결과 저장의 `RULES_OUTDATED`, 리플레이 형식 버전의 `fields.replay: UNSUPPORTED_VERSION`). `REPLAY_REJECTED` 가운데 이 안내를 보이는 것은 `UNSUPPORTED_VERSION`뿐이고 `MISMATCH`는 R-01 저장 실패 문구만 보인다 | "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침" |
 | `RATE_LIMITED` | "잠시 후 다시 시도해 주세요" |
 | 게스트 기록 이전 시간 지남(`GUEST_MIGRATION_EXPIRED`, #16 5b68f92 뒤 추가, 명세 #21) | "게스트 기록을 옮기지 못했어요. 다음에 로그인할 때 다시 옮길게요"(안) |
 | H-01 배포된 상대 없음 | "지금은 대전할 수 있는 상대가 없어요" |
