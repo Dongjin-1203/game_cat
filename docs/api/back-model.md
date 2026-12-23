@@ -240,7 +240,7 @@
 
 ### 버틴 시간 (서버 계산)
 
-목표: 브라우저가 보낸 시간을 믿지 않고, 일부러 경기를 끄거나 늦추는 플레이가 유리해지지 않게 한다. 확정(오너 2026-12-23): **일시정지를 뺀 실제 플레이 틱을 `round(틱 × 1000 / 60)` ms로 바꾼 값**(`survived_ms`). 리더보드에는 그 사람의 `best_survived_ms`와 AI를 이겼는지를 함께 보이고, 순위는 Elo다([Q1·Q2](#10-열린-질문)).
+목표: 브라우저가 보낸 시간을 믿지 않고, 일부러 경기를 끄거나 늦추는 플레이가 유리해지지 않게 한다. 확정(오너 2026-12-23): **일시정지를 뺀 실제 플레이 틱을 `round(틱 × 1000 / 60)` ms로 바꾼 값**(`survived_ms`). 리더보드에는 그 사람의 `best_survived_ms`와 `has_won_vs_ai`(그 회원이 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지)를 함께 보이고, 순위는 Elo다([Q1·Q2](#10-열린-질문)).
 
 1. **실제 플레이 틱만 센다.** 재시뮬레이션한 리플레이의 틱을 센다. G-02 일시정지 중에는 게임이 진행되지 않아 리플레이에 프레임이 없으므로 저절로 빠진다. 탭 전환·창 포커스 잃음도 G-02로 멈추므로 같다. 득점 뒤 서브 대기(`POINT_PAUSE_FRAMES`, 60틱)는 일시정지가 아니므로 플레이 틱에 넣는다.
 2. **끝까지 센다.** 우승이면 유저가 15점을 낸 프레임까지, 패배면 AI가 15점을 낸 프레임까지다. 랠리를 더 하면 시간이 늘기만 하므로 중간에 끝내서 더 긴 기록을 얻을 수 없다.
@@ -363,12 +363,12 @@
 
 모두 확정(PM 2026-12-23).
 
-리더보드에 보일 값(#25 모양. 순위는 Elo로 매기고, 버틴 시간과 우승 여부는 유저 행 `best_record`로 보인다):
+리더보드에 보일 값(#25 모양. 순위는 Elo로 매기고, 버틴 시간은 유저 행 `best_record`, AI를 이겼는지는 유저 행 `has_won_vs_ai`로 보인다):
 
 | 행 | 값 | 상태 |
 |---|---|---|
 | 공통 | `rank`, `kind`(`user`/`ai`), `elo`(정수), `is_me` | 확정(LB-01 열) |
-| 유저 행 | `user: { nickname, rated_match_count, win_rate, best_record }`. `best_record`는 `{ opponent, won, survived_ms, user_score, ai_score, started_at }`이고 `best_record_match_id` 경기에서 만든다 | 확정(경기 수·승률, 오너 결정 추가), 고르는 기준은 [Q1](#10-열린-질문) |
+| 유저 행 | `user: { nickname, rated_match_count, win_rate, best_record, has_won_vs_ai }`. `best_record`는 `{ opponent, won, survived_ms, user_score, ai_score, started_at }`이고 `best_record_match_id` 경기에서 만든다. `best_record.won`은 그 최고 버틴 시간 경기의 승패일 뿐이다(진 경기일 수 있다). `has_won_vs_ai`(boolean)는 그 회원이 그 게임 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지이고, 상대 AI를 지정하는 필터가 걸려 있으면 그 AI 기준이다. 조회 때 `matches`(`result` = `win`)에서 구한다. AI 행에는 `user` 객체가 없으므로 이 필드도 없다 | 확정(경기 수·승률, 오너 결정 추가), 고르는 기준은 [Q1](#10-열린-질문) |
 | AI 행 | `ai: { opponent_id, name, difficulty, algorithm, user_win_rate, deployed_at }` | 확정(LB-01, #25) |
 | 내 순위 (`GET /games/{game_id}/leaderboard/me`) | `{ game_id, rank, elo, rated_match_count, required_matches, above }`. `rank`는 5경기 미만이면 null, `required_matches`는 5. `above`는 바로 위 행 `{ kind, opponent_id, name, elo, elo_gap }`(유저면 `opponent_id` null) | 확정(LB-01 내 순위 카드, #25) |
 
@@ -485,7 +485,7 @@
 
 | # | 질문 | 추천안 |
 |---|---|---|
-| Q1 | 리더보드 유저 행의 버틴 시간·우승 여부(#25 Q14와 합침) | 확정(오너 2026-12-23): 유저 행에 그 사람의 `best_survived_ms`(최고 버틴 시간)와 AI를 이겼는지를 함께 보인다. 순위는 Elo다. `best_record`는 버틴 시간이 가장 긴 경기로 고른다 |
+| Q1 | 리더보드 유저 행의 버틴 시간·우승 여부(#25 Q14와 합침) | 확정(오너 2026-12-23): 유저 행에 그 사람의 `best_survived_ms`(최고 버틴 시간)와 `has_won_vs_ai`(그 회원이 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지)를 함께 보인다. 상대 AI 필터가 있으면 그 AI 기준이다. `best_record.won`과는 다른 값이다. 순위는 Elo다. `best_record`는 버틴 시간이 가장 긴 경기로 고른다 |
 | Q2 | 버틴 시간 계산 방식 | 확정(오너 2026-12-23): 일시정지를 뺀 실제 플레이 틱을 `round(틱 × 1000 / 60)` ms로 바꾼 값(`survived_ms`). 브라우저 시간은 쓰지 않는다, 포기는 포기 시점까지, 기한 초과 포기는 기록 없음, 한 경기는 플레이 시간 30분이 되면 `forfeit`(`result` = `loss`)로 끝난다([4절 버틴 시간](#버틴-시간-서버-계산)) |
 | Q3 | 늦은 결과 저장 기한(#25 Q6과 합침). 시작한 경기의 결과를 언제까지 받나, 그 안에 오지 않은 회원 경기는 어떻게 하나 | 확정(오너 2026-12-23): 서버 `started_at` 기준 **24시간**. 안 들어오면 `forfeit`(`result` = `loss`, 0 : 0 포기로 보고 Elo는 남은 랠리 15개를 AI 득점, 버틴 시간 없음)으로 처리해 탭을 닫아 Elo·승률을 지키는 플레이를 막는다. 로그인 만료로 보관한 결과도 24시간 안에 다시 로그인하면 저장된다(#25 Q6의 2시간이면 다음 날 다시 접속한 사용자의 보관 결과가 포기로 바뀐다). 게스트 경기는 기한이 지나면 지운다 |
 | Q4 | AI 입력 대조의 온도 난수 규칙 | AI #17과 정한다. 추천: 온도 난수를 경기 시드에서 만든다(보정 잡이 이미 브라우저 AI를 프레임 단위로 재현, design.md 4-2). 전제: 시드 난수와 Python·TS 모델 출력의 비트 일치(2단계 테스트 요구사항). 지키지 못하면 대조 대신 이상치 감시(제안, [4절 검증](#검증-한-트랜잭션) 3번) |
@@ -578,7 +578,7 @@
 | D1 | 경기별 우승 여부 저장 | 2절 matches `result`, 응답 `record.won` |
 | D2 | 경기별 버틴 시간 저장 | 2절 matches `survived_ticks`, 응답 `record.survived_ms` |
 | D3 | 버틴 시간을 서버 검증 관점으로 계산, 일부러 끄는 플레이가 유리하지 않게 | 4절 버틴 시간·기한이 지난 경기, Q2·Q3 |
-| D4 | 리더보드에 최고 버틴 시간·우승 여부 표시 | 2절 user_game_ratings, 6절 보일 값(`best_record`)·순서, Q1 |
+| D4 | 리더보드에 최고 버틴 시간·우승 여부 표시 | 2절 user_game_ratings, 6절 보일 값(`best_record`, `has_won_vs_ai`)·순서, Q1 |
 | D5 | 결과(R-01)에 같은 값 | 4절 응답 `record` |
 | D6 | 전적(S-01)에 같은 값 | 5절 전적 지표 `best_survived_ms`, 경기 목록 `record` |
 | D7 | 게임 등록표 `games`(game_id, 이름, 규칙 버전), 등록 게임은 `volleyball` 하나 | 2절 games |
