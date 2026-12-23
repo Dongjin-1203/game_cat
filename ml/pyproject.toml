@@ -23,6 +23,7 @@ volley-train = "volley_ml.train:main"
 volley-eval = "volley_ml.evaluate:main"
 volley-export = "volley_ml.export:main"
 volley-calibrate = "volley_ml.calibrate:main"
+volley-web-texts = "volley_ml.calibrate:texts_main"
 volley-verify = "volley_ml.compare:verify_main"
 volley-match = "volley_ml.compare:match_main"
 

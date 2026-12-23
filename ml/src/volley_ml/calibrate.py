@@ -26,6 +26,7 @@ the registry if any tier's verification is invalid.
 
     uv run volley-calibrate --model stage1=runs:/<id>/onnx --model stage2=models:/volley-agent/3
     uv run volley-calibrate ... --deploy   # also publish the 4 tiers to the web app
+    uv run volley-web-texts                # only rewrite the tiers' names and taglines (TIER_WEB, TIER_TAGLINE)
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ from .export import (
     publish_web_models,
     read_champion,
     resolve_model_source,
+    set_web_texts,
     web_lock,
 )
 from .policies import choose_action
@@ -85,6 +87,13 @@ TIER_WEB = {
     "normal": ("volley-normal", "훈련생 고양이"),
     "hard": ("volley-hard", "베테랑 고양이"),
     "champion": ("volley-champion", "챔피언 고양이"),
+}
+# One-line introduction under each tier's name on the home screen's opponent card.
+TIER_TAGLINE = {
+    "easy": "공만 보면 일단 달려들고 보는 새내기",
+    "normal": "기본기를 하나씩 몸에 익히는 중",
+    "hard": "빈틈을 놓치지 않고 스파이크를 꽂는다",
+    "champion": "코트를 좀처럼 내주지 않는 최강자",
 }
 DELAYS = (0, 2, 4, 6, 8, 10, 12, 16)
 # Q-values are in points (median top-2 gap 0.01), so the grid stays small.
@@ -396,7 +405,7 @@ def tier_models(chosen: dict[str, Trial], sources: dict[str, str], onnx_files: d
     for tier, t in chosen.items():
         model_id, display = TIER_WEB[tier]
         models.append(prepare_web_model(onnx_files[t.model], model_id, display, tier, t.elo, sources[t.model],
-                                        t.temperature, t.reaction_delay, algo=t.algo))
+                                        t.temperature, t.reaction_delay, algo=t.algo, tagline=TIER_TAGLINE[tier]))
     return models, mode
 
 
@@ -554,6 +563,24 @@ def check_champion_match(run_id: str, candidate: Trial, candidate_layers: Layers
     if not r["win_rate"] >= CHAMPION_WIN_RATE:
         raise ValueError(f"champion match {run_id}: win rate {r['win_rate']:.3f} < {CHAMPION_WIN_RATE}")
     return r, p["champion_identity"]
+
+
+def tier_texts() -> dict[str, tuple[str, str]]:
+    """{model id: (name, tagline)} of the four tiers, as volley-calibrate writes them."""
+    return {model_id: (name, TIER_TAGLINE[tier]) for tier, (model_id, name) in TIER_WEB.items()}
+
+
+def texts_main(argv: list[str] | None = None) -> None:
+    """volley-web-texts: writes the tiers' names and taglines into a deployed web
+    folder without measuring or converting anything (export.set_web_texts())."""
+    parser = argparse.ArgumentParser(description="Rewrite the names and taglines of the deployed tiers")
+    parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
+    args = parser.parse_args(argv)
+    try:
+        changed = set_web_texts(args.web_dir, tier_texts())
+    except (ValueError, OSError) as e:  # ChampionGuardError and WebLockError are ValueErrors
+        parser.error(str(e))
+    print(f"texts updated: {', '.join(changed) or 'none (already up to date)'}")
 
 
 def main(argv: list[str] | None = None) -> None:

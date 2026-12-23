@@ -66,6 +66,8 @@ WEB_FILE_PREFIX = "/models/"  # manifest "file" values are URLs under apps/web/p
 # A model id is the stem of one file in the web folder: no separators, dots or upper case.
 MODEL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CHAMPION_MODES = ("none", "first", "replace", "keep")
+# Longest name or tagline in the manifest (ai_models.name / tagline are String(255)).
+DISPLAY_TEXT_MAX = 255
 
 
 class _ScoreNetWrapper(torch.nn.Module):
@@ -153,6 +155,20 @@ def check_model_id(model_id: str) -> str:
     return model_id
 
 
+def check_display_text(text: str, what: str, *, allow_empty: bool = False) -> str:
+    """`text` if it can be shown as one line on an opponent card: a string of at
+    most DISPLAY_TEXT_MAX characters (the API stores name and tagline in 255),
+    without line breaks or surrounding spaces. Else ValueError."""
+    if not isinstance(text, str):
+        raise ValueError(f"{what} must be a string, got {type(text).__name__}")
+    if not text and allow_empty:
+        return text
+    if not text or text != text.strip() or any(c in text for c in "\r\n") or len(text) > DISPLAY_TEXT_MAX:
+        raise ValueError(f"{what} {text!r}: use one non-empty line of at most {DISPLAY_TEXT_MAX} characters "
+                         "without surrounding spaces")
+    return text
+
+
 @dataclass(frozen=True)
 class WebModel:
     """A model checked and converted for the web app, not written anywhere yet."""
@@ -177,11 +193,13 @@ def prepare_web_model(
     reaction_delay: int = 0,
     *,
     algo: str,
+    tagline: str = "",
 ) -> WebModel:
     """The model's web weights and manifest entry, in memory.
 
     `algo` (dqn) says what the scores are (Q-values); the web app treats an
-    entry without it as dqn.
+    entry without it as dqn. `tagline` is the one-line introduction the home
+    screen shows under the name (check_display_text()).
 
     `source` (the MLflow model URI) is not published: the public manifest holds
     no run IDs or registry URIs. Which run a deployed model came from stays in
@@ -195,6 +213,7 @@ def prepare_web_model(
 
     check_model_id(model_id)
     check_algo(algo)
+    name, tagline = check_display_text(name, "name"), check_display_text(tagline, "tagline", allow_empty=True)
     temperature = check_temperature(temperature)  # also keeps Infinity/NaN out of the JSON
     if reaction_delay < 0:
         raise ValueError(f"reaction_delay must be >= 0, got {reaction_delay}")
@@ -218,6 +237,7 @@ def prepare_web_model(
         "game_id": GAME_ID,
         "id": model_id,
         "name": name,
+        "tagline": tagline,
         "difficulty": difficulty,
         "algo": algo,
         "file": f"{WEB_FILE_PREFIX}{model_id}.bin",
@@ -248,12 +268,13 @@ def deploy_to_web(
     *,
     algo: str,
     first_champion: bool = False,
+    tagline: str = "",
 ) -> Path:
     """Writes one model into `web_dir` (its .bin and manifest entry) through
     publish_web_models(). It never replaces a champion: `first_champion` writes
     one into a folder that has none; replacing goes through volley-calibrate."""
     model = prepare_web_model(onnx_path, model_id, name, difficulty, elo, source, temperature, reaction_delay,
-                              algo=algo)
+                              algo=algo, tagline=tagline)
     (target,) = publish_web_models(web_dir, [model], champion="first" if first_champion else "none")
     return target
 
@@ -507,6 +528,52 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
         _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
         _swap_in(staging, web_dir)
     return [web_dir / f"{m.model_id}.bin" for m in models]
+
+
+def set_web_texts(web_dir: Path, texts: dict[str, tuple[str, str]], *, lock: WebLock | None = None) -> list[str]:
+    """Rewrites only the display texts (`name`, `tagline`) of the manifest
+    entries in `texts` ({model id: (name, tagline)}), in `web_dir`, under its
+    deploy lock. Weights, Elo and knobs stay as they are: no .bin file is
+    written and every other key of every entry is kept, so a deployed set gets
+    its texts without being measured again. Each id must be listed exactly once.
+    Fail-closed like the deploys: a champion that cannot be verified refuses
+    the write, and its champion_identity() must be the same afterwards.
+    Returns the ids whose entry changed."""
+    if lock is None:
+        with web_lock(web_dir) as own:
+            return set_web_texts(web_dir, texts, lock=own)
+    _require_lock(web_dir, lock)
+    for model_id, (name, tagline) in texts.items():
+        check_model_id(model_id)
+        check_display_text(name, f"{model_id} name")
+        check_display_text(tagline, f"{model_id} tagline", allow_empty=True)
+    before = read_champion(web_dir)  # fail-closed
+    manifest = read_manifest(web_dir)
+    changed = []
+    for model_id, (name, tagline) in texts.items():
+        hits = [i for i, e in enumerate(manifest["models"]) if e["id"] == model_id]
+        if len(hits) != 1:
+            raise ValueError(f"{model_id}: {len(hits)} entries in {web_dir / 'manifest.json'}, expected 1")
+        old = manifest["models"][hits[0]]
+        # Same key order as prepare_web_model(): tagline right after name.
+        new = {}
+        for key, value in old.items():
+            if key == "tagline":
+                continue
+            new[key] = name if key == "name" else value
+            if key == "name":
+                new["tagline"] = tagline
+        if new != old or list(new) != list(old):
+            manifest["models"][hits[0]] = new
+            changed.append(model_id)
+    if not changed:
+        return changed
+    _write_manifest(web_dir, manifest)
+    after = read_champion(web_dir)
+    if (before is None) != (after is None) or (
+            before is not None and champion_identity(*before) != champion_identity(*after)):
+        raise ChampionGuardError(f"rewriting the texts of {web_dir} changed its champion")
+    return changed
 
 
 def _swap_in(staging: Path, web_dir: Path) -> None:
@@ -797,6 +864,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("model_uri", help="e.g. models:/volley-agent@champion or runs:/<run_id>/onnx")
     parser.add_argument("--id", required=True, help="model id used in the web app, e.g. dqn-v1")
     parser.add_argument("--name", required=True, help="display name, e.g. '훈련생 고양이'")
+    parser.add_argument("--tagline", default="", help="one-line introduction shown under the name")
     parser.add_argument("--difficulty", default="normal", choices=["easy", "normal", "hard", "champion"])
     parser.add_argument(
         "--temperature", type=float, help="softmax temperature used in the browser. Default: 0 (argmax)"
@@ -856,6 +924,7 @@ def main(argv: list[str] | None = None) -> None:
             args.reaction_delay,
             algo=algo,
             first_champion=args.first_champion,
+            tagline=args.tagline,
         )
     except (ChampionGuardError, WebLockError) as e:
         parser.error(str(e))
