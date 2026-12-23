@@ -36,7 +36,7 @@ docker compose up --build         # DB, API, 웹을 띄운다
 - API 문서: http://localhost:8000/docs
 - DB: `127.0.0.1:5432`(이 PC에서만 접속)
 
-`init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣는다. `compose.yaml`은 프로젝트 이름(`name:`)을 고정하지 않으므로, 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. `.env`를 직접 만들었다면 이 값을 폴더마다 다르게 적는다.
+`init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣고, `compose.yaml`은 프로젝트 이름을 이 값에서만 가져온다(`name: ${COMPOSE_PROJECT_NAME:?...}`). 그래서 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고, 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. 값이 없거나 비면 compose가 폴더 이름으로 돌아가지 않고 멈춘다. 이전에 만든 `.env`라 값이 없으면 `python scripts/init_env.py`를 다시 실행한다. `.env`는 그대로 두고 넣을 한 줄을 알려 준다.
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
 
@@ -47,7 +47,7 @@ CI(GitHub Actions)가 PR마다 같은 검사를 한다. 로컬에서 따로 돌�
 
 ```bash
 docker compose run --rm --build api-test      # API 테스트(테스트 전용 DB 사용)
-docker compose --profile test down            # 테스트 DB 끄기
+docker compose --profile test rm --stop --force test-db   # 테스트 DB만 끄기(개발 환경은 그대로)
 ```
 
 Docker 없이 돌릴 때(uv와 Node.js 26 필요):
@@ -58,7 +58,7 @@ cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm ru
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
 ```
 
-테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 그 DB 이름이 `_test`로 끝나야 하고 개발용 `DATABASE_URL`과 같은 DB면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`).
+테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`이 있으면 psycopg가 실제로 접속할 DB 이름(쿼리의 `?dbname=` 포함)이 `_test`로 끝나야 하고, 개발용 `DATABASE_URL`과 같은 DB(host·port·DB 이름, 포트 생략은 5432)면 안 된다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`을 붙여도 짧은 출력으로 바꾼다.
 
 ## CI 검사
 | 검사 이름 | 하는 일 |
@@ -71,4 +71,6 @@ uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.y
 
 `openapi.yaml` 대조가 지금 비교하는 것은 엔드포인트 목록(메서드·경로), 파라미터의 위치·이름·필수 여부, 요청 본문의 필수 여부와 content-type, 응답 상태 코드뿐이다. 구현에만 있는 API와 이 항목이 다른 API는 실패, 명세에만 있는 API(미구현)는 경고이고 `OPENAPI_STRICT`를 켜면 실패가 된다.
 
-아직 비교하지 않는 것(2단계 보강 항목): 요청·응답 스키마의 필드와 타입, 파라미터 타입, `security`(인증), 응답 content-type, 422 오류 응답. 그래서 지금 통과해도 "명세와 일치"라는 뜻은 아니다. 개발 DB의 준비 상태를 API healthcheck에 넣는 것도 2단계 보강 항목이다(지금 API healthcheck는 서버 응답만 본다).
+path 수준 파라미터를 operation이 같은 `in`·`name`으로 다시 정의하면(OpenAPI 덮어쓰기) operation 쪽을 쓴다.
+
+아직 비교하지 않는 것(2단계 보강 항목): 요청·응답 스키마의 필드와 타입, 파라미터 타입, `security`(인증), 응답 content-type, 422 오류 응답, 응답 헤더, `default` 응답, `deprecated`. 그래서 지금 통과해도 "명세와 일치"라는 뜻은 아니다. DB healthcheck는 `psql`로 `select 1`을 실행해 사용자와 DB가 있는지까지 본다. API healthcheck에 DB 확인을 넣는 것은 2단계 보강 항목이다(지금 API healthcheck는 서버 응답만 본다).

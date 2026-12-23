@@ -10,7 +10,7 @@
   - 양쪽에 있는 엔드포인트: 파라미터(위치·이름·필수 여부), 요청 본문(필수 여부·형식),
     응답 상태 코드를 비교해 다르면 실패. FastAPI가 자동으로 붙이는 422는 명세에 없어도 경고만 한다.
 - 비교하지 않는 것(2단계 보강 항목): 요청·응답 스키마의 필드와 타입, 파라미터 타입,
-  `security`, 응답 content-type, 422 오류 응답 본문 형식.
+  `security`, 응답 content-type, 422 오류 응답 본문 형식, 응답 헤더, `default` 응답, `deprecated`.
 
 `--strict`(또는 환경 변수 `OPENAPI_STRICT=true`)는 2단계 완료 판정 때 켠다.
 """
@@ -58,6 +58,17 @@ def _resolve(doc: dict[str, Any], node: Any) -> Any:
     return node
 
 
+def _merge_parameters(
+    doc: dict[str, Any], shared: list[Any], own: list[Any]
+) -> list[dict[str, Any]]:
+    """path 수준 파라미터에 operation 수준을 덮어쓴다. OpenAPI 규칙대로 (in, name)이 같으면 operation이 이긴다."""
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw in list(shared) + list(own):
+        p = _resolve(doc, raw)
+        merged[(p["in"], p["name"])] = p
+    return list(merged.values())
+
+
 def _operations(doc: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     result: dict[tuple[str, str], dict[str, Any]] = {}
     for path, item in (doc.get("paths") or {}).items():
@@ -66,7 +77,7 @@ def _operations(doc: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
         for method in HTTP_METHODS:
             if method in item:
                 op = dict(item[method])
-                op["parameters"] = list(shared) + list(op.get("parameters", []))
+                op["parameters"] = _merge_parameters(doc, shared, op.get("parameters", []))
                 result[(method.upper(), _normalize_path(path))] = op
     return result
 

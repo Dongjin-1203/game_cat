@@ -96,3 +96,18 @@ def test_valid_spec_matching_implementation_passes(tmp_path):
     spec.write_text("openapi: 3.1.0\ninfo: {title: t, version: '1'}\npaths: {}\n", encoding="utf-8")
 
     assert main(["--spec", str(spec)]) == 0
+
+
+def test_operation_parameter_overrides_path_parameter():
+    """OpenAPI에서 허용하는 덮어쓰기: 같은 (in, name)을 operation에서 다시 정의하면 그쪽을 쓴다."""
+    shared = {"name": "limit", "in": "query", "required": True, "schema": {"type": "integer"}}
+    own = {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer"}}
+    spec_item = copy.deepcopy(MATCH)
+    spec_item["parameters"] = [shared]
+    spec_item["get"]["parameters"].append(own)
+    impl_item = copy.deepcopy(MATCH)
+    impl_item["get"]["parameters"].append(own)
+
+    report = compare(_doc({"/matches/{id}": spec_item}), _doc({"/matches/{id}": impl_item}))
+
+    assert report.errors == []
