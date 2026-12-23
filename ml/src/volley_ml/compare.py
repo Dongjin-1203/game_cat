@@ -101,7 +101,7 @@ def load_model_spec(name: str, uri: str, algo: str | None = None, temperatures=N
         if algo is not None and check_algo(algo) != found:
             raise ValueError(f"{name}: algo {algo} disagrees with the manifest's {found}")
         temps = temperatures or (check_temperature(entry["temperature"]),)
-        return Model(name, uri, found, layers, temps, int(entry["reactionDelay"]))
+        return Model(name, uri, found, layers, temps, int(entry["reaction_delay"]))
     source = resolve_model_source(uri, algo)
     _, onnx_model = _load_onnx(source.download_uri)
     return Model(name, uri, source.algo, onnx_to_mlp(onnx_model), temperatures or DEFAULT_TEMPERATURES[source.algo])
@@ -358,7 +358,7 @@ def match_main(argv: list[str] | None = None) -> None:
                            # a champion replacement is decided by (export.champion_identity).
                            "champion_identity": champion_identity(champion.layers, {
                                "algo": champion.algo, "temperature": champion.temperatures[0],
-                               "reactionDelay": champion.reaction_delay, "frameSkip": FRAME_SKIP})})
+                               "reaction_delay": champion.reaction_delay, "frame_skip": FRAME_SKIP})})
         champ = Player(champion.name, champion.layers, champion.temperatures[0], champion.reaction_delay)
         results = []
         for t in challenger.temperatures:

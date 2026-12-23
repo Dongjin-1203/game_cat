@@ -699,7 +699,7 @@ def main(argv: list[str] | None = None) -> None:
             candidate = chosen["champion"]
             check_valid({"champion": candidate})
             inc_layers, inc_entry = incumbent
-            inc = verify_elo(inc_layers, int(inc_entry["reactionDelay"]), float(inc_entry["temperature"]),
+            inc = verify_elo(inc_layers, int(inc_entry["reaction_delay"]), float(inc_entry["temperature"]),
                              args.points, workers=args.workers)
             if not inc.valid:
                 raise ValueError("the current champion's verification is invalid: cannot compare Elo")

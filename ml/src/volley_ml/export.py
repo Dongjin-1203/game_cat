@@ -52,7 +52,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from volley_core import NUM_ACTIONS, OBS_SIZE
+from volley_core import GAME_ID, NUM_ACTIONS, OBS_SIZE
 from volley_core import constants as C
 
 from .env import FRAME_SKIP
@@ -208,7 +208,10 @@ def prepare_web_model(
     if not np.allclose(expected, got, atol=1e-4) or not (expected.argmax(1) == got.argmax(1)).all():
         raise ValueError("extracted MLP does not match onnxruntime")
 
+    # Field names follow the API (snake_case, docs/api/ai-plan.md 5); game_id keeps
+    # opponents apart per game (4-4) and is the replay's game_id.
     entry = {
+        "game_id": GAME_ID,
         "id": model_id,
         "name": name,
         "difficulty": difficulty,
@@ -217,13 +220,13 @@ def prepare_web_model(
         # [in, out] per layer; ReLU between layers, none after the last
         "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
         "elo": None if elo is None else round(elo),
-        "rulesVersion": C.RULES_VERSION,
-        "obsSize": OBS_SIZE,
-        "numActions": NUM_ACTIONS,
-        "frameSkip": FRAME_SKIP,
+        "rules_version": C.RULES_VERSION,
+        "obs_size": OBS_SIZE,
+        "num_actions": NUM_ACTIONS,
+        "frame_skip": FRAME_SKIP,
         # Difficulty knobs applied in the browser (docs/design.md 4-2)
         "temperature": temperature,
-        "reactionDelay": reaction_delay,
+        "reaction_delay": reaction_delay,
         "source": source,
     }
     return WebModel(model_id, layers, entry)
@@ -638,29 +641,29 @@ def layers_sha256(layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
 def champion_identity(layers: list[tuple[np.ndarray, np.ndarray]], knobs: dict) -> str:
     """The one identity of a champion as it plays: what decides a match's result.
     It covers the weights (layers_sha256) and their shapes, and the knobs the web
-    app plays them with, as manifest keys in `knobs`: temperature, reactionDelay,
-    frameSkip, and algo (dqn when absent, as in the web app). volley-match
+    app plays them with, as manifest keys in `knobs`: temperature, reaction_delay,
+    frame_skip, and algo (dqn when absent, as in the web app). volley-match
     records it for the champion it played; a replacement is allowed only while
     the current champion's identity is exactly that record. This is the only
     function that makes it: every champion comparison goes through it."""
     import hashlib
 
     try:
-        delay, skip = knobs["reactionDelay"], knobs["frameSkip"]
+        delay, skip = knobs["reaction_delay"], knobs["frame_skip"]
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in (delay, skip)) or delay < 0 or skip < 1:
-            raise ValueError(f"reactionDelay {delay!r} / frameSkip {skip!r} are not a delay >= 0 and a skip >= 1")
+            raise ValueError(f"reaction_delay {delay!r} / frame_skip {skip!r} are not a delay >= 0 and a skip >= 1")
         fields = {
             "weights": layers_sha256(layers),
             "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
             "algo": check_algo(knobs.get("algo", "dqn")),
             "temperature": check_temperature(knobs["temperature"]),
-            "reactionDelay": delay,
-            "frameSkip": skip,
+            "reaction_delay": delay,
+            "frame_skip": skip,
         }
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"cannot identify the champion: {e!r}") from e
     blob = json.dumps(fields, sort_keys=True, separators=(",", ":"))
-    return "champion-v1:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    return "champion-v2:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 # Values the training run's `algo` tag has had. Older runs tagged Double DQN as "double-dqn".

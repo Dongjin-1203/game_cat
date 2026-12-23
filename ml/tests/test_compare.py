@@ -240,6 +240,21 @@ def test_model_algo_must_agree_with_the_tag_and_name_a_model(mlflow_tmp):
 # --- web models and the champion match --------------------------------------------
 
 
+def test_manifest_entry_uses_api_field_names(tmp_path):
+    from volley_core import GAME_ID, NUM_ACTIONS
+    from volley_core.constants import RULES_VERSION
+
+    net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
+    deploy_to_web(export_onnx(net, tmp_path / "m.onnx"), "m", "m", "hard", 1200.0, "test", tmp_path / "web",
+                  0.1, 4, algo="dqn")
+    (entry,) = json.loads((tmp_path / "web" / "manifest.json").read_text(encoding="utf-8"))["models"]
+    assert set(entry) == {"game_id", "id", "name", "difficulty", "algo", "file", "layers", "elo", "rules_version",
+                          "obs_size", "num_actions", "frame_skip", "temperature", "reaction_delay", "source"}
+    assert (entry["game_id"], entry["rules_version"], entry["obs_size"], entry["num_actions"]) == (
+        GAME_ID, RULES_VERSION, OBS_SIZE, NUM_ACTIONS)
+    assert (entry["temperature"], entry["reaction_delay"]) == (0.1, 4)
+
+
 def test_read_web_model_inverts_deploy_to_web(tmp_path):
     torch.manual_seed(0)
     net = torch.nn.Sequential(torch.nn.Linear(OBS_SIZE, 8), torch.nn.ReLU(), torch.nn.Linear(8, 9))
@@ -1009,15 +1024,15 @@ def test_champion_identity_covers_the_weights_and_every_play_knob(tmp_path):
     layers, entry = read_web_model("volley-champion", web)
     base = champion_identity(layers, entry)
     assert base == champion_identity(layers, {**entry, "temperature": 0, "elo": 1, "name": "other"})
-    for change in ({"temperature": 1.0}, {"reactionDelay": 3}, {"frameSkip": 2}):
+    for change in ({"temperature": 1.0}, {"reaction_delay": 3}, {"frame_skip": 2}):
         assert champion_identity(layers, {**entry, **change}) != base, change
     other = read_web_model("volley-easy", web)[0]
     assert champion_identity(other, entry) != base
-    for broken in ({"temperature": None}, {"reactionDelay": 1.5}, {"frameSkip": 0}, {"algo": "ppo"}, {"algo": "sac"}):
+    for broken in ({"temperature": None}, {"reaction_delay": 1.5}, {"frame_skip": 0}, {"algo": "ppo"}, {"algo": "sac"}):
         with pytest.raises(ValueError):
             champion_identity(layers, {**entry, **broken})
     with pytest.raises(ValueError):
-        champion_identity(layers, {k: v for k, v in entry.items() if k != "reactionDelay"})
+        champion_identity(layers, {k: v for k, v in entry.items() if k != "reaction_delay"})
 
 
 def test_publish_refuses_the_checked_weights_put_back_at_another_temperature(tmp_path):
