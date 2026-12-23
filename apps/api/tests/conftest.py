@@ -3,6 +3,12 @@
 - 테스트 DB가 아니면 테스트를 시작하지 않는다.
 - 실패 출력에 접속 주소(비밀번호 포함)가 찍히지 않게 `--tb=long`, `-l`(지역 변수 출력),
   `--full-trace`를 막는다.
+
+지켜야 할 것:
+- `--noconftest`를 쓰지 않는다. 이 파일이 꺼지면 DB 안전장치와 출력 차단이 함께 사라진다.
+- assert와 오류 메시지에 DB 주소를 넣지 않는다. 출력 차단은 트레이스백의 인자·지역 변수만 막고,
+  `assert url == ...`의 비교 출력이나 `f"{url} 접속 실패"` 같은 메시지는 그대로 찍힌다.
+  주소에서 필요한 결과만 변수로 받아(예: `rejected = unsafe_reason(...) is not None`) 그 변수를 assert한다.
 """
 
 from __future__ import annotations

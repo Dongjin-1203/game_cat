@@ -2,7 +2,8 @@
 
 테스트는 데이터를 지울 수 있으므로 테스트 전용 DB(이름이 `_test`로 끝남)에서만 돈다.
 주소는 psycopg가 실제로 접속할 값(host, port, dbname)으로 풀어서 비교한다. 그래서 포트 생략,
-쿼리의 `?dbname=`·`?host=`·`?port=`도 같은 기준으로 본다.
+쿼리의 `?dbname=`·`?host=`·`?port=`도 같은 기준으로 본다. `localhost`·`127.0.0.1`·`::1`은 같은 PC의
+같은 서버이므로 하나로 본다.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 from psycopg.conninfo import conninfo_to_dict
 
 DEFAULT_PORT = "5432"
+# 같은 PC를 가리키는 이름. 하나로 맞춰야 `localhost`와 `127.0.0.1`로 적은 같은 DB를 놓치지 않는다.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _target(url: str) -> tuple[str, str, str]:
@@ -18,7 +21,10 @@ def _target(url: str) -> tuple[str, str, str]:
     host = str(params.get("host") or params.get("hostaddr") or "")
     port = str(params.get("port") or DEFAULT_PORT)
     dbname = str(params.get("dbname") or params.get("user") or "")
-    return host.lower(), port, dbname
+    host = host.lower()
+    if host in LOOPBACK_HOSTS:
+        host = "localhost"
+    return host, port, dbname
 
 
 def unsafe_reason(test_url: str | None, dev_url: str | None) -> str | None:
