@@ -1,0 +1,2043 @@
+openapi: 3.1.0
+info:
+  title: game_cat API
+  version: 0.1.0
+  summary: game_cat 1단계 API 명세 (PM 1-1단계 확정)
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    0단계 화면 7개(H-01, G-01, R-01, L-01, S-01, V-01, LB-01)가 쓰는 API만 담는다.
+    API의 기준은 이 파일 하나다. 변경은 PM을 거쳐 이 파일부터 고친다.
+
+    기준 문서: `docs/api/back-model.md`(#27, 필드 이름·경기 흐름·오류 코드),
+    `docs/api/front-requests.md`(#25, 화면별 요청), `docs/api/ai-plan.md`(#26, 리플레이 형식),
+    `docs/security/auth-review.md`(#23, 인증).
+
+    공통 규칙
+    - 접두어: 화면은 같은 출처의 `/api/v1/*`로 부른다(`servers`). CORS를 쓰지 않는다.
+    - 필드: 모두 snake_case. 시각은 ISO 8601(UTC로 저장, 화면이 한국 시간으로 표시).
+    - 시간 길이: 정수 ms, 이름은 `_ms`로 끝난다. 서버는 틱(60틱 = 1초)으로 저장하고 `round(틱 × 1000 / 60)`으로 준다.
+    - Elo: 정수. 서버는 소수로 저장하고 반올림해 준다. 증감은 반올림한 값끼리의 차다. 값이 없으면 `null`.
+    - 비율: 0~1 소수. 표본이 없으면 `null`.
+    - 게임: 게임별 자원은 `/games/{game_id}/...`. 등록 게임은 `volleyball` 하나이고 웹은 이 값을 고정으로 쓴다.
+    - 없는 ID: 경로 값은 `404 NOT_FOUND`, 본문·쿼리 값은 `422 VALIDATION_ERROR`(`UNKNOWN`).
+    - 오류 본문: `{ code, message, fields? }`(Error 스키마). 화면은 `code`로 분기하고 `message`를 그대로 보이지 않는다.
+    - 인증: httpOnly 쿠키 + 서버 세션(`__Host-gc_session`, 로그인 시각부터 30일 고정 만료).
+      게스트는 서버가 발급하는 httpOnly 쿠키(`__Host-gc_guest`). 화면 스크립트는 두 쿠키를 읽지 않는다.
+    - 호출 제한을 넘으면 `429 RATE_LIMITED` + `Retry-After`. 한도는 설정값이다(back-model.md 8절).
+    - 모든 예시 값은 합성 데이터다.
+servers:
+  - url: /api/v1
+    description: 웹과 같은 출처. Next.js rewrites로 API에 전달한다.
+tags:
+  - name: auth
+    description: 로그인·로그아웃 (L-01, 상단바)
+  - name: me
+    description: 회원 본인 정보 (H-01, L-02)
+  - name: guests
+    description: 게스트 기록 (L-01, S-02)
+  - name: opponents
+    description: AI 상대 (H-01, G-01)
+  - name: matches
+    description: 경기 시작·결과 저장 (G-01, G-02, R-01)
+  - name: records
+    description: 전적·리플레이 (S-01, V-01)
+  - name: leaderboard
+    description: 리더보드 (LB-01)
+
+paths:
+  /auth/google:
+    post:
+      tags: [auth]
+      operationId: loginWithGoogle
+      summary: 구글 ID 토큰으로 로그인 (L-01)
+      description: |
+        구글 ID 토큰을 검증하고(서명·`aud`·`iss`·`exp`) 회원을 찾거나 만든 뒤 새 세션 쿠키를 준다.
+        로그인 요청에 게스트 쿠키가 붙어 있었으면 그 게스트를 세션에 기록해 두고, 화면은 곧바로 `POST /me/guest-claims`를 부른다.
+        검증 실패는 사유를 나누지 않고 `401 INVALID_CREDENTIALS` 하나로 답한다. 호출 제한: IP별 15분 30회.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              login:
+                value:
+                  id_token: synthetic.google.id-token
+      responses:
+        '200':
+          description: 로그인 성공. 새 세션 쿠키를 준다.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetSessionCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                first_login:
+                  summary: 첫 로그인(닉네임 없음 → L-02)
+                  value:
+                    user:
+                      user_id: 8f1c2a7e-0000-4000-8000-000000000001
+                      nickname: null
+                    is_new_user: true
+                returning_user:
+                  summary: 닉네임을 정한 회원
+                  value:
+                    user:
+                      user_id: 8f1c2a7e-0000-4000-8000-000000000001
+                      nickname: 테스트냥01
+                    is_new_user: false
+        '401':
+          description: 구글 ID 토큰 검증 실패
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid_credentials:
+                  value:
+                    code: INVALID_CREDENTIALS
+                    message: google id token could not be verified
+        '422':
+          description: 입력 오류(`id_token` 없음)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                required:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: id_token is required
+                    fields:
+                      id_token: REQUIRED
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: 로그아웃 (상단바 아바타 메뉴)
+      description: |
+        세션 행을 지우고 세션 쿠키 삭제 `Set-Cookie`를 준다. 본문은 없다.
+        세션이 없거나 만료여도 `204`다. `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
+      security:
+        - {}
+        - sessionCookie: []
+      responses:
+        '204':
+          description: 로그아웃 완료(본문 없음). 세션 쿠키를 지운다.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearSessionCookie'
+        '401':
+          description: '`Origin` 확인 실패'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                origin_rejected:
+                  value:
+                    code: UNAUTHORIZED
+                    message: origin is not allowed
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: 로그인 상태 확인 (앱 공통, H-01 인사말)
+      description: '`nickname`이 `null`이면 화면은 L-02를 연다. 앱을 열 때의 401은 화면이 게스트로 보인다.'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 회원 정보
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                with_nickname:
+                  value:
+                    user_id: 8f1c2a7e-0000-4000-8000-000000000001
+                    nickname: 테스트냥01
+                without_nickname:
+                  summary: 닉네임 전(L-02를 다시 연다)
+                  value:
+                    user_id: 8f1c2a7e-0000-4000-8000-000000000001
+                    nickname: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/nickname:
+    put:
+      tags: [me]
+      operationId: setNickname
+      summary: 닉네임 정하기 (L-02)
+      description: |
+        한 번만 정할 수 있다(MVP 변경 불가). 앞뒤 공백을 지우고 NFC 정규화한 뒤 `^[가-힣A-Za-z0-9]{2,12}$`로 검사한다.
+        중복은 영문 대소문자를 구분하지 않는다. 예약어(AI 상대 이름, `AI`, `운영자`, `관리자`, `admin`, `gamecat`)를
+        공백을 뺀 정규화 값이 같거나 포함하면 `422`(`fields.nickname` = `RESERVED`). 호출 제한: 회원별 1시간 20회.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NicknameRequest'
+            examples:
+              set:
+                value:
+                  nickname: 테스트냥01
+      responses:
+        '200':
+          description: 저장 완료. `GET /me`와 같은 본문.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                saved:
+                  value:
+                    user_id: 8f1c2a7e-0000-4000-8000-000000000001
+                    nickname: 테스트냥01
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 닉네임 중복, 또는 이미 닉네임을 정한 회원
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                nickname_taken:
+                  summary: L-02 "이미 쓰는 닉네임이에요"
+                  value:
+                    code: NICKNAME_TAKEN
+                    message: nickname is already taken
+                nickname_already_set:
+                  value:
+                    code: NICKNAME_ALREADY_SET
+                    message: nickname is already set
+        '422':
+          description: 닉네임 형식 오류. `fields.nickname`에 사유 하나.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                required:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: nickname is required
+                    fields:
+                      nickname: REQUIRED
+                too_short:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: nickname must be 2-12 characters
+                    fields:
+                      nickname: TOO_SHORT
+                too_long:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: nickname must be 2-12 characters
+                    fields:
+                      nickname: TOO_LONG
+                invalid_format:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: nickname allows hangul, latin letters and digits only
+                    fields:
+                      nickname: INVALID_FORMAT
+                reserved:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: nickname is reserved
+                    fields:
+                      nickname: RESERVED
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /guests/me:
+    get:
+      tags: [guests]
+      operationId: getGuestSummary
+      summary: 이 브라우저의 게스트 경기 수 (L-01, S-02)
+      description: |
+        아직 회원에게 옮기지 않은, 결과가 정해진 게스트 경기 수(모든 게임 합계). 서버가 끝낸 게스트 `forfeit` 경기
+        (30분 상한, 24시간 기한)도 센다. 게스트 쿠키가 없거나 모르는 쿠키면 `200`, `match_count: 0`(401이 아님).
+        `guest_id`는 내부 값이라 주지 않는다.
+      security:
+        - {}
+        - guestCookie: []
+      responses:
+        '200':
+          description: 게스트 경기 수
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestSummary'
+              examples:
+                has_matches:
+                  value:
+                    match_count: 3
+                no_cookie:
+                  summary: 게스트 쿠키 없음(안내를 숨긴다)
+                  value:
+                    match_count: 0
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/guest-claims:
+    post:
+      tags: [guests]
+      operationId: claimGuestMatches
+      summary: 게스트 기록을 계정으로 옮기기 (L-01, 로그인 직후에만)
+      description: |
+        본문은 없다. 조건: 로그인 때 붙어 있던 게스트(세션의 `claim_guest_id`)만, 지금 게스트 쿠키도 그 게스트일 때,
+        세션 생성 10분 안, 미연결 게스트만, 이 세션에서 한 번만.
+        조건에 맞는 게스트가 없거나(쿠키 없음·다른 게스트) 이미 같은 회원에 연결된 게스트면 `200`, `migrated_count: 0`.
+        옮긴 경기가 있는 게임마다 서버 `started_at` 순서로 Elo를 1000부터 다시 계산한다. 서버가 끝낸 게스트 `forfeit` 경기도
+        옮기고 패배로 Elo와 `rated_match_count`에 넣는다. 성공하면 게스트 쿠키를 지운다.
+        `GUEST_MIGRATION_EXPIRED`이면 게스트 쿠키를 지우지 않는다. `GUEST_ALREADY_LINKED`이면 게스트 쿠키를 지운다.
+      security:
+        - sessionCookie: []
+          guestCookie: []
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 이전 완료(옮긴 수가 0이어도). 옮겼으면 게스트 쿠키를 지운다.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearGuestCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestClaimResponse'
+              examples:
+                migrated:
+                  value:
+                    migrated_count: 3
+                    games:
+                      - game_id: volleyball
+                        migrated_count: 3
+                        elo: 1042
+                        rated_match_count: 15
+                        best_survived_ms: 241800
+                nothing_to_migrate:
+                  summary: 옮길 게스트 없음, 또는 같은 회원에 이미 연결됨(다시 시도 안전)
+                  value:
+                    migrated_count: 0
+                    games: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 다른 회원에 이미 옮긴 게스트, 또는 세션 생성 10분이 지남
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearGuestCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                guest_already_linked:
+                  summary: 게스트 쿠키를 지운다. 화면은 이전 완료로 본다.
+                  value:
+                    code: GUEST_ALREADY_LINKED
+                    message: guest records are linked to another account
+                guest_migration_expired:
+                  summary: 게스트 쿠키는 지우지 않는다(이 응답에는 Set-Cookie 없음). 다음 로그인 때 다시 시도.
+                  value:
+                    code: GUEST_MIGRATION_EXPIRED
+                    message: guest migration is only allowed within 10 minutes after login
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/opponents:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [opponents]
+      operationId: listOpponents
+      summary: 지금 배포된 AI 상대 목록 (H-01 상대 카드, G-01)
+      description: |
+        그 게임의 현재 배포만 난이도 순(`easy` → `champion`)으로 준다. 페이지네이션 없음.
+        `elo`가 `null`이면 화면은 "Elo 배포 때 측정"을 보인다. 배포 ID(`deployment_id`)는 주지 않는다.
+        `model.rules_version`·`obs_size`·`num_actions`가 현재 코어와 다른 배포는 서버가 목록에서 뺀다.
+      security: []
+      responses:
+        '200':
+          description: 상대 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpponentList'
+              examples:
+                deployed:
+                  summary: 상대 2개만 보임(실제는 4개). 한 상대는 Elo 측정 전.
+                  value:
+                    items:
+                      - opponent_id: volley-easy
+                        name: 아기 고양이
+                        difficulty: easy
+                        algorithm: dqn
+                        tagline: 공을 쫓아다니느라 바쁜 고양이
+                        character_key: kitten
+                        elo: null
+                        deployed_at: '2026-12-17T01:00:00Z'
+                        model:
+                          url: /models/volley-easy.bin
+                          layers: [[20, 256], [256, 256], [256, 9]]
+                          rules_version: 2
+                          obs_size: 20
+                          num_actions: 9
+                          frame_skip: 4
+                          temperature: 0.3
+                          reaction_delay: 8
+                      - opponent_id: volley-hard
+                        name: 베테랑 고양이
+                        difficulty: hard
+                        algorithm: dqn
+                        tagline: 빈틈을 노려 스파이크를 꽂는 고양이
+                        character_key: veteran
+                        elo: 1258
+                        deployed_at: '2026-12-17T01:00:00Z'
+                        model:
+                          url: /models/volley-hard.bin
+                          layers: [[20, 256], [256, 256], [256, 9]]
+                          rules_version: 2
+                          obs_size: 20
+                          num_actions: 9
+                          frame_skip: 4
+                          temperature: 0.0
+                          reaction_delay: 4
+                empty:
+                  summary: 배포된 상대 없음
+                  value:
+                    items: []
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/PathValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/matches:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    post:
+      tags: [matches]
+      operationId: startMatch
+      summary: 경기 시작 (G-01, G-02 "처음부터 다시")
+      description: |
+        서버가 `match_id`·시드·`started_at`·제출 기한(`started_at` + 24시간)을 정하고 경기를 `started`로 만든다.
+        멱등이 아니다(부를 때마다 새 `match_id`). 규칙 버전은 받지 않는다(결과 저장에서 확인).
+        주인: 유효한 세션이면 회원 경기, 세션 쿠키가 없으면 게스트 경기. 세션 쿠키가 있는데 만료·무효면 게스트로 넘기지 않고 `401`.
+        게스트 쿠키도 없으면 새 게스트를 만들고 이 응답에 `__Host-gc_guest` 쿠키를 붙인다.
+        호출 제한: 주체별 1시간 60회, 새 게스트 발급 IP별 1시간 30회, 게스트 경기 시작·결과 저장 IP별 1시간 120회.
+      security:
+        - sessionCookie: []
+        - guestCookie: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchStartRequest'
+            examples:
+              start:
+                value:
+                  opponent_id: volley-hard
+      responses:
+        '201':
+          description: 경기 시작. 게스트 쿠키가 없었으면 새 게스트 쿠키를 준다.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetGuestCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchStartResponse'
+              examples:
+                started:
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000001001
+                    seed: 424242
+                    started_at: '2026-12-23T05:02:00Z'
+                    user_side: left
+                    opponent:
+                      opponent_id: volley-hard
+                      name: 베테랑 고양이
+                      difficulty: hard
+                      algorithm: dqn
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: 입력 오류. 배포에 없는 `opponent_id`는 `UNKNOWN`(화면은 상대 목록을 다시 불러온다).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unknown_opponent:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: opponent is not deployed
+                    fields:
+                      opponent_id: UNKNOWN
+                invalid_opponent_id:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: opponent_id has an invalid format
+                    fields:
+                      opponent_id: INVALID_FORMAT
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/matches/{match_id}/result:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+      - $ref: '#/components/parameters/MatchId'
+    post:
+      tags: [matches]
+      operationId: submitMatchResult
+      summary: 경기 결과 저장 (G-01 경기 끝, G-02 포기, R-01)
+      description: |
+        서버가 리플레이를 재시뮬레이션해 점수·승패·경기 시간·버틴 시간·Elo를 정한다. 화면이 계산한 결과는 받지 않는다.
+
+        주인 판정은 경기 행의 주인 종류로 한다.
+        - 회원 경기: 유효한 세션이 없으면 `401`(화면은 결과를 보관하고 L-01). 다른 회원이면 `409 MATCH_OWNER_MISMATCH`.
+        - 게스트 경기: 게스트 쿠키로 비교한다. 없거나 다르면 `409 MATCH_OWNER_MISMATCH`.
+
+        검사 순서와 오류
+        - 요청 `rules_version`이 서버 규칙과 다르면 `409 RULES_OUTDATED`.
+        - `replay.version`(리플레이 형식 버전)을 받지 않으면 `422 REPLAY_REJECTED`(`fields.replay` = `UNSUPPORTED_VERSION`).
+        - 리플레이 안의 규칙 버전·시드·게임이 시작 기록과 다름, 재시뮬레이션 불일치, AI 입력 불일치, 서버 시각 검사 실패는
+          모두 `422 REPLAY_REJECTED`(`fields.replay` = `MISMATCH`). 어느 검사인지는 응답에 넣지 않는다.
+        - 프레임 108,000개(30분 × 60초 × 60틱) 초과는 `422 VALIDATION_ERROR`(`fields.replay.inputs` = `TOO_LONG`).
+        - 게스트가 30분 전에 스스로 보낸 `end_reason: forfeit`은 `422 VALIDATION_ERROR`(`fields.end_reason` = `NOT_ALLOWED`).
+
+        30분 상한: 프레임이 정확히 108,000개이고 15점이 나지 않은 리플레이는 요청 `end_reason`(화면은 `completed`로 고정)과
+        관계없이 `status` = `forfeit`, `result` = `loss`로 저장한다(회원·게스트 모두). 버틴 시간은 그 경기에 남지만
+        최고 기록과 `is_best_survival`에는 넣지 않는다. 회원 Elo는 포기 규칙(남은 랠리를 모두 AI 득점)으로 계산한다.
+
+        멱등: 같은 `match_id`에 바이트 단위로 같은 본문이면 처음 결과를 그대로 `200`으로 준다.
+        다른 본문이거나 이미 결과가 정해진 경기(기한 초과 포기 포함)면 `409 MATCH_ALREADY_RECORDED`.
+        제출 기한은 서버 `started_at` + 24시간이다. 호출 제한: 주체별 1시간 60회(게스트는 IP별 1시간 120회도).
+      security:
+        - sessionCookie: []
+        - guestCookie: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchResultRequest'
+            examples:
+              completed:
+                summary: 15점으로 끝난 경기
+                value:
+                  end_reason: completed
+                  rules_version: 2
+                  replay:
+                    game_id: volleyball
+                    version: 2
+                    rules_version: 2
+                    seed: 424242
+                    inputs: AAECAwQFBgcICQ==
+              forfeit:
+                summary: 회원 포기(G-02)
+                value:
+                  end_reason: forfeit
+                  rules_version: 2
+                  replay:
+                    game_id: volleyball
+                    version: 2
+                    rules_version: 2
+                    seed: 424242
+                    inputs: AAECAwQFBgcICQ==
+              time_limit:
+                summary: 30분(108,000틱)에서 멈춘 경기. 화면은 end_reason을 completed로 보낸다.
+                value:
+                  end_reason: completed
+                  rules_version: 2
+                  replay:
+                    game_id: volleyball
+                    version: 2
+                    rules_version: 2
+                    seed: 424242
+                    inputs: AAECAwQFBgcICQ==
+      responses:
+        '200':
+          description: 저장 완료(멱등 재전송이면 처음 결과)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchResult'
+              examples:
+                member_win:
+                  summary: 회원 승리, 최고 기록 갱신
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000001001
+                    status: completed
+                    result: win
+                    started_at: '2026-12-23T05:02:00Z'
+                    duration_ms: 180200
+                    user_side: left
+                    record:
+                      won: true
+                      survived_ms: 180200
+                      user_score: 15
+                      ai_score: 12
+                    is_best_survival: true
+                    elo:
+                      before: 1180
+                      after: 1196
+                      delta: 16
+                member_forfeit:
+                  summary: 회원 스스로 포기(7대 5에서). Elo는 남은 랠리를 AI 득점으로 계산
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000001002
+                    status: forfeit
+                    result: loss
+                    started_at: '2026-12-23T05:20:00Z'
+                    duration_ms: 95000
+                    user_side: left
+                    record:
+                      won: false
+                      survived_ms: 95000
+                      user_score: 7
+                      ai_score: 5
+                    is_best_survival: false
+                    elo:
+                      before: 1196
+                      after: 1171
+                      delta: -25
+                member_time_limit_forfeit:
+                  summary: 회원 30분(108,000틱) 상한 종료 → forfeit, 최고 기록 제외
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000001003
+                    status: forfeit
+                    result: loss
+                    started_at: '2026-12-23T06:00:00Z'
+                    duration_ms: 1800000
+                    user_side: left
+                    record:
+                      won: false
+                      survived_ms: 1800000
+                      user_score: 11
+                      ai_score: 13
+                    is_best_survival: false
+                    elo:
+                      before: 1171
+                      after: 1160
+                      delta: -11
+                guest_completed:
+                  summary: 게스트 경기(Elo 없음)
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000002001
+                    status: completed
+                    result: loss
+                    started_at: '2026-12-23T07:00:00Z'
+                    duration_ms: 168500
+                    user_side: left
+                    record:
+                      won: false
+                      survived_ms: 168500
+                      user_score: 4
+                      ai_score: 15
+                    is_best_survival: false
+                    elo: null
+                guest_time_limit_forfeit:
+                  summary: 게스트 30분(108,000틱) 상한 종료 → 서버가 forfeit으로 끝냄(Elo 없음)
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000002002
+                    status: forfeit
+                    result: loss
+                    started_at: '2026-12-23T07:10:00Z'
+                    duration_ms: 1800000
+                    user_side: left
+                    record:
+                      won: false
+                      survived_ms: 1800000
+                      user_score: 12
+                      ai_score: 14
+                    is_best_survival: false
+                    elo: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 주인이 다름, 이미 결과가 정해진 경기, 요청 규칙 버전이 서버와 다름. 화면은 보관 결과를 지운다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                match_owner_mismatch:
+                  value:
+                    code: MATCH_OWNER_MISMATCH
+                    message: match was started by another owner
+                match_already_recorded:
+                  summary: 다른 본문 재전송, 또는 24시간 기한이 지나 이미 forfeit으로 처리된 경기
+                  value:
+                    code: MATCH_ALREADY_RECORDED
+                    message: match result is already recorded
+                rules_outdated:
+                  summary: 화면은 새로 고침을 안내한다
+                  value:
+                    code: RULES_OUTDATED
+                    message: rules_version does not match the server
+        '422':
+          description: 리플레이 검증 실패(`REPLAY_REJECTED`) 또는 입력 오류(`VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                replay_mismatch:
+                  value:
+                    code: REPLAY_REJECTED
+                    message: replay was rejected
+                    fields:
+                      replay: MISMATCH
+                replay_unsupported_version:
+                  summary: 리플레이 형식 버전만. 화면은 새로 고침을 안내한다
+                  value:
+                    code: REPLAY_REJECTED
+                    message: replay format version is not supported
+                    fields:
+                      replay: UNSUPPORTED_VERSION
+                inputs_too_long:
+                  summary: 프레임 108,000개 초과
+                  value:
+                    code: VALIDATION_ERROR
+                    message: replay is longer than 108000 frames
+                    fields:
+                      replay.inputs: TOO_LONG
+                guest_forfeit_not_allowed:
+                  summary: 게스트가 30분 전에 스스로 보낸 forfeit
+                  value:
+                    code: VALIDATION_ERROR
+                    message: guests cannot submit a forfeit
+                    fields:
+                      end_reason: NOT_ALLOWED
+                unknown_replay_game:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: replay game is not registered
+                    fields:
+                      replay.game_id: UNKNOWN
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          description: 서버 오류, 리플레이 저장소 오류. 경기는 `started`로 남으므로 같은 `match_id`로 다시 올린다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                storage_error:
+                  value:
+                    code: INTERNAL_ERROR
+                    message: internal error
+
+  /games/{game_id}/me/stats:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [records]
+      operationId: getMyStats
+      summary: 내 전적 지표 (S-01 지표 카드, H-01 회원 영역)
+      description: |
+        결과가 정해진 회원 경기(`completed`, `forfeit`)만 서버 `started_at` 순서로 센다. 포기는 패다.
+        그 게임 경기가 없으면 `elo` 1000, `elo_delta_last`·비율·`best_survived_ms`는 `null`.
+        `best_survived_ms`는 `completed` 경기만으로 구한다(`forfeit` 경기는 넣지 않음).
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 전적 지표
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyStats'
+              examples:
+                active:
+                  value:
+                    game_id: volleyball
+                    elo: 1196
+                    elo_delta_last: 16
+                    rated_match_count: 12
+                    wins: 7
+                    losses: 5
+                    forfeits: 1
+                    win_rate: 0.583
+                    recent10_win_rate: 0.6
+                    current_streak: 3
+                    best_streak: 4
+                    best_survived_ms: 241800
+                no_matches:
+                  summary: 경기 없음(S-02 회원 빈 상태)
+                  value:
+                    game_id: volleyball
+                    elo: 1000
+                    elo_delta_last: null
+                    rated_match_count: 0
+                    wins: 0
+                    losses: 0
+                    forfeits: 0
+                    win_rate: null
+                    recent10_win_rate: null
+                    current_streak: 0
+                    best_streak: 0
+                    best_survived_ms: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/PathValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/me/matches:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [records]
+      operationId: listMyMatches
+      summary: 내 경기 목록 (S-01)
+      description: |
+        회원 본인의 그 게임 경기 중 결과가 정해진 것만, 서버 `started_at` 내림차순(같으면 `match_id`).
+        `result=loss`는 포기를 포함한다. 커서 + `limit`(기본 50, 최대 100, 101 이상은 `422 TOO_LARGE`). 화면은 `limit=20`을 보낸다.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: result
+          in: query
+          required: false
+          description: 결과 필터. `loss`는 포기를 포함한다.
+          schema:
+            $ref: '#/components/schemas/MatchResultFilter'
+          example: all
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 경기 목록
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyMatchList'
+              examples:
+                page:
+                  summary: 승리, 스스로 포기, 30분 상한 forfeit, 24시간 기한 forfeit
+                  value:
+                    items:
+                      - match_id: c7a4e210-0000-4000-8000-000000001001
+                        started_at: '2026-12-23T05:02:00Z'
+                        opponent:
+                          opponent_id: volley-hard
+                          name: 베테랑 고양이
+                          difficulty: hard
+                          algorithm: dqn
+                        status: completed
+                        result: win
+                        record:
+                          won: true
+                          survived_ms: 180200
+                          user_score: 15
+                          ai_score: 12
+                        elo_delta: 16
+                        migrated_from_guest: false
+                        replay_available: true
+                      - match_id: c7a4e210-0000-4000-8000-000000001000
+                        started_at: '2026-12-23T04:38:00Z'
+                        opponent:
+                          opponent_id: volley-normal
+                          name: 훈련생 고양이
+                          difficulty: normal
+                          algorithm: dqn
+                        status: forfeit
+                        result: loss
+                        record:
+                          won: false
+                          survived_ms: 62000
+                          user_score: 4
+                          ai_score: 9
+                        elo_delta: -21
+                        migrated_from_guest: false
+                        replay_available: true
+                      - match_id: c7a4e210-0000-4000-8000-000000000999
+                        started_at: '2026-12-22T12:00:00Z'
+                        opponent:
+                          opponent_id: volley-normal
+                          name: 훈련생 고양이
+                          difficulty: normal
+                          algorithm: dqn
+                        status: forfeit
+                        result: loss
+                        record:
+                          won: false
+                          survived_ms: 1800000
+                          user_score: 11
+                          ai_score: 13
+                        elo_delta: -11
+                        migrated_from_guest: true
+                        replay_available: true
+                      - match_id: c7a4e210-0000-4000-8000-000000000998
+                        started_at: '2026-12-21T09:00:00Z'
+                        opponent:
+                          opponent_id: volley-easy
+                          name: 아기 고양이
+                          difficulty: easy
+                          algorithm: dqn
+                        status: forfeit
+                        result: loss
+                        record:
+                          won: false
+                          survived_ms: null
+                          user_score: 0
+                          ai_score: 0
+                        elo_delta: null
+                        migrated_from_guest: false
+                        replay_available: false
+                    next_cursor: synthetic-cursor-01
+                empty:
+                  value:
+                    items: []
+                    next_cursor: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ListValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/me/matches/{match_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+      - $ref: '#/components/parameters/MatchId'
+    get:
+      tags: [records]
+      operationId: getMyMatchReplay
+      summary: 내 경기 리플레이 (V-01)
+      description: |
+        본인 경기만. 남의 경기, 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이(1년 보관 만료)는 모두 `404`
+        (V-01 "볼 수 없는 리플레이예요"). 버킷 주소는 주지 않고 API가 내용을 직접 준다.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 리플레이
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayView'
+              examples:
+                replay:
+                  value:
+                    game_id: volleyball
+                    match_id: c7a4e210-0000-4000-8000-000000001001
+                    started_at: '2026-12-23T05:02:00Z'
+                    opponent:
+                      opponent_id: volley-hard
+                      name: 베테랑 고양이
+                      difficulty: hard
+                      algorithm: dqn
+                    result: win
+                    record:
+                      won: true
+                      survived_ms: 180200
+                      user_score: 15
+                      ai_score: 12
+                    frames: 10812
+                    point_frames: [640, 1322, 2050]
+                    replay:
+                      game_id: volleyball
+                      version: 2
+                      rules_version: 2
+                      seed: 424242
+                      inputs: AAECAwQFBgcICQ==
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/PathValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/leaderboard:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [leaderboard]
+      operationId: getLeaderboard
+      summary: 리더보드 (LB-01, LB-M)
+      description: |
+        그 게임의 유저와 AI를 같은 Elo로 한 표에 줄 세운다. 순서: Elo 높은 순(저장된 소수 값) → 같으면 유저 행 먼저·AI 행 뒤 →
+        유저끼리는 최고 버틴 시간 긴 순 → 먼저 기록한 순(`last_rated_at` 이른 순), AI끼리는 배포 순서(`deployed_at` 이른 순).
+        순위 번호는 공동 순위 없이 정렬 순서이고, `filter`를 걸어도 전체 순위 번호를 유지한다.
+        유저 행: 닉네임을 정했고 그 게임 `rated_match_count` 5 이상인 회원. AI 행: 현재 배포 중 `elo`가 있는 것.
+        인증 없이 볼 수 있고, 세션이 있으면 내 행의 `is_me`가 `true`. 남의 `user_id`·전적은 주지 않는다.
+        커서 + `limit`(기본 50, 최대 100, 101 이상은 `422 TOO_LARGE`). 화면은 `limit=20`을 보낸다.
+      security:
+        - {}
+        - sessionCookie: []
+      parameters:
+        - name: filter
+          in: query
+          required: false
+          description: 행 종류 필터
+          schema:
+            $ref: '#/components/schemas/LeaderboardFilter'
+          example: all
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 리더보드 한 페이지
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Leaderboard'
+              examples:
+                all:
+                  summary: 전체 필터
+                  value:
+                    items:
+                      - rank: 1
+                        kind: ai
+                        elo: 1746
+                        is_me: false
+                        ai:
+                          opponent_id: volley-champion
+                          name: 챔피언 고양이
+                          difficulty: champion
+                          algorithm: dqn
+                          user_win_rate: 0.04
+                          deployed_at: '2026-12-17T01:00:00Z'
+                      - rank: 2
+                        kind: user
+                        elo: 1320
+                        is_me: false
+                        user:
+                          nickname: 테스트냥02
+                          rated_match_count: 18
+                          win_rate: 0.611
+                          best_survived_ms: 241800
+                          has_won_vs_ai: true
+                      - rank: 3
+                        kind: ai
+                        elo: 1258
+                        is_me: false
+                        ai:
+                          opponent_id: volley-hard
+                          name: 베테랑 고양이
+                          difficulty: hard
+                          algorithm: dqn
+                          user_win_rate: null
+                          deployed_at: '2026-12-17T01:00:00Z'
+                      - rank: 4
+                        kind: user
+                        elo: 1196
+                        is_me: true
+                        user:
+                          nickname: 테스트냥01
+                          rated_match_count: 12
+                          win_rate: 0.583
+                          best_survived_ms: null
+                          has_won_vs_ai: false
+                    next_cursor: synthetic-cursor-02
+                empty:
+                  summary: 빈 표("아직 순위가 없어요")
+                  value:
+                    items: []
+                    next_cursor: null
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ListValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /games/{game_id}/leaderboard/me:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
+    get:
+      tags: [leaderboard]
+      operationId: getMyLeaderboardCard
+      summary: 내 순위 카드 (LB-01)
+      description: |
+        `rank`는 5경기 미만이거나 닉네임 전이면 `null`. `has_won_vs_ai`는 순위가 없어도 준다(그 게임의 모든 AI 기준).
+        `above`는 리더보드 바로 위 행(AI 행 포함). 내가 1위이거나 순위가 없으면 `above`가 `null`이고 `elo_gap`도 없다.
+        `above.kind`가 `user`이면 `opponent_id`는 `null`, `name`은 닉네임이고 화면은 대전 버튼을 숨긴다.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: 내 순위 카드
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaderboardMe'
+              examples:
+                ranked_below_ai:
+                  summary: 5위, 바로 위가 AI
+                  value:
+                    game_id: volleyball
+                    rank: 5
+                    elo: 1196
+                    rated_match_count: 12
+                    required_matches: 5
+                    has_won_vs_ai: true
+                    above:
+                      kind: ai
+                      opponent_id: volley-hard
+                      name: 베테랑 고양이
+                      elo: 1258
+                      elo_gap: 62
+                ranked_below_user:
+                  summary: 바로 위가 유저(대전 버튼 숨김). 같은 정수 Elo면 elo_gap 0
+                  value:
+                    game_id: volleyball
+                    rank: 3
+                    elo: 1320
+                    rated_match_count: 20
+                    required_matches: 5
+                    has_won_vs_ai: true
+                    above:
+                      kind: user
+                      opponent_id: null
+                      name: 테스트냥02
+                      elo: 1320
+                      elo_gap: 0
+                first_place:
+                  summary: 1위 → above null(elo_gap null)
+                  value:
+                    game_id: volleyball
+                    rank: 1
+                    elo: 1801
+                    rated_match_count: 40
+                    required_matches: 5
+                    has_won_vs_ai: true
+                    above: null
+                unranked:
+                  summary: 5경기 미만 → rank·above null(elo_gap null)
+                  value:
+                    game_id: volleyball
+                    rank: null
+                    elo: 1042
+                    rated_match_count: 3
+                    required_matches: 5
+                    has_won_vs_ai: false
+                    above: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/PathValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-gc_session
+      description: 회원 세션. httpOnly·Secure·SameSite=Lax, 로그인 시각부터 30일 고정 만료(쓸 때 늘리지 않음).
+    guestCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-gc_guest
+      description: 게스트 쿠키. 첫 경기 시작 때 서버가 발급한다. httpOnly라 화면 스크립트가 읽지도 보내지도 않는다.
+
+  parameters:
+    GameId:
+      name: game_id
+      in: path
+      required: true
+      description: 게임 ID. 소문자·숫자·`-`만. 등록되지 않았으면 `404`, 형식이 틀리면 `422`(`INVALID_FORMAT`).
+      schema:
+        type: string
+        pattern: '^[a-z0-9-]+$'
+      example: volleyball
+    MatchId:
+      name: match_id
+      in: path
+      required: true
+      description: 경기 ID(서버가 시작 때 발급한 UUID). UUID가 아니면 `422`(`INVALID_FORMAT`).
+      schema:
+        type: string
+        format: uuid
+      example: c7a4e210-0000-4000-8000-000000001001
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: 한 페이지 개수. 기본 50, 최대 100. 101 이상이면 `422`(`fields.limit` = `TOO_LARGE`).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+      example: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: 앞 응답의 `next_cursor`(불투명 문자열). 틀리면 `422`(`INVALID_FORMAT`).
+      schema:
+        type: string
+      example: synthetic-cursor-01
+
+  headers:
+    SetSessionCookie:
+      description: '새 세션 쿠키. 예: `__Host-gc_session=<token>; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`'
+      schema:
+        type: string
+    ClearSessionCookie:
+      description: '세션 쿠키 삭제. 예: `__Host-gc_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`'
+      schema:
+        type: string
+    SetGuestCookie:
+      description: 게스트 쿠키가 없던 브라우저에만 붙는다. `__Host-gc_guest=<token>; Path=/; HttpOnly; Secure; SameSite=Lax`
+      schema:
+        type: string
+    ClearGuestCookie:
+      description: '게스트 쿠키 삭제(이전 성공, `GUEST_ALREADY_LINKED`). 예: `__Host-gc_guest=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`'
+      schema:
+        type: string
+    RetryAfter:
+      description: 다시 시도할 수 있을 때까지의 초
+      schema:
+        type: integer
+        minimum: 1
+      example: 60
+
+  responses:
+    Unauthorized:
+      description: 세션 없음·만료(회원 API), 회원 경기를 세션 없이 올림, 만료된 세션 쿠키로 경기 시작
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            unauthorized:
+              value:
+                code: UNAUTHORIZED
+                message: login required
+    NotFound:
+      description: 경로 값만. 없는 `game_id`, 없는 경기, 남의 경기, 경로의 게임과 다른 경기, 지워진 리플레이
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            not_found:
+              value:
+                code: NOT_FOUND
+                message: resource not found
+    PathValidationError:
+      description: 경로 변수 형식 오류
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            invalid_game_id:
+              value:
+                code: VALIDATION_ERROR
+                message: game_id has an invalid format
+                fields:
+                  game_id: INVALID_FORMAT
+            invalid_match_id:
+              value:
+                code: VALIDATION_ERROR
+                message: match_id must be a uuid
+                fields:
+                  match_id: INVALID_FORMAT
+    ListValidationError:
+      description: 목록 쿼리·경로 변수 오류
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            limit_too_large:
+              value:
+                code: VALIDATION_ERROR
+                message: limit must be 100 or less
+                fields:
+                  limit: TOO_LARGE
+            invalid_filter:
+              value:
+                code: VALIDATION_ERROR
+                message: unsupported filter value
+                fields:
+                  filter: INVALID_FORMAT
+            invalid_result_filter:
+              value:
+                code: VALIDATION_ERROR
+                message: unsupported result value
+                fields:
+                  result: INVALID_FORMAT
+            invalid_cursor:
+              value:
+                code: VALIDATION_ERROR
+                message: cursor is invalid
+                fields:
+                  cursor: INVALID_FORMAT
+    RateLimited:
+      description: 호출 제한 초과
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            rate_limited:
+              value:
+                code: RATE_LIMITED
+                message: too many requests
+    InternalError:
+      description: 서버 오류
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            internal_error:
+              value:
+                code: INTERNAL_ERROR
+                message: internal error
+
+  schemas:
+    Error:
+      type: object
+      description: |
+        모든 오류의 본문. `fields`는 `VALIDATION_ERROR`와 `REPLAY_REJECTED`에만 있다.
+        `fields`의 키는 칸 경로를 `.`으로 이은 문자열이다(예: `replay.inputs`, `replay.game_id`). 받은 값을 되돌려 주지 않는다.
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          description: 개발자용 설명. 화면에 그대로 보이지 않는다(문구는 화면 명세가 정한다).
+        fields:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldReason'
+      examples:
+        - code: VALIDATION_ERROR
+          message: nickname must be 2-12 characters
+          fields:
+            nickname: TOO_LONG
+    ErrorCode:
+      type: string
+      description: |
+        공통 5개: `VALIDATION_ERROR` 422, `UNAUTHORIZED` 401, `NOT_FOUND` 404, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500.
+        도메인 9개: `INVALID_CREDENTIALS` 401, `NICKNAME_TAKEN` 409, `NICKNAME_ALREADY_SET` 409, `GUEST_ALREADY_LINKED` 409,
+        `GUEST_MIGRATION_EXPIRED` 409, `MATCH_OWNER_MISMATCH` 409, `MATCH_ALREADY_RECORDED` 409, `RULES_OUTDATED` 409,
+        `REPLAY_REJECTED` 422.
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - NOT_FOUND
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+        - INVALID_CREDENTIALS
+        - NICKNAME_TAKEN
+        - NICKNAME_ALREADY_SET
+        - GUEST_ALREADY_LINKED
+        - GUEST_MIGRATION_EXPIRED
+        - MATCH_OWNER_MISMATCH
+        - MATCH_ALREADY_RECORDED
+        - RULES_OUTDATED
+        - REPLAY_REJECTED
+    FieldReason:
+      type: string
+      description: |
+        `VALIDATION_ERROR` 사유: `REQUIRED`(비어 있음), `TOO_SHORT`(닉네임 2자 미만), `TOO_LONG`(닉네임 12자 초과 /
+        `replay.inputs` 108,000프레임 초과), `INVALID_FORMAT`(허용 문자 밖, base64 아님, 형식 틀림, 코드 값 밖),
+        `TOO_LARGE`(`limit` 101 이상), `UNKNOWN`(형식은 맞지만 없는 `opponent_id`·`replay.game_id`),
+        `NOT_ALLOWED`(게스트가 30분 전에 스스로 보낸 `end_reason: forfeit`), `RESERVED`(예약어 닉네임).
+        `REPLAY_REJECTED` 사유(`fields.replay`): `MISMATCH`, `UNSUPPORTED_VERSION`(리플레이 형식 버전만).
+      enum:
+        - REQUIRED
+        - TOO_SHORT
+        - TOO_LONG
+        - INVALID_FORMAT
+        - TOO_LARGE
+        - UNKNOWN
+        - NOT_ALLOWED
+        - RESERVED
+        - MISMATCH
+        - UNSUPPORTED_VERSION
+
+    GameIdValue:
+      type: string
+      pattern: '^[a-z0-9-]+$'
+      description: 게임 ID. 등록 게임은 `volleyball` 하나.
+      examples: [volleyball]
+    OpponentIdValue:
+      type: string
+      description: AI 상대의 공개 ID(manifest `id`). 배포 ID(`deployment_id`)는 API에 없다.
+      examples: [volley-hard]
+    Difficulty:
+      type: string
+      enum: [easy, normal, hard, champion]
+      description: 쉬움 / 보통 / 어려움 / 최강
+    Algorithm:
+      type: string
+      enum: [dqn]
+      description: 알고리즘 배지. 다른 알고리즘은 추가할 때 오너가 정한다.
+    UserSide:
+      type: string
+      enum: [left]
+      description: 유저 진영. 항상 `left`(P1). AI는 오른쪽(P2).
+    MatchStatus:
+      type: string
+      enum: [started, completed, forfeit]
+      description: |
+        경기 상태. `started`: 시작했고 결과가 없음(서버 내부, 응답에 나오지 않는다).
+        `completed`: 15점 선승으로 끝남. `forfeit`: 회원 스스로 포기, 플레이 시간 30분(108,000틱) 상한, 24시간 제출 기한 초과.
+        `forfeit`은 모두 `result` = `loss`다.
+    FinishedMatchStatus:
+      allOf:
+        - $ref: '#/components/schemas/MatchStatus'
+      type: string
+      enum: [completed, forfeit]
+      description: 응답에 나오는 경기 상태(MatchStatus 중 결과가 정해진 값).
+    MatchOutcome:
+      type: string
+      enum: [win, loss]
+      description: 유저 기준 승패. 포기는 `loss`.
+    EndReason:
+      type: string
+      enum: [completed, forfeit]
+      description: |
+        결과 저장 요청에만 쓰는 끝난 이유. 응답에는 넣지 않는다(`status`로 알 수 있다).
+        30분 상한에서 멈춘 경기는 화면이 `completed`로 보내고 서버가 `forfeit`으로 정한다.
+    MatchResultFilter:
+      type: string
+      enum: [all, win, loss]
+      default: all
+      description: 전적 필터. `loss`는 포기를 포함한다.
+    LeaderboardFilter:
+      type: string
+      enum: [all, user, ai]
+      default: all
+      description: 리더보드 필터. 순위 번호는 전체 순위를 유지한다.
+    EloValue:
+      type: integer
+      description: Elo(정수, 서버 저장값을 반올림)
+    DurationMs:
+      type: integer
+      minimum: 0
+      description: 시간 길이(ms). `round(틱 × 1000 / 60)`
+    Rate:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 1
+      description: 0~1 비율. 표본이 없으면 `null`.
+
+    LoginRequest:
+      type: object
+      required: [id_token]
+      properties:
+        id_token:
+          type: string
+          description: Google Identity Services가 준 구글 ID 토큰
+      additionalProperties: false
+    LoginResponse:
+      type: object
+      required: [user, is_new_user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        is_new_user:
+          type: boolean
+          description: 이번 로그인으로 계정을 처음 만들었으면 `true`
+    User:
+      type: object
+      description: 회원 본인 정보. 구글 실명·이메일·사진은 주지 않는다.
+      required: [user_id, nickname]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          description: 본인 응답에만 준다. 리더보드·남의 화면에는 없다.
+        nickname:
+          type: [string, 'null']
+          description: 첫 로그인 직후는 `null`(화면은 L-02를 연다).
+    NicknameRequest:
+      type: object
+      required: [nickname]
+      properties:
+        nickname:
+          type: string
+          minLength: 2
+          maxLength: 12
+          pattern: '^[가-힣A-Za-z0-9]{2,12}$'
+          description: 2~12자, 완성형 한글·영문·숫자. 서버가 앞뒤 공백을 지우고 NFC 정규화한 뒤 검사한다.
+      additionalProperties: false
+
+    GuestSummary:
+      type: object
+      required: [match_count]
+      properties:
+        match_count:
+          type: integer
+          minimum: 0
+          description: 아직 옮기지 않은, 결과가 정해진 게스트 경기 수(모든 게임 합계, 서버가 끝낸 forfeit 포함)
+    GuestClaimResponse:
+      type: object
+      required: [migrated_count, games]
+      properties:
+        migrated_count:
+          type: integer
+          minimum: 0
+          description: 옮긴 경기 수(모든 게임 합계)
+        games:
+          type: array
+          description: 옮긴 경기가 있는 게임별 결과. 옮긴 것이 없으면 빈 배열.
+          items:
+            $ref: '#/components/schemas/GuestClaimGame'
+    GuestClaimGame:
+      type: object
+      required: [game_id, migrated_count, elo, rated_match_count, best_survived_ms]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        migrated_count:
+          type: integer
+          minimum: 0
+        elo:
+          $ref: '#/components/schemas/EloValue'
+        rated_match_count:
+          type: integer
+          minimum: 0
+        best_survived_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: 옮긴 뒤의 최고 버틴 시간(`completed` 경기만). 없으면 `null`.
+
+    OpponentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Opponent'
+    Opponent:
+      type: object
+      description: 배포된 AI 상대(H-01 상대 카드)
+      required: [opponent_id, name, difficulty, algorithm, tagline, character_key, elo, deployed_at, model]
+      properties:
+        opponent_id:
+          $ref: '#/components/schemas/OpponentIdValue'
+        name:
+          type: string
+          examples: [베테랑 고양이]
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        algorithm:
+          $ref: '#/components/schemas/Algorithm'
+        tagline:
+          type: string
+          description: 한 줄 소개
+        character_key:
+          type: string
+          description: 화면이 캐릭터 그림을 고르는 키
+        elo:
+          type: [integer, 'null']
+          description: 배포 때 잰 고정 Elo. 없으면 `null`("Elo 배포 때 측정").
+        deployed_at:
+          type: string
+          format: date-time
+        model:
+          $ref: '#/components/schemas/OpponentModel'
+    OpponentModel:
+      type: object
+      description: 브라우저 AI 실행값. 서버의 AI 입력 대조에도 같은 값을 쓴다.
+      required: [url, layers, rules_version, obs_size, num_actions, frame_skip, temperature, reaction_delay]
+      properties:
+        url:
+          type: string
+          description: 가중치 파일 주소(정적 파일, API 아님)
+        layers:
+          type: array
+          description: 층마다 `[입력 크기, 출력 크기]`
+          items:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+            minItems: 2
+            maxItems: 2
+        rules_version:
+          type: integer
+        obs_size:
+          type: integer
+        num_actions:
+          type: integer
+        frame_skip:
+          type: integer
+          minimum: 1
+        temperature:
+          type: number
+          minimum: 0
+        reaction_delay:
+          type: integer
+          minimum: 0
+          description: 반응 지연(틱)
+    OpponentRef:
+      type: object
+      description: 경기를 둘 때의 상대 정보. 재배포 뒤에도 지난 경기 표시가 바뀌지 않는다.
+      required: [opponent_id, name, difficulty, algorithm]
+      properties:
+        opponent_id:
+          $ref: '#/components/schemas/OpponentIdValue'
+        name:
+          type: string
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        algorithm:
+          $ref: '#/components/schemas/Algorithm'
+
+    MatchStartRequest:
+      type: object
+      required: [opponent_id]
+      properties:
+        opponent_id:
+          $ref: '#/components/schemas/OpponentIdValue'
+      additionalProperties: false
+    MatchStartResponse:
+      type: object
+      required: [game_id, match_id, seed, started_at, user_side, opponent]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        match_id:
+          type: string
+          format: uuid
+        seed:
+          type: integer
+          description: 서버가 정한 시드(요청에서 받지 않는다)
+        started_at:
+          type: string
+          format: date-time
+          description: 서버가 시작을 받은 시각. 제출 기한은 이 시각 + 24시간.
+        user_side:
+          $ref: '#/components/schemas/UserSide'
+        opponent:
+          $ref: '#/components/schemas/OpponentRef'
+
+    Replay:
+      type: object
+      description: 올리는 리플레이(형식은 docs/api/ai-plan.md 6-2). 사용자 식별자와 시각을 넣지 않는다.
+      required: [game_id, version, rules_version, seed, inputs]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        version:
+          type: integer
+          minimum: 1
+          description: 리플레이 형식 버전(지금 2). 서버가 받지 않으면 `REPLAY_REJECTED`(`UNSUPPORTED_VERSION`).
+          examples: [2]
+        rules_version:
+          type: integer
+          description: 그 게임의 규칙 버전. 경기 시작 때 서버가 기록한 값과 같아야 한다.
+        seed:
+          type: integer
+          description: 경기 시작 응답의 시드
+        inputs:
+          type: string
+          contentEncoding: base64
+          description: 틱마다 1바이트(하위 4비트 유저 P1, 상위 4비트 AI P2)의 base64. 최대 108,000틱.
+    MatchResultRequest:
+      type: object
+      required: [end_reason, rules_version, replay]
+      properties:
+        end_reason:
+          $ref: '#/components/schemas/EndReason'
+        rules_version:
+          type: integer
+          description: 화면 게임 코어의 규칙 버전. 서버 규칙과 다르면 `409 RULES_OUTDATED`.
+        replay:
+          $ref: '#/components/schemas/Replay'
+      additionalProperties: false
+    MatchRecord:
+      type: object
+      description: 경기 기록. 결과 저장 응답·전적·리플레이에 같은 모양을 쓴다.
+      required: [won, survived_ms, user_score, ai_score]
+      properties:
+        won:
+          type: boolean
+          description: 우승(15점 선승) 여부. `result = win`과 같다. 포기는 `false`.
+        survived_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: 버틴 시간. 일시정지를 뺀 실제 플레이 틱을 ms로 바꾼 값. 24시간 기한 초과 포기는 `null`.
+        user_score:
+          type: integer
+          minimum: 0
+          description: 유저 점수. 포기는 포기 시점 점수, 24시간 기한 초과 포기는 0.
+        ai_score:
+          type: integer
+          minimum: 0
+    EloChange:
+      type: object
+      description: 회원 경기의 Elo 변화(정수). `delta` = `after` − `before`(반올림한 값끼리).
+      required: [before, after, delta]
+      properties:
+        before:
+          $ref: '#/components/schemas/EloValue'
+        after:
+          $ref: '#/components/schemas/EloValue'
+        delta:
+          type: integer
+    MatchResult:
+      type: object
+      description: 결과 저장 응답(R-01)
+      required: [game_id, match_id, status, result, started_at, duration_ms, user_side, record, is_best_survival, elo]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        match_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/FinishedMatchStatus'
+        result:
+          $ref: '#/components/schemas/MatchOutcome'
+        started_at:
+          type: string
+          format: date-time
+        duration_ms:
+          allOf:
+            - $ref: '#/components/schemas/DurationMs'
+          description: R-01 경기 시간(리플레이 전체 틱)
+        user_side:
+          $ref: '#/components/schemas/UserSide'
+        record:
+          $ref: '#/components/schemas/MatchRecord'
+        is_best_survival:
+          type: boolean
+          description: |
+            이번 경기가 이 회원의 이 게임 최고 버틴 시간을 새로 세웠으면 `true`(같은 값은 `false`).
+            회원의 `completed` 경기만 계산한다. 게스트 경기와 `forfeit` 경기는 항상 `false`.
+        elo:
+          description: 회원 경기의 Elo 변화. 게스트 경기와 Elo 측정 전 상대와의 경기는 `null`.
+          anyOf:
+            - $ref: '#/components/schemas/EloChange'
+            - type: 'null'
+
+    MyStats:
+      type: object
+      required:
+        - game_id
+        - elo
+        - elo_delta_last
+        - rated_match_count
+        - wins
+        - losses
+        - forfeits
+        - win_rate
+        - recent10_win_rate
+        - current_streak
+        - best_streak
+        - best_survived_ms
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        elo:
+          allOf:
+            - $ref: '#/components/schemas/EloValue'
+          description: 그 게임의 현재 Elo. 경기가 없으면 1000.
+        elo_delta_last:
+          type: [integer, 'null']
+          description: 가장 최근 Elo 반영 경기의 증감. 없으면 `null`.
+        rated_match_count:
+          type: integer
+          minimum: 0
+          description: Elo에 반영된 회원 경기 수(포기 포함)
+        wins:
+          type: integer
+          minimum: 0
+        losses:
+          type: integer
+          minimum: 0
+          description: 패 수(포기 포함)
+        forfeits:
+          type: integer
+          minimum: 0
+          description: 패 중 포기 수
+        win_rate:
+          $ref: '#/components/schemas/Rate'
+        recent10_win_rate:
+          $ref: '#/components/schemas/Rate'
+        current_streak:
+          type: integer
+          minimum: 0
+          description: 가장 최근 경기부터 이어진 승 수(패·포기에서 끊김)
+        best_streak:
+          type: integer
+          minimum: 0
+        best_survived_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: '`completed` 경기 중 가장 긴 버틴 시간. 없으면 `null`.'
+    MyMatchItem:
+      type: object
+      required: [match_id, started_at, opponent, status, result, record, elo_delta, migrated_from_guest, replay_available]
+      properties:
+        match_id:
+          type: string
+          format: uuid
+        started_at:
+          type: string
+          format: date-time
+          description: 목록의 날짜·시간 칸(서버 시작 시각)
+        opponent:
+          $ref: '#/components/schemas/OpponentRef'
+        status:
+          $ref: '#/components/schemas/FinishedMatchStatus'
+        result:
+          $ref: '#/components/schemas/MatchOutcome'
+        record:
+          $ref: '#/components/schemas/MatchRecord'
+        elo_delta:
+          type: [integer, 'null']
+          description: 이 경기의 Elo 증감. Elo에 반영되지 않은 경기는 `null`.
+        migrated_from_guest:
+          type: boolean
+          description: 게스트 때 둔 경기를 옮긴 것이면 `true`
+        replay_available:
+          type: boolean
+          description: 리플레이가 없거나 지워졌으면(1년 보관 만료) `false`
+    MyMatchList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyMatchItem'
+        next_cursor:
+          type: [string, 'null']
+          description: 다음 페이지 커서. 마지막 페이지면 `null`.
+    ReplayView:
+      type: object
+      description: 리플레이 조회 응답(V-01)
+      required: [game_id, match_id, started_at, opponent, result, record, frames, point_frames, replay]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        match_id:
+          type: string
+          format: uuid
+        started_at:
+          type: string
+          format: date-time
+        opponent:
+          $ref: '#/components/schemas/OpponentRef'
+        result:
+          $ref: '#/components/schemas/MatchOutcome'
+        record:
+          $ref: '#/components/schemas/MatchRecord'
+        frames:
+          type: integer
+          minimum: 0
+          description: 리플레이 전체 프레임 수
+        point_frames:
+          type: array
+          description: 득점한 프레임 번호(이전·다음 득점 이동용)
+          items:
+            type: integer
+            minimum: 0
+        replay:
+          $ref: '#/components/schemas/Replay'
+
+    Leaderboard:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaderboardRow'
+        next_cursor:
+          type: [string, 'null']
+    LeaderboardRow:
+      description: 리더보드 행. `kind`가 `user`면 `user` 객체, `ai`면 `ai` 객체가 있다.
+      oneOf:
+        - $ref: '#/components/schemas/LeaderboardUserRow'
+        - $ref: '#/components/schemas/LeaderboardAiRow'
+      discriminator:
+        propertyName: kind
+        mapping:
+          user: '#/components/schemas/LeaderboardUserRow'
+          ai: '#/components/schemas/LeaderboardAiRow'
+    LeaderboardUserRow:
+      type: object
+      required: [rank, kind, elo, is_me, user]
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+          description: 전체 순위(필터와 관계없이)
+        kind:
+          type: string
+          const: user
+        elo:
+          $ref: '#/components/schemas/EloValue'
+        is_me:
+          type: boolean
+        user:
+          $ref: '#/components/schemas/LeaderboardUser'
+    LeaderboardAiRow:
+      type: object
+      required: [rank, kind, elo, is_me, ai]
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+        kind:
+          type: string
+          const: ai
+        elo:
+          $ref: '#/components/schemas/EloValue'
+        is_me:
+          type: boolean
+          description: AI 행은 항상 `false`
+        ai:
+          $ref: '#/components/schemas/LeaderboardAi'
+    LeaderboardUser:
+      type: object
+      description: 유저 행 값. `user_id`·전적은 주지 않는다.
+      required: [nickname, rated_match_count, win_rate, best_survived_ms, has_won_vs_ai]
+      properties:
+        nickname:
+          type: string
+        rated_match_count:
+          type: integer
+          minimum: 5
+        win_rate:
+          $ref: '#/components/schemas/Rate'
+        best_survived_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: '`completed` 경기 중 최고 버틴 시간. 없으면 `null`.'
+        has_won_vs_ai:
+          type: boolean
+          description: 그 회원이 그 게임 회원 경기에서 AI를 한 번이라도 이긴 적이 있는지(그 게임의 모든 AI 기준)
+    LeaderboardAi:
+      type: object
+      required: [opponent_id, name, difficulty, algorithm, user_win_rate, deployed_at]
+      properties:
+        opponent_id:
+          $ref: '#/components/schemas/OpponentIdValue'
+        name:
+          type: string
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        algorithm:
+          $ref: '#/components/schemas/Algorithm'
+        user_win_rate:
+          allOf:
+            - $ref: '#/components/schemas/Rate'
+          description: 유저 승률. 그 AI(현재 배포)와 둔 회원 경기에서 유저가 이긴 비율. 포기는 유저 패, 게스트 경기는 세지 않는다.
+        deployed_at:
+          type: string
+          format: date-time
+    LeaderboardMe:
+      type: object
+      required: [game_id, rank, elo, rated_match_count, required_matches, has_won_vs_ai, above]
+      properties:
+        game_id:
+          $ref: '#/components/schemas/GameIdValue'
+        rank:
+          type: [integer, 'null']
+          minimum: 1
+          description: 전체 순위. 5경기 미만이거나 닉네임 전이면 `null`.
+        elo:
+          $ref: '#/components/schemas/EloValue'
+        rated_match_count:
+          type: integer
+          minimum: 0
+        required_matches:
+          type: integer
+          const: 5
+          description: 순위에 오르는 데 필요한 경기 수
+        has_won_vs_ai:
+          type: boolean
+          description: 리더보드 유저 행과 같은 정의. 순위가 없어도 준다.
+        above:
+          description: 바로 위 행. 1위이거나 순위가 없으면 `null`.
+          anyOf:
+            - $ref: '#/components/schemas/LeaderboardAbove'
+            - type: 'null'
+    LeaderboardAbove:
+      type: object
+      required: [kind, opponent_id, name, elo, elo_gap]
+      properties:
+        kind:
+          type: string
+          enum: [user, ai]
+        opponent_id:
+          type: [string, 'null']
+          description: AI면 상대 ID, 유저면 `null`
+        name:
+          type: string
+          description: AI 이름 또는 유저 닉네임
+        elo:
+          $ref: '#/components/schemas/EloValue'
+        elo_gap:
+          type: [integer, 'null']
+          minimum: 0
+          description: |
+            바로 위 행의 정수 Elo − 내 정수 Elo(0 이상, 같은 정수 Elo면 0).
+            1위이거나 순위가 없으면 `above` 자체가 `null`이므로 `elo_gap`도 없다(값이 있는 `above` 안에서는 정수).
