@@ -1,0 +1,120 @@
+{
+  "models": [
+    {
+      "id": "volley-easy",
+      "name": "아기 고양이",
+      "difficulty": "easy",
+      "algo": "dqn",
+      "file": "/models/volley-easy.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 918,
+      "rulesVersion": 3,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 8,
+      "source": "runs:/b5f8c5e253f3406292aace7483b6610a/onnx"
+    },
+    {
+      "id": "volley-normal",
+      "name": "훈련생 고양이",
+      "difficulty": "normal",
+      "algo": "dqn",
+      "file": "/models/volley-normal.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1076,
+      "rulesVersion": 3,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 6,
+      "source": "runs:/b5f8c5e253f3406292aace7483b6610a/onnx"
+    },
+    {
+      "id": "volley-hard",
+      "name": "베테랑 고양이",
+      "difficulty": "hard",
+      "algo": "dqn",
+      "file": "/models/volley-hard.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 1261,
+      "rulesVersion": 3,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 4,
+      "source": "runs:/b5f8c5e253f3406292aace7483b6610a/onnx"
+    },
+    {
+      "id": "volley-champion",
+      "name": "챔피언 고양이",
+      "difficulty": "champion",
+      "algo": "dqn",
+      "file": "/models/volley-champion.bin",
+      "layers": [
+        [
+          20,
+          256
+        ],
+        [
+          256,
+          256
+        ],
+        [
+          256,
+          9
+        ]
+      ],
+      "elo": 2201,
+      "rulesVersion": 3,
+      "obsSize": 20,
+      "numActions": 9,
+      "frameSkip": 4,
+      "temperature": 0.0,
+      "reactionDelay": 0,
+      "source": "runs:/b5f8c5e253f3406292aace7483b6610a/onnx"
+    }
+  ]
+}
