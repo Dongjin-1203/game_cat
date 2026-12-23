@@ -167,11 +167,13 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 
 ### 3-4. 서버 검증 연결점 (Back #16)
 
-1. 리플레이(6장)를 Python 코어로, 서버가 준 시드로 다시 돌려 점수, 랠리, 틱, 버틴 시간을 서버가 직접 센다(PM 결정). 브라우저는 점수 같은 요약을 보내지 않으므로 서버가 재현한 결과가 곧 판정이다. 리플레이를 처리하지 못하거나 재현이 끝까지 되지 않으면 `REPLAY_REJECTED`(`MISMATCH`).
+1. 리플레이(6장)를 Python 코어로, 서버가 준 시드로 다시 돌려 점수, 랠리, 틱, 버틴 시간을 서버가 직접 센다(PM 결정). 브라우저는 점수 같은 요약을 보내지 않으므로 서버가 재현한 결과가 곧 판정이다. 재현이 끝까지 되지 않거나, 리플레이의 `rules_version`·`seed`·`game_id`가 그 경기 시작 기록과 다르면 `REPLAY_REJECTED`(`MISMATCH`).
 2. **서버 시각 검사**: `submitted_at − started_at ≥ total_ticks ÷ 60초 − 여유(2초)`가 아니면 `REPLAY_REJECTED`(`MISMATCH`)로 거부한다. 일시정지는 실제 시간만 늘리므로 정상 경기는 항상 통과한다. 오프라인으로 빨리 만든 리플레이를 막는다.
 3. **AI 입력 대조**: 서버가 AI 쪽 입력을 다시 만들어 비교하고, 다르면 `REPLAY_REJECTED`(`MISMATCH`). 전제 두 가지는 5장의 2단계 요구사항이다.
 
-공개 API의 `REPLAY_REJECTED` 사유는 `MISMATCH` 하나뿐이다(PM 결정). 1~3 중 어느 검사에서, 어느 쪽(유저 입력·AI 입력·시각)이 어긋났는지는 응답에 넣지 않고 서버 로그와 이상치 감시에만 남긴다.
+공개 API의 `REPLAY_REJECTED` 사유는 `MISMATCH`와 `UNSUPPORTED_VERSION` 둘이다(PM 결정). 1~3의 실패는 모두 `MISMATCH`이고, 어느 검사에서 어느 쪽(유저 입력·AI 입력·시각)이 어긋났는지는 응답에 넣지 않고 서버 로그와 이상치 감시에만 남긴다(부정 판정 단서를 주지 않는다). `UNSUPPORTED_VERSION`은 리플레이 형식 버전(`version`)을 서버가 받지 않을 때만 쓰는 오래된 클라이언트의 정상 오류이고, 화면이 새로 고침을 안내한다(#25).
+
+규칙 버전 확인은 결과 저장 요청의 `rules_version`(화면 게임 코어의 규칙 버전)으로만 한다. 서버 규칙과 다르면 `RULES_OUTDATED` 409이고 화면이 새로 고침을 안내한다(#25, #16). 경기 시작 요청에는 규칙 버전을 두지 않는다.
 4. 버틴 시간·경기 시간·Elo는 서버가 센 값으로만 계산한다.
 
 ## 4. AI 모델 내부 Elo와 난이도 4단계
@@ -247,7 +249,7 @@ manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `diff
 |---|---|---|
 | `game_id` | 문자열 | 게임 식별자. 지금 `"volleyball"` 하나(결정) |
 | `version` | 정수 | 리플레이 형식 버전. 이 문서의 형식이 **2**다(백업 코어의 형식 1에 `game_id`를 더함). 코어 복원 때 코어 리플레이 버전도 2로 맞춘다. 형식 버전 필드는 이것 하나만 둔다 |
-| `rules_version` | 정수 | 그 게임의 규칙 버전. 시작 때 서버가 정한 값과 같아야 한다 |
+| `rules_version` | 정수 | 그 게임의 규칙 버전. 그 경기 시작 기록의 규칙 버전과 같아야 하고, 다르면 `REPLAY_REJECTED`(`MISMATCH`)(3-4) |
 | `seed` | 정수 | 시작 API가 준 시드 |
 | `inputs` | base64 | 틱마다 1바이트 입력. 일시정지 중에는 틱이 없으므로 입력도 없다. 최대 108,000틱 |
 
@@ -326,8 +328,8 @@ manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `diff
 | 용도 | 경로 | AI 쪽에서 필요한 값 |
 |---|---|---|
 | 상대 목록 | `GET /games/{game_id}/opponents`(#25) | 상대마다 `opponent_id`, `name`, `difficulty`, `algorithm`, `elo`, 브라우저 실행값(가중치 파일 URL, `layers`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`) |
-| 경기 시작 | `POST /games/{game_id}/matches` | 요청 `{ opponent_id, rules_version }`. 응답 `{ game_id, match_id, seed, started_at, opponent }`. 회원·게스트 모두 쓴다 |
-| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, replay }`(`replay`는 6-2). 응답에 `result`, `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
+| 경기 시작 | `POST /games/{game_id}/matches` | 요청 `{ opponent_id }`(규칙 버전은 보내지 않는다, 3-4). 응답 `{ game_id, match_id, seed, started_at, opponent }`. 회원·게스트 모두 쓴다 |
+| 결과 저장 | `POST /games/{game_id}/matches/{match_id}/result` | 요청 `{ end_reason, rules_version, replay }`(`rules_version`은 화면 게임 코어의 규칙 버전, `replay`는 6-2). 응답에 `status`(`end_reason`은 두지 않는다), `result`, `user_score`, `ai_score`, `duration_ms`, `survived_ms`, Elo 전후·증감(정수) |
 | 전적·리더보드 | `/games/{game_id}/me/...`, `/games/{game_id}/leaderboard` | 경기마다 `result`, `survived_ms`. 회원 지표 `rated_match_count`(K 구간, 2-2), `best_survived_ms` |
 
 같은 경기를 다시 올릴 때(PM 결정 R-2):
@@ -343,8 +345,9 @@ AI·리플레이와 관련된 오류(#16 목록):
 | `VALIDATION_ERROR` 422 | `fields.replay` = `INVALID_FORMAT` / `TOO_LONG` | 리플레이 형식이 틀리거나 108,000틱을 넘음 |
 | `VALIDATION_ERROR` 422 | `fields.<칸>` = `UNKNOWN` | 본문의 없는 `game_id`·`opponent_id` |
 | `NOT_FOUND` 404 | | 경로의 없는 `game_id`·`match_id` |
-| `RULES_OUTDATED` 409 | | 시작 요청의 `rules_version`이 지금 서버와 다름(#16) |
-| `REPLAY_REJECTED` | `fields.replay` = `MISMATCH` | 3-4 검사 실패(서버 코어가 리플레이 버전을 처리하지 못함, 재현 실패, AI 입력 불일치, 서버 시각 검사 실패). 공개 사유는 이것 하나이고, 자세한 사유는 서버 로그와 이상치 감시에만 남긴다(PM 결정) |
+| `RULES_OUTDATED` 409 | | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름. 화면은 새로 고침 안내(#25, #16) |
+| `REPLAY_REJECTED` 422 | `fields.replay` = `UNSUPPORTED_VERSION` | 리플레이 형식 버전(`version`)을 서버가 받지 않음. 오래된 클라이언트의 정상 오류이고 화면은 새로 고침 안내(#25) |
+| `REPLAY_REJECTED` 422 | `fields.replay` = `MISMATCH` | 3-4 검사 실패(재현 실패, 리플레이의 규칙 버전·시드·게임이 시작 기록과 다름, AI 입력 불일치, 서버 시각 검사 실패). 자세한 사유는 서버 로그와 이상치 감시에만 남긴다(PM 결정) |
 | `MATCH_ALREADY_RECORDED` 409 | | 위 R-2 |
 | `MATCH_OWNER_MISMATCH` 409 | | 위 R-2 |
 
