@@ -57,7 +57,11 @@ def other_game(db):
 
 
 def remove(client, path: str, **kwargs):
-    kwargs.setdefault("json", {"confirm": True})
+    """본문을 따로 주지 않으면 화면처럼 `GET /me`로 확인한 계정 ID를 보낸다. 로그인 전이면 아무 ID나 보낸다."""
+    if "json" not in kwargs and "content" not in kwargs:
+        me = client.get(ME)
+        user_id = me.json()["user_id"] if me.status_code == 200 else str(uuid.uuid4())
+        kwargs["json"] = {"confirm": True, "user_id": user_id}
     return client.request("DELETE", path, **kwargs)
 
 
@@ -337,43 +341,111 @@ def test_already_deleted_replay_file_is_ok(client, db, path):
 # --- 인증, 재확인, 호출 제한 ------------------------------------------------------------------
 
 
+def assert_rejected_without_deleting(client, db, path, expected, **kwargs):
+    """경기 하나가 있는 회원의 삭제 요청이 거절되고 아무것도 지워지지 않는다. `expected`는 (상태, 코드, 칸별 사유)."""
+    before, files_before = snapshot(db), files()
+
+    response = remove(client, path, **kwargs)
+
+    body = response.json() if response.content else {}
+    assert (response.status_code, body.get("code"), body.get("fields")) == expected
+    assert "set-cookie" not in response.headers
+    after = snapshot(db)
+    for table in TABLES:
+        # 거절한 요청은 삭제 횟수(rate_limits)로도 세지 않는다.
+        assert after[table] == before[table], table
+    assert files() == files_before and len(files_before) == 1
+
+
+@PATHS
+@pytest.mark.parametrize("confirm", [False, None, "true", 1])
+def test_confirm_must_be_true(client, db, path, confirm):
+    add_opponent(db)
+    user_id = login(client)["user"]["user_id"]
+    play(client, db)
+    expected = (422, "VALIDATION_ERROR", {"confirm": "REQUIRED"})
+    body = {"confirm": confirm, "user_id": user_id}
+    assert_rejected_without_deleting(client, db, path, expected, json=body)
+
+
 @PATHS
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"json": {"confirm": False}},
-        {"json": {"confirm": None}},
-        {"json": {"confirm": "true"}},
-        {"json": {"confirm": 1}},
         {"json": {}},
         {"json": []},
         {"json": None},
         {"content": b"confirm=true", "headers": {"Content-Type": "text/plain"}},
     ],
-    ids=["false", "null", "string", "number", "empty", "array", "no-body", "not-json"],
+    ids=["empty", "array", "no-body", "not-json"],
 )
-def test_confirm_true_is_required(client, db, path, kwargs):
+def test_empty_body_reports_both_fields(client, db, path, kwargs):
     add_opponent(db)
     login(client)
     play(client, db)
-    before = files()
+    expected = (422, "VALIDATION_ERROR", {"confirm": "REQUIRED", "user_id": "REQUIRED"})
+    assert_rejected_without_deleting(client, db, path, expected, **kwargs)
 
-    response = remove(client, path, **kwargs)
 
-    assert response.status_code == 422, response.text
-    assert response.json()["code"] == "VALIDATION_ERROR"
-    assert response.json()["fields"] == {"confirm": "REQUIRED"}
-    db.expire_all()
-    assert db.scalar(select(func.count()).select_from(Match)) == 1
-    assert files() == before
+@PATHS
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [
+        ({}, "REQUIRED"),
+        ({"user_id": None}, "REQUIRED"),
+        ({"user_id": ""}, "INVALID_FORMAT"),
+        ({"user_id": "synthetic"}, "INVALID_FORMAT"),
+        ({"user_id": 1}, "INVALID_FORMAT"),
+        ({"user_id": []}, "INVALID_FORMAT"),
+    ],
+    ids=["missing", "null", "blank", "not-uuid", "number", "array"],
+)
+def test_user_id_must_be_a_uuid(client, db, path, extra, reason):
+    add_opponent(db)
+    login(client)
+    play(client, db)
+    expected = (422, "VALIDATION_ERROR", {"user_id": reason})
+    assert_rejected_without_deleting(client, db, path, expected, json={"confirm": True, **extra})
+
+
+@PATHS
+@pytest.mark.parametrize("target", ["other-member", "nobody"])
+def test_other_account_id_is_409_and_deletes_nothing(client, db, make_client, path, target):
+    """확인 창을 띄운 뒤 다른 탭에서 계정이 바뀐 경우. 지금 세션의 계정도, 보낸 ID의 계정도 지우지 않는다."""
+    add_opponent(db)
+    other = make_client()
+    confirmed = login(other, "member-2")["user"]["user_id"]
+    login(client, "member-1")
+    play(client, db)
+    user_id = confirmed if target == "other-member" else str(uuid.uuid4())
+    body = {"confirm": True, "user_id": user_id}
+    expected = (409, "ACCOUNT_MISMATCH", None)
+    # 거절은 횟수로 세지 않으므로 제한(5회)을 넘겨 보내도 429가 되지 않는다.
+    for _ in range(get_settings().rate_delete_user + 1):
+        assert_rejected_without_deleting(client, db, path, expected, json=body)
+
+    # 맞는 ID로 다시 보내면 지워진다.
+    assert remove(client, path).status_code == 204
+    assert files() == set()
+
+
+@PATHS
+def test_account_switched_in_same_browser_is_409(client, db, path):
+    """같은 브라우저에서 확인 뒤 다른 계정으로 로그인하면 쿠키가 바뀐다. 앞 계정의 ID로는 지우지 못한다."""
+    add_opponent(db)
+    confirmed = login(client, "member-1")["user"]["user_id"]
+    login(client, "member-2")
+    play(client, db)
+    body = {"confirm": True, "user_id": confirmed}
+    assert_rejected_without_deleting(client, db, path, (409, "ACCOUNT_MISMATCH", None), json=body)
 
 
 @PATHS
 def test_unknown_body_field_is_rejected(client, path):
-    login(client)
-    response = remove(client, path, json={"confirm": True, "user_id": "synthetic"})
+    user_id = login(client)["user"]["user_id"]
+    response = remove(client, path, json={"confirm": True, "user_id": user_id, "extra": 1})
     assert response.status_code == 422
-    assert response.json()["fields"] == {"user_id": "INVALID_FORMAT"}
+    assert response.json()["fields"] == {"extra": "INVALID_FORMAT"}
 
 
 @PATHS

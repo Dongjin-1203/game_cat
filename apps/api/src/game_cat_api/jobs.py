@@ -1,5 +1,5 @@
 """매일 도는 정리 작업: 기한 지난 경기 포기 처리, 만료 세션·지난 호출 제한 행 삭제,
-60일 지난 원본 리플레이와 게스트 삭제(retention.py).
+60일 지난 원본 리플레이와 게스트 삭제(retention.py), 학습용 익명 사본 만들기(training_copy.py).
 
 실행(apps/api에서): `uv run python -m game_cat_api.jobs`. 스케줄러 연결은 8단계(DevOps).
 여러 번 돌려도 결과가 같다. 한 번에 지우는 양에 상한이 있고, 다음 실행이 이어서 지운다.
@@ -21,6 +21,7 @@ from game_cat_api.models import LoginSession, RateLimit
 from game_cat_api.retention import purge_expired
 from game_cat_api.security import utcnow
 from game_cat_api.services import expire_overdue, recompute_rating
+from game_cat_api.training_copy import settle
 
 
 def run_daily(db: Session, *, now: datetime | None = None) -> dict[str, int]:
@@ -35,6 +36,8 @@ def run_daily(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     limits = db.execute(delete(RateLimit).where(RateLimit.window_start <= now - longest)).rowcount
     db.commit()
     purged = purge_expired(db, now=now)
+    # 이번에 지운 원본의 랠리를 사본으로 넣거나 버린다. 실패하면 작업도 실패로 끝난다.
+    settle(db)
     return {
         "ratings": len(touched),
         "sessions": sessions or 0,
