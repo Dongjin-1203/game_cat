@@ -64,7 +64,7 @@
 `OpponentRef`: 전적, 결과, 리플레이, 리더보드에 같은 모양을 쓴다. 경기 기록에는 그 경기를 둘 때의 상대 정보를 남겨 둔다(상대가 재배포돼도 지난 경기 표시가 바뀌지 않게).
 
 ```json
-{ "opponent_id": "volley-hard", "name": "고급 AI", "difficulty": "hard", "algorithm": "dqn" }
+{ "opponent_id": "volley-hard", "name": "베테랑 고양이", "difficulty": "hard", "algorithm": "dqn" }
 ```
 
 `MatchRecord`(경기 기록): 결과, 전적, 리플레이, 리더보드에 같은 모양을 쓴다. 오너 결정으로 더한 두 값이 여기 들어간다.
@@ -167,7 +167,7 @@
 |---|---|---|---|---|
 | H01-1 | 인사말 "안녕하세요, {닉네임}님" / "게스트님" | APP-1 응답을 쓴다 | - | - |
 | H01-2 | 상대 카드 4개(이름, 난이도, 한 줄 소개, Elo 또는 "Elo 배포 때 측정", 알고리즘 배지) | `GET /games/{game_id}/opponents` | 없음 | 불러오는 중, 불러오기 실패, 빈 목록(배포된 상대 없음, [Q11](#q11-명세에-없는-상태-문구)) |
-| H01-3 | "빠른 대전" → G-01(마지막 상대, 첫 판은 초급 AI) | 없음. 마지막 상대는 브라우저 저장소에 둔다(안) | - | 저장된 상대가 목록에 없으면 초급 AI(`easy`) |
+| H01-3 | "빠른 대전" → G-01(마지막 상대, 첫 판은 아기 고양이) | 없음. 마지막 상대는 브라우저 저장소에 둔다(안) | - | 저장된 상대가 목록에 없으면 아기 고양이(`easy`) |
 | H01-4 | 상대 카드 "대전" → G-01(그 상대) | 없음(`opponent_id`를 넘김) | - | - |
 | H01-5 | 회원 영역(내 Elo·전적·최근 경기, S-01 지표 카드 축소) | `GET /games/{game_id}/me/stats` | 회원 | 불러오는 중, 불러오기 실패, 로그인 만료, 경기 0판 |
 | H01-6 | 게스트 데이터 안내, "자세히" → 개인정보 처리방침 "경기 리플레이" 항목 | 없음(정적 페이지) | - | - |
@@ -233,7 +233,7 @@
 
 | 동작 ID | 동작 | 요청 | 인증 | 필요한 오류·상태 |
 |---|---|---|---|---|
-| V01-1 | 리플레이 불러오기: 상단 "12월 23일 14:02 · 나 vs 고급 AI", 최종 점수·결과, Canvas 재생 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 회원 | 불러오는 중, 불러오기 실패, `NOT_FOUND`(남의 경기·없는 경기·보관 기간 지남) → "볼 수 없는 리플레이예요" + "← 전적", 로그인 만료 |
+| V01-1 | 리플레이 불러오기: 상단 "12월 23일 14:02 · 나 vs 베테랑", 최종 점수·결과, Canvas 재생 | `GET /games/{game_id}/me/matches/{match_id}/replay` | 회원 | 불러오는 중, 불러오기 실패, `NOT_FOUND`(남의 경기·없는 경기·보관 기간 지남) → "볼 수 없는 리플레이예요" + "← 전적", 로그인 만료 |
 | V01-2 | 지금 점수, 타임라인(지금·전체 시간), "이전 득점"·"다음 득점" | 없음(화면이 리플레이를 시뮬레이션해서 계산. 응답의 `point_frames`를 쓸 수도 있다, 아래) | - | - |
 | V01-3 | 재생/일시정지, 속도 0.5x·1x·2x, Space, ← → 5초 이동 | 없음(화면) | - | - |
 | V01-4 | 리플레이의 규칙 버전이 지금 게임 코어와 다름 | V01-1 응답의 `replay.rules_version` | - | "볼 수 없는 리플레이예요"로 처리([Q11](#q11-명세에-없는-상태-문구)) |
@@ -247,7 +247,7 @@
 | LB01-2 | 필터 전체·유저·AI(순위 번호는 전체 순위 유지) | `GET /games/{game_id}/leaderboard?filter=user\|ai` | 선택 | 같음 |
 | LB01-3 | "더 보기" | `GET /games/{game_id}/leaderboard?filter=..&limit=20&cursor={next_cursor}` | 선택 | S01-4와 같음 |
 | LB01-4 | 내 행 노란 바탕·"나" 배지 | LB01-1 행의 `is_me` | 선택 | 게스트면 모두 `false` |
-| LB01-5 | 내 순위 카드: "5위", "Elo 1196 · 바로 위 고급 AI까지 Elo 62", 5경기 미만이면 "5경기를 하면 순위에 올라요 (지금 N경기)" | `GET /games/{game_id}/leaderboard/me` | 회원 | 불러오는 중, 불러오기 실패, 로그인 만료. 순위 없음(`rank: null`)이면 `above`·`elo_gap`이 `null`이라 Elo 차이 문구를 숨긴다. 1위도 같다. 닉네임 없음은 [6절](#6-요청별-상세) 참고 |
+| LB01-5 | 내 순위 카드: "5위", "Elo 1196 · 바로 위 베테랑 고양이까지 Elo 62", 5경기 미만이면 "5경기를 하면 순위에 올라요 (지금 N경기)" | `GET /games/{game_id}/leaderboard/me` | 회원 | 불러오는 중, 불러오기 실패, 로그인 만료. 순위 없음(`rank: null`)이면 `above`·`elo_gap`이 `null`이라 Elo 차이 문구를 숨긴다. 1위도 같다. 닉네임 없음은 [6절](#6-요청별-상세) 참고 |
 | LB01-6 | 내 순위 카드 "{바로 위 AI}와 대전" → G-01. 바로 위가 유저면 숨김 | LB01-5의 `above.kind`, `above.opponent_id` | - | 키보드 없는 기기면 비활성 |
 | LB01-7 | AI 행 "대전" → G-01(그 상대) | 없음(행의 `opponent_id`를 넘김) | - | 키보드 없는 기기면 비활성 |
 | LB01-8 | 유저 닉네임 누름: 아무것도 열지 않음(오너 확정) | 없음 | - | - |
@@ -480,7 +480,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "game_id": "volleyball",
       "opponent_id": "volley-hard",
-      "name": "고급 AI",
+      "name": "베테랑 고양이",
       "difficulty": "hard",
       "algorithm": "dqn",
       "tagline": "빈틈을 노려 스파이크를 꽂는 고양이",
@@ -529,7 +529,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "seed": 424242,
   "user_side": "left",
   "started_at": "2026-12-23T14:02:00+09:00",
-  "opponent": { "opponent_id": "volley-hard", "name": "고급 AI", "difficulty": "hard", "algorithm": "dqn" }
+  "opponent": { "opponent_id": "volley-hard", "name": "베테랑 고양이", "difficulty": "hard", "algorithm": "dqn" }
 }
 ```
 
@@ -608,7 +608,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "match_id": "c7a4e210-0000-4000-8000-000000001001",
       "started_at": "2026-12-23T14:02:00+09:00",
-      "opponent": { "opponent_id": "volley-hard", "name": "고급 AI", "difficulty": "hard", "algorithm": "dqn" },
+      "opponent": { "opponent_id": "volley-hard", "name": "베테랑 고양이", "difficulty": "hard", "algorithm": "dqn" },
       "result": "win",
       "status": "completed",
       "record": { "won": true, "survived_ms": 180200, "user_score": 15, "ai_score": 12 },
@@ -619,7 +619,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "match_id": "c7a4e210-0000-4000-8000-000000001000",
       "started_at": "2026-12-23T13:38:00+09:00",
-      "opponent": { "opponent_id": "volley-normal", "name": "중급 AI", "difficulty": "normal", "algorithm": "dqn" },
+      "opponent": { "opponent_id": "volley-normal", "name": "훈련생 고양이", "difficulty": "normal", "algorithm": "dqn" },
       "result": "loss",
       "status": "forfeit",
       "record": { "won": false, "survived_ms": 62000, "user_score": 4, "ai_score": 9 },
@@ -646,7 +646,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "game_id": "volleyball",
   "match_id": "c7a4e210-0000-4000-8000-000000001001",
   "started_at": "2026-12-23T14:02:00+09:00",
-  "opponent": { "opponent_id": "volley-hard", "name": "고급 AI", "difficulty": "hard", "algorithm": "dqn" },
+  "opponent": { "opponent_id": "volley-hard", "name": "베테랑 고양이", "difficulty": "hard", "algorithm": "dqn" },
   "result": "win",
   "status": "completed",
   "record": { "won": true, "survived_ms": 180200, "user_score": 15, "ai_score": 12 },
@@ -679,7 +679,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
       "elo": 1746,
       "ai": {
         "opponent_id": "volley-champion",
-        "name": "최강 AI",
+        "name": "챔피언 고양이",
         "difficulty": "champion",
         "algorithm": "dqn",
         "user_win_rate": 0.04,
@@ -708,7 +708,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
       "elo": 1258,
       "ai": {
         "opponent_id": "volley-hard",
-        "name": "고급 AI",
+        "name": "베테랑 고양이",
         "difficulty": "hard",
         "algorithm": "dqn",
         "user_win_rate": null,
@@ -743,7 +743,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "rated_match_count": 12,
   "required_matches": 5,
   "has_won_vs_ai": true,
-  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "고급 AI", "elo": 1258, "elo_gap": 62 }
+  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "베테랑 고양이", "elo": 1258, "elo_gap": 62 }
 }
 ```
 
