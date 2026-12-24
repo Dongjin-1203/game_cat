@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { withDeployedOpponents } from "./deployed-opponents";
+import { withDeployedOpponents, withNickname } from "./deployed-opponents";
 
 test.beforeEach(({ context }) => withDeployedOpponents(context));
 
@@ -155,6 +155,49 @@ test("화면 폭이 달라도 이름표, 단추, 상대 고양이가 화면 안�
     expect(art.x + art.width * 0.82).toBeLessThanOrEqual(width);
   }
 });
+
+interface Box { x: number; y: number; width: number; height: number }
+
+/** 공(원)과 이름표(양 끝이 둥근 알약) 사이의 실제 간격. 음수면 겹친다. */
+function gapToBall(pill: Box, ball: Box) {
+  const r = pill.height / 2;
+  const cx = ball.x + ball.width / 2;
+  const nearest = Math.min(Math.max(cx, pill.x + r), pill.x + pill.width - r);
+  return Math.hypot(cx - nearest, ball.y + ball.height / 2 - (pill.y + r)) - r - ball.width / 2;
+}
+
+// 2자(가장 짧음)와 12자(가장 긺). 글자 폭이 가장 넓은 한글로 잰다
+for (const nickname of ["냥냥", "가나다라마바사아자차카타"]) {
+  test(`너비 320~375에서 이름표가 잘리거나 공과 겹치지 않는다(닉네임 ${nickname.length}자)`, async ({ page, context }) => {
+    await withNickname(context, nickname);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openHome(page, "?as=member");
+    const mine = page.locator("p", { hasText: `내 고양이 ${nickname}` });
+    const problems: string[] = [];
+    for (const name of ["아기 고양이", "훈련생 고양이", "베테랑 고양이", "챔피언 고양이"]) {
+      await change(page).click();
+      await card(page, name).click();
+      await expect(tag(page)).toContainText(name);
+      for (let width = 320; width <= 375; width += 1) {
+        await page.setViewportSize({ width, height: 739 });
+        const parts = { "내 이름표": mine, "상대 이름표": tag(page), "상대 바꾸기": change(page), 제목: page.locator("#game-title") };
+        const boxes = await Promise.all(Object.entries(parts).map(async ([label, part]) => ({ label, ...(await part.boundingBox())! })));
+        const ball = (await page.locator('img[src*="ball.svg"]').boundingBox())!;
+        boxes.forEach((a, i) => {
+          const gap = gapToBall(a, ball);
+          if (gap < 1) problems.push(`${width} ${name}: ${a.label}·공 간격 ${gap.toFixed(1)}`);
+          if (a.x < 0 || a.x + a.width > width) problems.push(`${width} ${name}: ${a.label} 화면 밖`);
+          for (const b of boxes.slice(i + 1)) {
+            const x = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+            const y = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+            if (x > 0 && y > 0) problems.push(`${width} ${name}: ${a.label}·${b.label} ${x.toFixed(1)}×${y.toFixed(1)} 겹침`);
+          }
+        });
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+}
 
 test("팝업은 넓은 화면에서 2×2 상자, 좁은 화면에서 아래 시트다", async ({ page }, info) => {
   await openHome(page);

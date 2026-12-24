@@ -78,7 +78,8 @@ export function Stage({ opponents, opponent, nickname, hasKeyboard, privacyHref,
           alt=""
           width={80}
           height={80}
-          className="absolute top-6 left-[calc(50%-40px)] max-lg:top-5 max-lg:left-[calc(50%-23.5px)] max-lg:size-11.5"
+          // 375(23.4375rem) 미만에서는 상대 이름표가 공 아래까지 오므로 공을 이름표 위로 올린다. px로 쓰면 max-lg(rem)보다 앞에 놓여 듣지 않는다
+          className="absolute top-6 left-[calc(50%-40px)] max-lg:top-5 max-lg:left-[calc(50%-23.5px)] max-lg:size-11.5 max-[23.4375rem]:top-1"
         />
       </div>
 
@@ -89,7 +90,12 @@ export function Stage({ opponents, opponent, nickname, hasKeyboard, privacyHref,
         {nickname && (
           <p
             title={nickname}
-            className={cn(tagClass, "absolute top-[104px] left-[calc(50%-310px)] m-0 -translate-x-1/2 max-lg:top-[108px] max-lg:left-[calc(50%-111.5px)] max-lg:max-w-32")}
+            // 좁은 무대: 고양이 가운데에 두되 왼쪽 여백 12보다 밖으로 나가지 않는다
+            className={cn(
+              tagClass,
+              "absolute top-[104px] left-[calc(50%-310px)] m-0 -translate-x-1/2",
+              "max-lg:top-[108px] max-lg:left-[calc(50%-111.5px)] max-lg:max-w-32 max-lg:translate-x-[max(-50%,calc(123.5px-50vw))]",
+            )}
           >
             <span className="sr-only">내 고양이 </span>
             <span className="truncate font-display">{nickname}</span>

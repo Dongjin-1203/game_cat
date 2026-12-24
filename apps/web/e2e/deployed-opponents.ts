@@ -29,3 +29,16 @@ export async function withDeployedOpponents(context: BrowserContext) {
     }) as typeof structuredClone;
   }, models);
 }
+
+/** 가데이터 회원의 닉네임을 바꾼다(검사 브라우저 안에서만). */
+export async function withNickname(context: BrowserContext, nickname: string) {
+  await context.addInitScript((name) => {
+    const clone = window.structuredClone.bind(window);
+    window.structuredClone = ((value: unknown) => {
+      const copy = clone(value) as { user?: { nickname?: string | null }; nickname?: string | null };
+      if (copy?.user?.nickname) copy.user.nickname = name;
+      if (copy?.nickname) copy.nickname = name;
+      return copy;
+    }) as typeof structuredClone;
+  }, nickname);
+}
