@@ -10,7 +10,7 @@ import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { LoginPrivacyNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { TextField } from "@/components/common/TextField";
 import { Button } from "@/components/ui/button";
-import { failureMessage } from "@/lib/api/failure";
+import { failureMessage, guestResultsLostMessage } from "@/lib/api/failure";
 import { MOCK_MODE } from "@/lib/api/mode";
 import { isApiError } from "@/lib/api/types";
 import { type GoogleSignIn, prepareGoogleSignIn } from "@/lib/google-identity";
@@ -40,11 +40,12 @@ function LoginDialog() {
   const google = useRef<GoogleSignIn | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [migrationExpired, setMigrationExpired] = useState(false);
+  /** 로그인은 됐지만 게스트 기록에 대해 알릴 것이 있으면 창을 닫지 않고 이 문구를 보인다. */
+  const [notice, setNotice] = useState<string | null>(null);
 
   const close = () => {
     setError(null);
-    setMigrationExpired(false);
+    setNotice(null);
     session.closeLogin();
   };
 
@@ -54,8 +55,9 @@ function LoginDialog() {
       setError(null);
       try {
         if (idToken === null) throw new Error("no credential");
-        const outcome = await session.login(idToken);
-        setMigrationExpired(outcome.migrationExpired);
+        const { migrationExpired, lostGuestResults } = await session.login(idToken);
+        if (migrationExpired) setNotice(MIGRATION_EXPIRED_MESSAGE);
+        else if (lostGuestResults > 0) setNotice(guestResultsLostMessage(lostGuestResults));
       } catch (cause) {
         setError(failureMessage(cause, LOGIN_FAILED_MESSAGE));
       } finally {
@@ -80,14 +82,14 @@ function LoginDialog() {
     }
   };
 
-  if (migrationExpired) {
+  if (notice) {
     return (
       <Modal
         open={open}
         onClose={close}
         hideClose
         title="로그인"
-        description={MIGRATION_EXPIRED_MESSAGE}
+        description={notice}
         footer={
           <Button data-autofocus size="lg" onClick={close} className="w-full">
             확인

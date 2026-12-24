@@ -9,18 +9,28 @@ export function failureMessage(error: unknown, fallback: string): string {
   return isApiError(error, "RATE_LIMITED") ? RATE_LIMITED_MESSAGE : fallback;
 }
 
+/** 게스트로 한 경기의 결과를 보내지 못한 채 기록 이전이 끝났다. 게스트 쿠키가 없어져 더 보낼 수 없다. */
+export const guestResultsLostMessage = (count: number) => `로그인 전 경기 결과 ${count}건은 저장되지 않았어요`;
+
+/** 보관한 결과의 주인이 지금 로그인 상태와 다르다. 서버에 보내지 않고 낸다. */
+export class OtherOwnerError extends Error {}
+
 /**
  * 결과 저장 실패의 종류.
  *   expired   로그인이 만료됐다. L-01을 열고, 다시 로그인하면 보낸다
+ *   held      지금 로그인한 계정의 경기가 아니다. 그 계정(게스트 경기면 게스트)으로 돌아오면 보낸다
  *   retry     다시 보내면 될 수 있다(연결 끊김, 서버 오류, 너무 잦음). 잠시 뒤 저절로 다시 보낸다
  *   outdated  열어 둔 화면이 옛 버전이다. 새로 고침을 안내한다
  *   rejected  지금 다시 보내도 같은 결과다. 저절로 다시 보내지 않는다
  */
-export type SaveFailure = "expired" | "retry" | "outdated" | "rejected";
+export type SaveFailure = "expired" | "held" | "retry" | "outdated" | "rejected";
 
 export function classifySaveFailure(error: unknown): SaveFailure {
+  if (error instanceof OtherOwnerError) return "held";
   if (!isApiError(error)) return "retry";
   const { code, fields } = error.body;
+  // 본문이 명세와 다른 404(앞단 오류 화면 등)도 보관한 결과를 지우므로 다시 시도할 수 없다.
+  if (isFinalSaveFailure(error) && code === "INTERNAL_ERROR") return "rejected";
   switch (code) {
     case "UNAUTHORIZED":
       return "expired";

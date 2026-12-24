@@ -66,7 +66,7 @@ export function ResultCard({ opponent, finished, onReplay }: { opponent: Opponen
         <span className="sr-only">결과 저장 중</span>
       </div>
     );
-  } else if (failure === "expired") {
+  } else if (failure === "expired" || (failure === "held" && save.owner === "member")) {
     record = <span>{SAVE_LATER_MESSAGE}</span>;
   } else if (failed) {
     record = (

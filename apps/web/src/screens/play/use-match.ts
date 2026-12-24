@@ -30,7 +30,7 @@ export const START_FAILED_MESSAGE = "불러오지 못했어요";
 /** 결과 저장에 필요한 값과, 저장을 기다리지 않고 보여 줄 결과(가데이터 검수 화면은 null). */
 export interface FinishedMatch {
   outcome: LocalOutcome | null;
-  save: Pick<PendingResult, "match_id" | "owner" | "body">;
+  save: Pick<PendingResult, "match_id" | "owner" | "user_id" | "body">;
 }
 
 interface LiveMatch {
@@ -38,6 +38,7 @@ interface LiveMatch {
   keyboard: KeyboardInput;
   id: string;
   owner: PendingResult["owner"];
+  user_id: PendingResult["user_id"];
 }
 
 type Phase = "preparing" | "failed" | "playing" | "paused" | "over";
@@ -59,7 +60,7 @@ async function startMatch(session: Session, opponent: Opponent, isCancelled: () 
   const started = await session.client.startMatch(opponent.opponent_id);
   if (started.user_side !== "left") throw new Error("unsupported user side");
   const keyboard = new KeyboardInput();
-  return { match: new Match(started.seed, keyboard, agent), keyboard, id: started.match_id, owner };
+  return { match: new Match(started.seed, keyboard, agent), keyboard, id: started.match_id, ...owner };
 }
 
 export function useMatch(wanted: string | null, court: RefObject<CourtHandle | null>, enabled: boolean) {
@@ -99,7 +100,7 @@ export function useMatch(wanted: string | null, court: RefObject<CourtHandle | n
       if (cancelled) return;
       setOpponent(found);
       if (preview === "ended" && attempt === 0) {
-        setFinished(mockFinishedMatch(session.getState().status === "member" ? "member" : "guest"));
+        setFinished(mockFinishedMatch(session.getState().user));
         setPhase("over");
         return;
       }
@@ -152,7 +153,7 @@ export function useMatch(wanted: string | null, court: RefObject<CourtHandle | n
       if (match.finished) {
         setFinished({
           outcome: match.outcome(),
-          save: { match_id: current.id, owner: current.owner, body: match.result("completed") },
+          save: { match_id: current.id, owner: current.owner, user_id: current.user_id, body: match.result("completed") },
         });
         setPhase("over");
         return;
@@ -199,7 +200,7 @@ export function useMatch(wanted: string | null, court: RefObject<CourtHandle | n
     // 시작하자마자 멈춘 경기도 리플레이에 한 틱은 있어야 한다.
     current.match.tick();
     void session
-      .saveResult({ match_id: current.id, owner: current.owner, body: current.match.result("forfeit") })
+      .saveResult({ match_id: current.id, owner: current.owner, user_id: current.user_id, body: current.match.result("forfeit") })
       .then((state) => state.status === "failed" && session.handleAuthError(state.error));
   }, [session]);
 

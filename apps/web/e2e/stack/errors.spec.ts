@@ -252,6 +252,27 @@ test.describe("경기", () => {
     expect(sent()).toBe(2);
   });
 
+  test("게스트 결과가 429로 기다리는 중에 로그인하면 저장되지 않았다고 한 번만 알린다", async ({ page, context }) => {
+    await useSyntheticGoogle(context, "e2e");
+    const calls = await fakeApi(page, "guest", {
+      "POST /result": { ...error(429, "RATE_LIMITED"), headers: { "Retry-After": "600" } },
+    });
+    await loseMatch(page);
+    await expect(result(page).getByRole("alert")).toContainText("잠시 후 다시 시도해 주세요");
+    await result(page).getByRole("button", { name: "구글로 로그인" }).click();
+    await login(page).getByRole("button", { name: "구글로 계속하기" }).click();
+    await expect(login(page)).toContainText("로그인 전 경기 결과 1건은 저장되지 않았어요");
+    expect(await pending(page)).toBe(0);
+    await shot(page, "l01-guest-results-lost");
+    await login(page).getByRole("button", { name: "확인" }).click();
+    await expect(login(page)).toHaveCount(0);
+    await expect(result(page).getByRole("alert")).toContainText("기록을 저장하지 못했어요");
+    await expect(result(page).getByRole("alert").getByRole("button")).toHaveCount(0);
+    expect(calls.filter((c) => c === "POST /result")).toHaveLength(1);
+    await page.reload();
+    await expect(login(page)).toHaveCount(0);
+  });
+
   test("경기 중 만료: 결과 위에 로그인 창을 열고, 다시 로그인하면 저절로 저장한다", async ({ page, context }) => {
     await useSyntheticGoogle(context, "e2e");
     await fakeApi(page, "member", {
