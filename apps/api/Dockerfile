@@ -16,7 +16,11 @@ ENV PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH
 
 WORKDIR /srv/api
-RUN useradd --system --no-create-home appuser
+# 번호를 고정한다. 이미지를 다시 만들어도 기존 볼륨의 파일 주인과 어긋나지 않는다.
+RUN groupadd --system --gid 999 appuser \
+    && useradd --system --uid 999 --gid 999 --no-create-home appuser \
+    # 서버가 쓰는 폴더는 리플레이 저장 폴더(REPLAY_DIR 기본값) 하나다. 나머지는 root 소유라 못 고친다.
+    && install -d -o appuser -g appuser -m 0750 /srv/api/var/replays
 
 # 코드만 바뀌면 의존성을 다시 설치하지 않도록 잠금 파일을 먼저 복사한다.
 # pyproject.toml의 코어 경로(../../game_core_py)가 이미지 안에서도 가리키도록 /game_core_py에 둔다.
