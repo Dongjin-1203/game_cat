@@ -2,8 +2,9 @@
 60일 지난 원본 리플레이와 게스트 삭제(retention.py).
 
 실행(apps/api에서): `uv run python -m game_cat_api.jobs`. 스케줄러 연결은 8단계(DevOps).
-여러 번 돌려도 결과가 같다. 한 번에 지우는 양에 상한이 있고, 남으면 `remaining`에 수가 나오며
-다음 실행이 이어서 지운다. 지우지 못한 파일이 있으면(`failed`) 종료 코드 1로 끝난다.
+여러 번 돌려도 결과가 같다. 한 번에 지우는 양에 상한이 있고, 다음 실행이 이어서 지운다.
+기한이 지났는데 남은 것(`remaining`)이나 지우지 못한 파일(`failed`)이 있으면 경고를 남기고
+종료 코드 1로 끝난다.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ def main() -> None:
     with get_sessionmaker()() as db:
         summary = run_daily(db)
     print(summary)
-    if summary["failed"]:
+    if summary["failed"] or summary["remaining"]:
         sys.exit(1)
 
 

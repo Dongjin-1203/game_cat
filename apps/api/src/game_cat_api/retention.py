@@ -3,6 +3,7 @@
 - 원본 리플레이: 경기 시작(`started_at`) 뒤 60일. 파일만 지우고 경기 행(점수·Elo)은 남긴다.
 - 회원으로 옮기지 않은 게스트: 마지막 경기 시작 뒤 60일(경기가 없으면 만든 시각 뒤 60일).
   경기 행, 남은 리플레이 파일, 게스트 행을 모두 지운다.
+- 기록을 옮길 때 끝나지 않아 회원에게 가지 못한 경기: 경기 시작 뒤 60일에 경기 행을 지운다.
 
 60일은 60 × 24시간이고 시각은 모두 UTC로 비교한다. 정확히 60일이 된 순간부터 기한이 지난 것으로 본다.
 파일을 먼저 지우고 DB를 커밋한다. 없는 파일을 지우는 것도 성공이라, 중간에 멈춰도 다시 돌리면 된다.
@@ -42,7 +43,7 @@ class PurgeResult:
     guests: int = 0
     # 파일을 지우지 못해 DB도 그대로 둔 경기 수. 다음 실행이 다시 시도한다.
     failed: int = 0
-    # 기한이 지났는데 아직 남은 리플레이·게스트 수(상한 도달, 삭제 실패, 다른 요청이 잠근 행)
+    # 기한이 지났는데 아직 남은 리플레이·경기·게스트 수(상한 도달, 삭제 실패, 다른 요청이 잠근 행)
     remaining: int = 0
     _failed_ids: set[uuid.UUID] = field(default_factory=set, repr=False)
 
@@ -90,6 +91,15 @@ def _expired_guest(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def _expired_leftover(now: datetime) -> ColumnElement[bool]:
+    """회원 것도, 아직 옮길 수 있는 게스트 것도 아닌 경기. 이전은 한 번뿐이라 더는 옮겨지지 않는다."""
+    return and_(
+        Match.started_at <= now - GUEST_RETENTION,
+        Match.user_id.is_(None),
+        ~exists().where(Guest.guest_id == Match.guest_id, Guest.linked_user_id.is_(None)),
+    )
+
+
 def _purge_replays(db: Session, now: datetime, result: PurgeResult, batch: int, cap: int) -> None:
     while result.rows < cap:
         matches = db.scalars(
@@ -106,6 +116,24 @@ def _purge_replays(db: Session, now: datetime, result: PurgeResult, batch: int, 
                 match.replay_key = None
                 match.replay_deleted_at = now
                 result.replays += 1
+        db.commit()
+
+
+def _purge_leftovers(db: Session, now: datetime, result: PurgeResult, batch: int, cap: int) -> None:
+    while result.rows < cap:
+        matches = db.scalars(
+            select(Match)
+            .where(_expired_leftover(now), Match.match_id.not_in(result._failed_ids))
+            .order_by(Match.started_at, Match.match_id)
+            .limit(min(batch, cap - result.rows))
+            .with_for_update(skip_locked=True)
+        ).all()
+        if not matches:
+            return
+        for match in matches:
+            if match.replay_deleted_at is not None or _try_delete_file(match, result):
+                db.delete(match)
+                result.guest_matches += 1
         db.commit()
 
 
@@ -170,8 +198,18 @@ def purge_expired(
     """기한이 지난 리플레이와 게스트를 지운다. `batch`행마다 커밋하고 모두 합쳐 `cap`행에서 멈춘다."""
     result = PurgeResult()
     _purge_replays(db, now, result, batch, cap)
+    _purge_leftovers(db, now, result, batch, cap)
     _purge_guests(db, now, result, batch, cap)
     replays = db.scalar(select(func.count()).select_from(Match).where(_expired_replay(now)))
+    leftovers = db.scalar(select(func.count()).select_from(Match).where(_expired_leftover(now)))
     guests = db.scalar(select(func.count()).select_from(Guest).where(_expired_guest(now)))
-    result.remaining = (replays or 0) + (guests or 0)
+    result.remaining = (replays or 0) + (leftovers or 0) + (guests or 0)
+    if result.remaining:
+        logger.warning(
+            "retention purge incomplete remaining=%d processed=%d cap=%d failed=%d",
+            result.remaining,
+            result.rows,
+            cap,
+            result.failed,
+        )
     return result

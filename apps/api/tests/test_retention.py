@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 
 import pytest
 from sqlalchemy import func, select
@@ -276,6 +278,63 @@ def test_linked_guest_and_moved_matches_stay(db, model):
     assert storage.load(key) is None
     db.expire_all()
     assert db.get(Match, match_id).guest_id is not None and count(db, Guest) == 1
+
+
+def test_match_left_behind_by_the_claim_is_deleted(client, db):
+    """경기를 끝내지 않고 로그인하면 그 경기 행은 회원에게 가지 않고 게스트 쪽에 남는다."""
+    add_opponent(db)
+    moved = start(client)
+    assert submit(client, db, moved).status_code == 200
+    left = start(client)
+    login(client)
+    assert client.post(f"{BASE}/me/guest-claims").json()["migrated_count"] == 1
+    db.expire_all()
+    left_match = db.get(Match, uuid.UUID(left["match_id"]))
+    assert left_match.user_id is None
+    left_at = left_match.started_at
+
+    assert run_daily(db, now=left_at + DAYS_60 - TICK)["guest_matches"] == 0
+    summary = run_daily(db, now=left_at + DAYS_60)
+
+    assert (summary["guest_matches"], summary["remaining"]) == (1, 0)
+    db.expire_all()
+    # 옮긴 경기와 게스트 행(회원 기록의 "게스트에서 옮김" 표시)은 그대로다.
+    assert [str(i) for i in db.scalars(select(Match.match_id))] == [moved["match_id"]]
+    assert count(db, Guest) == 1
+
+
+def test_left_behind_match_counts_toward_cap_and_failure(db, model, monkeypatch):
+    guest = add_guest(db, NOW - timedelta(days=100), linked=add_user(db))
+    for _ in range(2):
+        add_match(db, model, NOW - DAYS_60, guest=guest)
+    first = purge_expired(db, now=NOW, cap=3)
+    assert (first.replays, first.guest_matches, first.remaining) == (2, 1, 1)
+    assert purge_expired(db, now=NOW, cap=3).guest_matches == 1
+
+    add_match(db, model, NOW - DAYS_60, guest=guest)
+
+    def fail(key: str) -> bool:
+        raise storage.StorageError("synthetic")
+
+    monkeypatch.setattr(storage, "delete", fail)
+    result = purge_expired(db, now=NOW)
+    assert (result.failed, result.guest_matches) == (1, 0)
+    assert result.remaining > 0 and count(db, Match) == 1
+
+
+def test_command_warns_and_exits_nonzero_when_rows_remain(db, engine, monkeypatch, caplog):
+    for _ in range(3):
+        add_guest(db, utcnow() - timedelta(days=61))
+    monkeypatch.setattr(jobs, "get_sessionmaker", lambda: lambda: Session(engine))
+    monkeypatch.setattr(jobs, "purge_expired", partial(purge_expired, cap=2))
+    with caplog.at_level(logging.WARNING, logger="game_cat_api"):
+        with pytest.raises(SystemExit) as stopped:
+            jobs.main()
+        assert stopped.value.code == 1
+        assert "remaining=1" in caplog.text
+        caplog.clear()
+        jobs.main()  # 다음 실행이 나머지를 지우면 정상 종료
+        assert caplog.text == ""
 
 
 def test_guest_cap_and_failed_file(db, model, monkeypatch):
