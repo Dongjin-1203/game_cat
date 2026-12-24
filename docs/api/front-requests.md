@@ -344,7 +344,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 
 | 키(안) | 내용 | 지우는 때 |
 |---|---|---|
-| `gc.pending_results` | 보관 결과 배열(`game_id`, `match_id`, 주인 종류 `member`/`guest`, 결과 본문, `saved_at`). 계정·게스트 ID는 담지 않는다. 버틴 시간·우승 여부는 서버가 리플레이로 계산하므로 따로 담지 않는다 | 4-2의 6번 |
+| `gc.pending_results` | 보관 결과 배열(`game_id`, `match_id`, 주인 종류 `member`/`guest`, 주인의 회원 ID `user_id`(게스트 경기면 `null`), 결과 본문, `saved_at`, 429를 받았으면 다시 보낼 수 있는 시각 `retry_at`). 회원 ID는 지금 로그인한 계정이 그 경기의 주인일 때만 보내려고 담는다. 닉네임·이메일·토큰은 담지 않는다. 버틴 시간·우승 여부는 서버가 리플레이로 계산하므로 따로 담지 않는다 | 4-2의 6번 |
 | `gc.logged_out` | 로그아웃 표시(4-4) | `POST /auth/logout` 204, 새 로그인 성공 |
 | `gc.last_opponent` | 게임별 마지막으로 고른 `opponent_id`(`{ "volleyball": "volley-hard" }`, H01-3) | 지우지 않음 |
 
@@ -504,7 +504,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 
 - AI 상대 모델은 게임별이다(오너 결정). `opponent_id`는 그 게임 안에서 유일하면 된다.
 - `elo`가 `null`이면 H-01은 "Elo 배포 때 측정"을 보인다.
-- `tagline`(한 줄 소개)과 `character_key`(캐릭터 그림 자리)는 지금 manifest에 없는 필드라 추가를 요청한다. 값은 배포 때 정한다.
+- `tagline`은 한 줄 소개, `character_key`는 캐릭터 그림을 고르는 키(`kitten`·`trainee`·`veteran`·`champion`)다. `character_key`가 없거나 모르는 값이면 화면은 난이도로 그림을 고르고, 난이도도 모르면 기본 그림을 쓴다.
 - 화면은 `model.rules_version`·`obs_size`·`num_actions`가 지금 게임 코어와 다른 상대를 목록에서 뺀다([설계 4-1](../design.md#4-1-dqn-학습-설계)).
 - `model`의 손잡이 값(`temperature`, `reaction_delay`)은 AI 컨트롤러가 그대로 쓴다. 이름·단위는 AI가 1단계에서 정하는 값을 따른다.
 
