@@ -11,6 +11,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:e2e:stack": "playwright test --config playwright.stack.config.ts",
     "api:types": "openapi-typescript ../../openapi.yaml --output src/lib/api/schema.d.ts",
     "api:mock": "node scripts/gen-mock.mjs",
     "api:mock:check": "node scripts/gen-mock.mjs --check"

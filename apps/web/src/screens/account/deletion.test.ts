@@ -1,23 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createMockClient } from "@/lib/api/mock-client";
-import { ApiError } from "@/lib/api/types";
-import { removeMemberResults } from "@/lib/member-results";
-import { parseScenario } from "@/lib/mock/scenario";
+import { OtherOwnerError } from "@/lib/api/failure";
+import { example } from "@/lib/api/mock-client";
+import { ApiError, NetworkError } from "@/lib/api/types";
 
-import { type DeletionKind, deletionFailureMessage, runDeletion } from "./deletion";
+import { type DeletionKind, deletionFailureMessage } from "./deletion";
 import { DeletionDetails } from "./DeletionDialog";
 
-vi.mock("@/lib/member-results", () => ({ removeMemberResults: vi.fn() }));
 vi.mock("next/navigation", () => ({}));
 
-const USER = "00000000-0000-4000-8000-000000000001";
-const client = (query: string) => createMockClient(parseScenario(new URLSearchParams(query)), { delayMs: 0 });
 const KINDS: DeletionKind[] = ["records", "account"];
-
-beforeEach(() => vi.mocked(removeMemberResults).mockClear());
 
 describe("확인 창 내용", () => {
   const text = (kind: DeletionKind, error: string | null = null) =>
@@ -45,40 +39,20 @@ describe("확인 창 내용", () => {
   });
 });
 
-describe("삭제 실행", () => {
-  it("확인 본문을 보내고, 성공하면 보관 결과를 정리한다", async () => {
-    const api = client("as=member");
-    const deleteMyMatches = vi.spyOn(api, "deleteMyMatches");
-    const deleteMe = vi.spyOn(api, "deleteMe");
-
-    await runDeletion("records", api, USER);
-    expect(deleteMyMatches).toHaveBeenCalledExactlyOnceWith({ confirm: true });
-    expect(deleteMe).not.toHaveBeenCalled();
-    expect(removeMemberResults).toHaveBeenLastCalledWith(USER, "volleyball");
-
-    await runDeletion("account", api, USER);
-    expect(deleteMe).toHaveBeenCalledExactlyOnceWith({ confirm: true });
-    expect(removeMemberResults).toHaveBeenLastCalledWith(USER);
+describe("실패 문구", () => {
+  const RELOAD = "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요";
+  const RETRY = "삭제하지 못했어요. 다시 시도해 주세요";
+  it.each([
+    [404, example("deleteMyMatches", "404", "not_found"), RELOAD],
+    [422, example("deleteMe", "422", "confirm_required"), RELOAD],
+    [429, example("deleteMe", "429", "rate_limited"), "잠시 후 다시 시도해 주세요"],
+    [500, example("deleteMe", "500", "internal_error"), RETRY],
+  ])("%i", (status, body, message) => {
+    expect(deletionFailureMessage(new ApiError(status, body))).toBe(message);
   });
 
-  const failures: [DeletionKind, string, number, string | null][] = KINDS.flatMap((kind) => [
-    [kind, "unauthorized", 401, null],
-    ...(kind === "records" ? [[kind, "not_found", 404, "새로 고침한 뒤"] as [DeletionKind, string, number, string]] : []),
-    [kind, "confirm_required", 422, "새로 고침한 뒤"],
-    [kind, "rate_limited", 429, "잠시 후 다시 시도해 주세요"],
-    [kind, "internal_error", 500, "삭제하지 못했어요. 다시 시도해 주세요"],
-  ]);
-
-  it.each(failures)("%s %s(%i): 보관 결과를 남기고 알맞은 문구를 보인다", async (kind, variant, status, message) => {
-    const error = await runDeletion(kind, client(`as=member&variant=${variant}`), USER).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ApiError);
-    expect((error as ApiError).status).toBe(status);
-    expect(removeMemberResults).not.toHaveBeenCalled();
-    // 401은 로그인 만료 안내(handleAuthError)가 맡는다.
-    if (message) expect(deletionFailureMessage(error)).toContain(message);
-  });
-
-  it("연결이 끊겨도 다시 시도하라고 알린다", () => {
-    expect(deletionFailureMessage(new TypeError("Failed to fetch"))).toBe("삭제하지 못했어요. 다시 시도해 주세요");
+  it("연결이 끊기거나 다른 계정으로 바뀌었을 때", () => {
+    expect(deletionFailureMessage(new NetworkError())).toBe(RETRY);
+    expect(deletionFailureMessage(new OtherOwnerError())).toContain("다른 계정으로 로그인되어 있어 삭제하지 않았어요");
   });
 });

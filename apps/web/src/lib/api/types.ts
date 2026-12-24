@@ -14,6 +14,7 @@ export type OpponentList = S["OpponentList"];
 export type OpponentRef = S["OpponentRef"];
 export type Difficulty = S["Difficulty"];
 export type MatchStartResponse = S["MatchStartResponse"];
+export type MatchResultRequest = S["MatchResultRequest"];
 export type MatchResult = S["MatchResult"];
 export type MatchRecord = S["MatchRecord"];
 export type MyStats = S["MyStats"];
@@ -34,9 +35,19 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly body: ApiErrorBody,
+    /** `Retry-After`(ms). 헤더가 없으면 null. */
+    readonly retryAfterMs: number | null = null,
   ) {
     super(`${status} ${body.code}`);
     this.name = "ApiError";
+  }
+}
+
+/** 응답을 받지 못했다(연결 끊김, 시간 초과). */
+export class NetworkError extends Error {
+  constructor(cause?: unknown) {
+    super("network error", { cause });
+    this.name = "NetworkError";
   }
 }
 

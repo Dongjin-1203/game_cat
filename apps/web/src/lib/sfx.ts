@@ -1,5 +1,5 @@
 // 효과음 5개(타격, 득점, 점프, 승리, 패배). 파일 출처와 라이선스는 public/sfx/LICENSE.md.
-// 게임 화면(타격·득점·점프)은 게임 코어(#29)가 붙을 때 부른다. 지금은 R-01이 승리·패배를 부른다.
+// 경기 중(타격·득점·점프)은 use-match가, 승리·패배는 R-01이 부른다.
 export const SFX = {
   hit: "/sfx/hit.wav",
   score: "/sfx/score.wav",

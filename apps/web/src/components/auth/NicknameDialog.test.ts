@@ -30,6 +30,10 @@ describe("L-02 닉네임 창", () => {
     expect(link).toContain('target="_blank"');
   });
 
+  it("계정 화면에서는 저절로 열리지 않아 닉네임 전 회원도 계정을 지울 수 있다", () => {
+    expect(render("/account", "as=new_member")).toBe("");
+  });
+
   it("처리방침 화면에서는 저절로 열려 본문을 가리지 않는다", () => {
     expect(render("/privacy", "as=new_member")).toBe("");
     expect(render("/records", "as=new_member")).toContain("시작하기");

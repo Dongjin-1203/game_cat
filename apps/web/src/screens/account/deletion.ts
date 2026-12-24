@@ -1,7 +1,6 @@
-// 기록 삭제·계정 삭제의 문구와 실행. 지워지는 것과 남는 것은 openapi.yaml(deleteMyMatches, deleteMe)의 범위를 따른다.
-import type { ApiClient } from "@/lib/api/mock-client";
-import { GAME_ID, isApiError } from "@/lib/api/types";
-import { removeMemberResults } from "@/lib/member-results";
+// 기록 삭제·계정 삭제의 문구. 지워지는 것과 남는 것은 openapi.yaml(deleteMyMatches, deleteMe)의 범위를 따른다.
+import { failureMessage, OtherOwnerError } from "@/lib/api/failure";
+import { isApiError } from "@/lib/api/types";
 
 export type DeletionKind = "records" | "account";
 
@@ -40,23 +39,12 @@ export const DELETION_COPY: Record<DeletionKind, DeletionCopy> = {
   },
 };
 
-/** 서버에서 지운 다음 이 브라우저에 남은 그 회원의 결과도 지운다. 서버가 실패하면 브라우저 것도 그대로 둔다. */
-export async function runDeletion(kind: DeletionKind, client: ApiClient, userId: string): Promise<void> {
-  if (kind === "records") {
-    await client.deleteMyMatches({ confirm: true });
-    removeMemberResults(userId, GAME_ID);
-  } else {
-    await client.deleteMe({ confirm: true });
-    removeMemberResults(userId);
-  }
-}
-
 /** 401은 여기 오지 않는다(로그인 만료 안내가 맡는다). */
 export function deletionFailureMessage(error: unknown): string {
-  if (isApiError(error, "RATE_LIMITED")) return "잠시 후 다시 시도해 주세요";
+  if (error instanceof OtherOwnerError) return "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요";
   // 404·422는 같은 요청을 다시 보내도 같다. 열어 둔 화면이 옛 버전일 때 난다.
   if (isApiError(error, "NOT_FOUND") || isApiError(error, "VALIDATION_ERROR")) {
     return "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요";
   }
-  return "삭제하지 못했어요. 다시 시도해 주세요";
+  return failureMessage(error, "삭제하지 못했어요. 다시 시도해 주세요");
 }

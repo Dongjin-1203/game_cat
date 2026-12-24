@@ -1,4 +1,4 @@
-// 가데이터 시나리오. 2-1단계에서는 실제 API 대신 openapi.yaml 예시로 화면을 그린다(3단계에서 실제 API로 바꾼다).
+// 가데이터 시나리오. 명시적 가데이터 모드(NEXT_PUBLIC_API_MODE=mock)에서만 openapi.yaml 예시로 화면을 그린다.
 // 시나리오는 주소의 쿼리로 고른다. 화면 검수와 캡처를 같은 주소로 재현하려는 것이다.
 //
 //   as=guest|member|new_member   로그인 상태(기본 guest). new_member는 닉네임 전 회원(L-02)

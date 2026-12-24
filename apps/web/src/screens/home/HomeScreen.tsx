@@ -15,12 +15,10 @@ import { OpponentPicker } from "./OpponentPicker";
 import { CHANGE_BUTTON_ID, Stage, START_BUTTON_ID } from "./Stage";
 
 export function HomeScreen() {
-  const { client, isMember, hasKeyboard, href } = useApp();
+  const { session, user, hasKeyboard, href } = useApp();
   const router = useRouter();
-  const loadOpponents = useCallback(() => client.listOpponents(), [client]);
-  const loadMe = useCallback(() => client.getMe(), [client]);
+  const loadOpponents = useCallback(() => session.client.listOpponents(), [session]);
   const opponents = useApiQuery(loadOpponents);
-  const me = useApiQuery(loadMe, isMember);
   const remembered = useSyncExternalStore(subscribeLastOpponent, getLastOpponent, () => null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -39,7 +37,7 @@ export function HomeScreen() {
       <Stage
         opponents={opponents.state.status}
         opponent={opponent}
-        nickname={isMember && me.state.status === "success" ? me.state.data.nickname : null}
+        nickname={user?.nickname ?? null}
         hasKeyboard={hasKeyboard}
         privacyHref={href(PRIVACY_PATH)}
         pickerOpen={pickerOpen}

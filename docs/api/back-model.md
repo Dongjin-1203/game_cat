@@ -127,7 +127,7 @@
 | `game_id` | 문자열 | 이 AI가 속한 게임(`games` FK). 게임별 상대 목록·리더보드 AI 행에 쓴다 | 제안(게임별 리더보드에 필요) |
 | `opponent_id` | 문자열 | manifest `id`(예: `volley-easy`). API의 상대 ID. 한 게임 안에서 현재 배포(`retired_at` null)는 `opponent_id`마다 하나 | 확정(PM, #25) |
 | `name`, `tagline` | 문자열 | 이름(아기 고양이 등), 한 줄 소개 | 확정(H-01 상대 카드), 칸 이름은 #25 |
-| `character_key` | 문자열 | 화면이 캐릭터 그림을 고르는 키 | 확정(#25 응답 모양) |
+| `character_key` | 문자열 | 화면이 캐릭터 그림을 고르는 키. 쉬움부터 `kitten`, `trainee`, `veteran`, `champion` | 확정(#25 응답 모양, 값은 PM 2026-12-24 #58) |
 | `difficulty` | 코드 | `easy` / `normal` / `hard` / `champion`(화면 배지 초급 AI·중급 AI·고급 AI·최강 AI) | 확정(H-01, design.md 4-2) |
 | `algorithm` | 코드 | `dqn`. 응답에는 남기고 화면에는 표시하지 않는다(오너 결정 2026-12-24). 다른 알고리즘은 그때 오너가 정한다 | 확정(H-01, #25) |
 | `elo` | 숫자 또는 null | 배포 때 잰 고정 Elo(AI #17). 없으면 null("Elo 배포 때 측정"). API는 정수 | 확정(H-01, LB-01) |
@@ -399,7 +399,7 @@
 | 문의 기록 | 문의 메일(답장, 첨부 포함)과 처리 기록은 처리를 마친 날부터 1년. DB에 저장하지 않아 정리 작업의 대상이 아니다. 지우는 절차는 `docs/security/auth-review.md` 5절 "문의 기록 보관과 삭제" | 확정(오너 2026-12-24) |
 | 게스트 리플레이 | 사람과 연결할 정보가 없어 개별 삭제가 어렵다. 60일 뒤 지워진다. 처리방침에 그렇게 적는다 | 확정(PM 지시, #23 Q-5) |
 | 리플레이 조회 | `GET /games/{game_id}/me/matches/{match_id}/replay`. 본인 경기만. 남의 경기나 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이는 모두 `NOT_FOUND` 404(V-01 "볼 수 없는 리플레이예요" 하나로 보임). 버킷 주소는 공개하지 않는다(API가 내용을 직접 준다) | 확정(V-01, #23 C-10, 경로는 #25) |
-| 조회 응답 | `{ game_id, match_id, started_at, opponent, result, record, frames, point_frames, replay }`(`replay`는 리플레이 파일 내용). `point_frames`는 이전·다음 득점 이동용 | 확정(#25 모양) |
+| 조회 응답 | `{ game_id, match_id, started_at, opponent, status, result, user_side, record, frames, point_frames, replay }`(`replay`는 리플레이 파일 내용). `point_frames`는 이전·다음 득점 이동용 | 확정(#25 모양) |
 
 ## 8. 권한과 호출 제한
 

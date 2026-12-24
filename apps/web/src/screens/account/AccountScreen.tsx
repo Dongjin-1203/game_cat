@@ -2,7 +2,7 @@
 
 // A-01 계정 관리: 닉네임 확인, 기록 삭제, 계정 삭제.
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { LoadError, LoadingBlock, Skeleton } from "@/components/common";
@@ -10,8 +10,6 @@ import { PlayerCatArt } from "@/components/common/CatArt";
 import { Modal } from "@/components/common/Modal";
 import { Button } from "@/components/ui/button";
 import type { User } from "@/lib/api/types";
-import { persistentQuery, withQuery } from "@/lib/mock/scenario";
-import { useApiQuery } from "@/lib/use-api-query";
 
 import { Page, PageHeader, Panel, SectionTitle } from "../layout";
 import { useShowAccountDeleted } from "./AccountDeletedNotice";
@@ -19,12 +17,12 @@ import { DELETION_COPY, type DeletionKind } from "./deletion";
 import { DeletionDialog } from "./DeletionDialog";
 
 function GuestAccount() {
-  const { openLogin } = useApp();
+  const { session } = useApp();
   return (
     <Panel className="items-center gap-3 px-6 py-10 text-center">
       <PlayerCatArt size={120} alt="" />
       <p className="m-0 font-display text-heading-2">로그인하면 계정을 관리할 수 있어요</p>
-      <Button onClick={() => openLogin()}>구글로 로그인</Button>
+      <Button onClick={session.openLogin}>구글로 로그인</Button>
     </Panel>
   );
 }
@@ -47,27 +45,27 @@ function DeletionPanel({ kind, onOpen }: { kind: DeletionKind; onOpen: (kind: De
 }
 
 function MemberAccount({ user }: { user: User }) {
-  const { scenario } = useApp();
+  const { href } = useApp();
   const router = useRouter();
   const showAccountDeleted = useShowAccountDeleted();
-  const [confirming, setConfirming] = useState<DeletionKind | null>(null);
+  const [confirming, setConfirming] = useState<{ kind: DeletionKind; userId: string } | null>(null);
   const [recordsDeleted, setRecordsDeleted] = useState(false);
   const opener = useRef<HTMLElement>(null);
   const open = (kind: DeletionKind, button: HTMLElement) => {
     opener.current = button;
-    setConfirming(kind);
+    setConfirming({ kind, userId: user.user_id });
   };
   const closeNotice = () => setRecordsDeleted(false);
 
   const deleted = () => {
     setConfirming(null);
-    if (confirming === "records") {
+    if (confirming?.kind === "records") {
       setRecordsDeleted(true);
       return;
     }
-    // 세션 쿠키는 서버가 지웠다. 화면도 게스트로 바꾸고, 뒤로 가기로 계정 화면에 돌아오지 않게 주소를 바꿔 넣는다.
+    // 세션(session.ts)은 이미 게스트다. 뒤로 가기로 계정 화면에 돌아오지 않게 주소를 바꿔 넣는다.
     showAccountDeleted();
-    router.replace(withQuery("/", persistentQuery({ ...scenario, auth: "guest" })));
+    router.replace(href("/"));
   };
 
   return (
@@ -80,8 +78,7 @@ function MemberAccount({ user }: { user: User }) {
       <DeletionPanel kind="account" onOpen={open} />
       {confirming && (
         <DeletionDialog
-          kind={confirming}
-          userId={user.user_id}
+          {...confirming}
           returnFocusRef={opener}
           onClose={() => setConfirming(null)}
           onDeleted={deleted}
@@ -104,33 +101,23 @@ function MemberAccount({ user }: { user: User }) {
   );
 }
 
-function LoadMember() {
-  const { client, handleAuthError } = useApp();
-  const loadMe = useCallback(() => client.getMe(), [client]);
-  const me = useApiQuery(loadMe);
-  useEffect(() => {
-    if (me.state.status === "error") handleAuthError(me.state.error);
-  }, [handleAuthError, me.state]);
-
-  if (me.state.status === "success") return <MemberAccount user={me.state.data} />;
-  if (me.state.status === "error") return <LoadError onRetry={me.retry} />;
-  return (
-    <LoadingBlock>
-      <div className="flex flex-col gap-6">
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} height={100} />
-        ))}
-      </div>
-    </LoadingBlock>
-  );
-}
-
 export function AccountScreen() {
-  const { isMember } = useApp();
+  const { session, status, user } = useApp();
   return (
     <Page>
       <PageHeader title="계정 관리" />
-      {isMember ? <LoadMember /> : <GuestAccount />}
+      {status === "checking" && (
+        <LoadingBlock>
+          <div className="flex flex-col gap-6">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} height={100} />
+            ))}
+          </div>
+        </LoadingBlock>
+      )}
+      {status === "unknown" && <LoadError onRetry={session.check} />}
+      {status === "guest" && <GuestAccount />}
+      {status === "member" && user && <MemberAccount user={user} />}
     </Page>
   );
 }

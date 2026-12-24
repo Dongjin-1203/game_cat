@@ -7,7 +7,7 @@ import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
 import { Button } from "@/components/ui/button";
 
-import { DELETION_COPY, type DeletionKind, deletionFailureMessage, runDeletion } from "./deletion";
+import { DELETION_COPY, type DeletionKind, deletionFailureMessage } from "./deletion";
 
 function ItemList({ title, items }: { title: string; items: string[] }) {
   return (
@@ -49,12 +49,13 @@ export function DeletionDialog({
   onDeleted,
 }: {
   kind: DeletionKind;
+  /** 창을 열 때의 회원. 그 사이 다른 탭에서 계정이 바뀌었으면 지우지 않는다. */
   userId: string;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onDeleted: () => void;
 }) {
-  const { client, handleAuthError } = useApp();
+  const { session } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { action, title } = DELETION_COPY[kind];
@@ -63,12 +64,12 @@ export function DeletionDialog({
     setBusy(true);
     setError(null);
     try {
-      await runDeletion(kind, client, userId);
+      await (kind === "records" ? session.deleteRecords(userId) : session.deleteAccount(userId));
       onDeleted();
     } catch (cause) {
       setBusy(false);
       // 로그인이 만료됐으면 이 창을 닫고 로그인 창에 넘긴다.
-      if (handleAuthError(cause)) onClose();
+      if (session.handleAuthError(cause)) onClose();
       else setError(deletionFailureMessage(cause));
     }
   };

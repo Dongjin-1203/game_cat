@@ -2,9 +2,10 @@
 
 // LB-01 리더보드(회원) / LB-02 게스트 / LB-M 모바일 375.
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
+import { useMemberQuery } from "@/components/app/use-member-query";
 import {
   DifficultyBadge,
   FilterChips,
@@ -12,6 +13,7 @@ import {
   LoadError,
   LoadingBlock,
   MeBadge,
+  MoreButton,
   NO_KEYBOARD_MESSAGE,
   Skeleton,
 } from "@/components/common";
@@ -19,7 +21,7 @@ import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
 import { Button } from "@/components/ui/button";
 import type { LeaderboardFilter, LeaderboardMe, LeaderboardRow, MyStats } from "@/lib/api/types";
 import { formatDate, formatDuration, formatDurationKo, formatRate } from "@/lib/format";
-import { useApiQuery } from "@/lib/use-api-query";
+import { usePagedQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
 
 import { Caption, MoreRow, Page, PageHeader, Panel } from "../layout";
@@ -198,27 +200,16 @@ function MobileList({ rows }: { rows: RowView[] }) {
 }
 
 export function LeaderboardScreen() {
-  const { client, isMember, hasKeyboard, href, openLogin, handleAuthError } = useApp();
+  const { client, hasKeyboard, href, session, status } = useApp();
   const router = useRouter();
   const [filter, setFilter] = useState<LeaderboardFilter>("all");
-  const [extra, setExtra] = useState<{ rows: LeaderboardRow[]; cursor: string | null; loading: boolean } | null>(null);
-  const loadBoard = useCallback(() => client.getLeaderboard({ filter }), [client, filter]);
+  const loadBoard = useCallback((cursor: string | null) => client.getLeaderboard({ filter, cursor }), [client, filter]);
   const loadCard = useCallback(() => client.getMyLeaderboardCard(), [client]);
   const loadStats = useCallback(() => client.getMyStats(), [client]);
-  const board = useApiQuery(loadBoard);
-  const card = useApiQuery(loadCard, isMember);
+  const board = usePagedQuery(loadBoard);
+  const card = useMemberQuery(loadCard);
   // 내 순위 카드의 최고 버틴 시간. 실패해도 카드는 보이고 그 값만 뺀다.
-  const stats = useApiQuery(loadStats, isMember);
-
-  useEffect(() => {
-    if (card.state.status === "error") handleAuthError(card.state.error);
-  }, [card.state, handleAuthError]);
-
-  const [extraKey, setExtraKey] = useState({ load: loadBoard });
-  if (extraKey.load !== loadBoard) {
-    setExtraKey({ load: loadBoard });
-    setExtra(null);
-  }
+  const stats = useMemberQuery(loadStats);
 
   const play = (opponentId: string) => {
     if (!hasKeyboard) return;
@@ -236,20 +227,7 @@ export function LeaderboardScreen() {
     </Button>
   );
 
-  const firstPage = board.state.status === "success" ? board.state.data : null;
-  const rows = [...(firstPage?.items ?? []), ...(extra?.rows ?? [])].map((r) => toView(r, playButton));
-  const nextCursor = extra ? extra.cursor : (firstPage?.next_cursor ?? null);
-
-  const loadMore = async () => {
-    if (!nextCursor) return;
-    setExtra((prev) => ({ rows: prev?.rows ?? [], cursor: nextCursor, loading: true }));
-    try {
-      const page = await client.getLeaderboard({ filter, cursor: nextCursor });
-      setExtra((prev) => ({ rows: [...(prev?.rows ?? []), ...page.items], cursor: page.next_cursor, loading: false }));
-    } catch {
-      setExtra((prev) => ({ rows: prev?.rows ?? [], cursor: nextCursor, loading: false }));
-    }
-  };
+  const rows = board.items.map((r) => toView(r, playButton));
 
   return (
     <Page>
@@ -261,23 +239,34 @@ export function LeaderboardScreen() {
 
       {!hasKeyboard && <p className="m-0 text-caption-1 text-muted-foreground">{NO_KEYBOARD_MESSAGE}</p>}
 
-      {isMember ? (
-        card.state.status === "success" ? (
-          <MyRankCard
-            card={card.state.data}
-            stats={stats.state.status === "success" ? stats.state.data : null}
-            onPlay={play}
-            canPlay={hasKeyboard}
-          />
-        ) : card.state.status === "loading" ? (
-          <LoadingBlock>
-            <Skeleton height={64} />
-          </LoadingBlock>
-        ) : null
-      ) : (
+      {status === "member" && card.state.status === "success" && (
+        <MyRankCard
+          card={card.state.data}
+          stats={stats.state.status === "success" ? stats.state.data : null}
+          onPlay={play}
+          canPlay={hasKeyboard}
+        />
+      )}
+      {(status === "checking" || (status === "member" && card.state.status === "loading")) && (
+        <LoadingBlock>
+          <Skeleton height={64} />
+        </LoadingBlock>
+      )}
+      {(status === "unknown" || (status === "member" && card.state.status === "error")) && (
         <InlineNotice
           action={
-            <Button size="sm" variant="outline" onClick={() => openLogin()}>
+            <Button size="sm" variant="outline" onClick={status === "unknown" ? session.check : card.retry}>
+              다시 시도
+            </Button>
+          }
+        >
+          <span role="alert">내 순위를 불러오지 못했어요</span>
+        </InlineNotice>
+      )}
+      {status === "guest" && (
+        <InlineNotice
+          action={
+            <Button size="sm" variant="outline" onClick={session.openLogin}>
               구글로 로그인
             </Button>
           }
@@ -320,11 +309,7 @@ export function LeaderboardScreen() {
             </div>
             <MoreRow>
               <Caption>Elo는 유저는 경기마다 갱신하고, AI는 배포 때 잰 값입니다</Caption>
-              {nextCursor && (
-                <Button variant="outline" size="sm" onClick={loadMore} loading={extra?.loading}>
-                  더 보기
-                </Button>
-              )}
+              <MoreButton more={board.more} />
             </MoreRow>
           </>
         )}
