@@ -441,6 +441,13 @@ def test_hidden_transaction_number_and_order_do_not_point_to_the_match(db, oppon
     assert Counter(bytes(r.inputs) for r in after) == Counter(bytes(r.inputs) for r in before)
     assert [bytes(r.inputs) for r in after] != [bytes(r.inputs) for r in before]
 
+    # 부른 쪽이 커밋하지 않고 settle을 불러도 트랜잭션은 나뉜다.
+    last = add_match(db, opponent, play(1), owner={"guest_id": owners[0].guest_id})
+    training_copy.take(last, lambda: remove_file(last))
+    training_copy.settle(db, now=OCTOBER)
+    match_xmin = set(db.execute(text("SELECT xmin::text FROM matches")).scalars())
+    assert not {r.xmin for r in db.execute(text(pending))} & match_xmin
+
 
 # --- 재연결 시험 -----------------------------------------------------------------------------
 
