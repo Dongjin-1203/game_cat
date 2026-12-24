@@ -90,7 +90,9 @@ def claim_guest_matches(request: Request, db: DbSession):
         )
 
     locked = db.scalar(select(Guest).where(Guest.guest_id == guest.guest_id).with_for_update())
-    assert locked is not None
+    if locked is None:
+        # 60일이 지난 게스트를 정리 작업이 방금 지웠다(retention.py). 옮길 기록이 없다.
+        return _empty()
     if locked.linked_user_id is not None and locked.linked_user_id != user.user_id:
         response = JSONResponse(
             error_body("GUEST_ALREADY_LINKED", "guest records are linked to another account"),
