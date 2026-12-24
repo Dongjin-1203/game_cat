@@ -2,6 +2,7 @@
 
 // P-01 개인정보 처리방침. 정적 문서라 API를 쓰지 않는다. 본문은 policy.tsx에 있다.
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Button } from "@/components/ui/button";
@@ -77,5 +78,20 @@ export function PrivacyDocument({ onBack }: { onBack: () => void }) {
 export function PrivacyScreen() {
   const { href } = useApp();
   const router = useRouter();
+
+  // 항목 주소(/privacy#cookies)로 바로 들어오면 본문이 브라우저의 앵커 이동보다 늦게 그려지므로 한 번 직접 옮긴다.
+  useEffect(() => {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (!target) return;
+    target.scrollIntoView();
+    target.focus({ preventScroll: true });
+    // 웹 글꼴이 적용되면 앞 항목의 높이가 바뀌므로 위치를 다시 맞춘다.
+    let active = true;
+    void document.fonts.ready.then(() => active && target.scrollIntoView());
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return <PrivacyDocument onBack={() => goToPreviousScreen(() => router.push(href("/")))} />;
 }
