@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
@@ -27,6 +29,70 @@ def test_models_match_migrations(engine):
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     assert diff == []
+
+
+def test_0003_keeps_moved_mark_and_deletes_linked_guests(engine):
+    """0003: 이미 옮긴 경기는 표시를 남기고 연결된 게스트 정보만 지운다. 되돌리고 다시 올릴 수 있다."""
+    config = alembic_config(TEST_DATABASE_URL)
+    command.downgrade(config, "base")
+    command.upgrade(config, "0002")
+    user, linked, free, model = (str(uuid.uuid4()) for _ in range(4))
+    with engine.begin() as conn:
+        run = conn.exec_driver_sql
+        run(
+            "INSERT INTO users (user_id, google_sub, terms_accepted_at)"
+            f" VALUES ('{user}', 'synthetic', now())"
+        )
+        run(
+            "INSERT INTO guests (guest_id, token_hash, created_at, linked_user_id) VALUES"
+            f" ('{linked}', 'a', now(), '{user}'), ('{free}', 'b', now(), NULL)"
+        )
+        run(
+            "INSERT INTO sessions (token_hash, user_id, claim_guest_id, created_at, expires_at)"
+            f" VALUES ('s', '{user}', '{linked}', now(), now())"
+        )
+        run(
+            "INSERT INTO rate_limits (bucket, window_start, count) VALUES"
+            f" ('match:guest:{linked}', now(), 1), ('match:guest:{free}', now(), 1)"
+        )
+        run(
+            "INSERT INTO ai_models (deployment_id, game_id, opponent_id, name, tagline,"
+            " character_key, difficulty, algorithm, model, deployed_at) VALUES"
+            f" ('{model}', 'volleyball', 'x', 'x', '', 'x', 'easy', 'dqn', '{{}}', now())"
+        )
+        for seed, owner, guest in ((1, user, linked), (2, user, None), (3, None, free)):
+            values = {"m": model, "s": seed, "u": owner, "g": guest}
+            conn.execute(
+                text(
+                    "INSERT INTO matches (match_id, game_id, deployment_id, user_id, guest_id,"
+                    " status, seed, rules_version, started_at, submit_deadline, user_side)"
+                    " VALUES (gen_random_uuid(), 'volleyball', :m, :u, :g, 'completed', :s, 3,"
+                    " now(), now(), 'left')"
+                ),
+                values,
+            )
+
+    command.upgrade(config, "head")
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT seed, migrated_from_guest, guest_id::text FROM matches ORDER BY seed")
+        ).all()
+        assert rows == [(1, True, None), (2, False, None), (3, False, free)]
+        assert conn.execute(text("SELECT guest_id::text FROM guests")).scalars().all() == [free]
+        assert conn.execute(text("SELECT claim_guest_id FROM sessions")).scalar_one() is None
+        buckets = conn.execute(text("SELECT bucket FROM rate_limits")).scalars().all()
+        assert buckets == [f"match:guest:{free}"]
+
+    command.downgrade(config, "0002")
+    columns = {c["name"] for c in inspect(engine).get_columns("matches")}
+    assert "migrated_from_guest" not in columns
+    command.upgrade(config, "head")
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM matches")).scalar_one() == 3
+        conn.execute(
+            text("TRUNCATE rate_limits, matches, sessions, guests, ai_models, users CASCADE")
+        )
 
 
 def _source_nullable(engine) -> bool:

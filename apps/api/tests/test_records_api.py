@@ -5,12 +5,24 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from game_cat_api import storage
 from game_cat_api.jobs import run_daily
 from game_cat_api.models import Guest, LoginSession, Match, User, UserGameRating
-from game_cat_api.security import utcnow
-from tests.support import BASE, add_opponent, backdate, finished, login, start, submit, unfinished
+from game_cat_api.security import GUEST_COOKIE, utcnow
+from tests.support import (
+    BASE,
+    TABLES,
+    add_opponent,
+    backdate,
+    finished,
+    login,
+    replay_body,
+    start,
+    submit,
+    unfinished,
+)
 
 
 def test_guest_summary_without_cookie_is_zero(client):
@@ -48,6 +60,85 @@ def test_guest_claim_moves_finished_matches_and_recomputes_elo(client, db, simul
     assert stats["wins"] == 1 and stats["losses"] == 2 and stats["forfeits"] == 1
     items = client.get(f"{BASE}/games/volleyball/me/matches").json()["items"]
     assert all(item["migrated_from_guest"] for item in items)
+
+
+def _everything(db) -> str:
+    """모든 표의 모든 값. 게스트를 가리키는 값이 어디에도 남지 않았는지 본다."""
+    db.commit()
+    return "\n".join(
+        str(row) for t in TABLES for row in db.execute(text(f"SELECT to_jsonb(t) FROM {t} t"))
+    )
+
+
+def test_claim_deletes_guest_info_and_keeps_records(client, db, make_client):
+    add_opponent(db)
+    other = make_client()
+    submit(other, db, start(other))
+    other_guest = db.scalar(select(Guest.guest_id))
+    moved = start(client)
+    assert submit(client, db, moved).status_code == 200
+    unfinished = uuid.UUID(start(client)["match_id"])
+    db.expire_all()
+    guest = db.scalar(select(Guest).where(Guest.guest_id != other_guest))
+    guest_id, token_hash = str(guest.guest_id), guest.token_hash
+    row = db.get(Match, unfinished)
+    # 저장 뒤 커밋이 실패해 파일만 남은 경우
+    key = storage.replay_key(row.game_id, row.started_at, row.match_id)
+    storage.save(key, {"synthetic": True})
+    login(client)
+    login(client)  # 같은 게스트를 적어 둔 세션이 하나 더 있다
+    before = _everything(db)
+    assert before.count(guest_id) >= 5 and token_hash in before
+
+    body = client.post(f"{BASE}/me/guest-claims").json()
+
+    assert body["migrated_count"] == 1
+    after = _everything(db)
+    assert guest_id not in after and token_hash not in after
+    db.expire_all()
+    assert db.scalars(select(Guest.guest_id)).all() == [other_guest]
+    assert db.get(Match, unfinished) is None and storage.load(key) is None
+    items = client.get(f"{BASE}/games/volleyball/me/matches").json()["items"]
+    assert [i["match_id"] for i in items] == [moved["match_id"]]
+    assert items[0]["migrated_from_guest"] is True and items[0]["replay_available"] is True
+    replay = f"{BASE}/games/volleyball/me/matches/{moved['match_id']}/replay"
+    assert client.get(replay).status_code == 200
+    assert other.get(f"{BASE}/guests/me").json() == {"match_count": 1}
+
+
+def test_old_guest_cookie_cannot_reach_anything_after_claim(client, db, make_client):
+    add_opponent(db)
+    moved = start(client)
+    submit(client, db, moved)
+    unfinished = start(client)
+    old_token = client.cookies.get(GUEST_COOKIE)
+    old_id = db.scalar(select(Guest.guest_id))
+    login(client)
+    assert client.post(f"{BASE}/me/guest-claims").json()["migrated_count"] == 1
+
+    thief = make_client()
+    header = {"Cookie": f"{GUEST_COOKIE}={old_token}"}
+    assert thief.get(f"{BASE}/guests/me", headers=header).json() == {"match_count": 0}
+    url = f"{BASE}/games/volleyball/matches"
+    late = thief.post(
+        f"{url}/{unfinished['match_id']}/result", json=replay_body(unfinished), headers=header
+    )
+    assert late.status_code == 404
+    again = thief.post(f"{url}/{moved['match_id']}/result", json=replay_body(moved), headers=header)
+    assert again.status_code == 401  # 이제 회원 경기라 세션이 필요하다
+    # 옛 쿠키로 다른 계정에 로그인해도 옮길 것이 없고 첫 회원의 기록은 그대로다.
+    thief.cookies.set(GUEST_COOKIE, old_token, domain="testserver.local", path="/")
+    login(thief, "member-2")
+    claim = thief.post(f"{BASE}/me/guest-claims")
+    assert claim.status_code == 200 and claim.json() == {"migrated_count": 0, "games": []}
+    assert thief.get(f"{BASE}/games/volleyball/me/matches").json()["items"] == []
+    assert len(client.get(f"{BASE}/games/volleyball/me/matches").json()["items"]) == 1
+    # 옛 쿠키로 새 경기를 시작하면 새 게스트다.
+    fresh = make_client()
+    response = fresh.post(url, json={"opponent_id": "volley-hard"}, headers=header)
+    assert response.status_code == 201 and GUEST_COOKIE in response.headers["set-cookie"]
+    db.expire_all()
+    assert db.scalars(select(Guest.guest_id)).one() != old_id
 
 
 def test_guest_claim_after_ten_minutes_keeps_cookie(client, db, simulator):
