@@ -153,12 +153,12 @@ def test_only_score_columns_change_the_observation():
     assert _score_columns() == [16, 17]
 
 
-def test_currently_published_opponents_are_not_marked(db):
-    """지금 공개된 가중치는 점수를 본다. AI가 가중치를 바꾸는 PR에서 이 기대값도 바꾼다."""
+def test_currently_published_opponents_are_marked(db):
+    """지금 공개된 가중치는 모두 점수를 보지 않는다(#45 가중치 교체)."""
     register(db, json.loads(REPO_MANIFEST.read_text(encoding="utf-8")), REPO_MANIFEST.parent)
     db.commit()
     assert len(rows(db)) > 0
-    assert not any("score_blind" in m.model for m in rows(db))
+    assert all(m.model.get("score_blind") is True for m in rows(db))
 
 
 def test_incompatible_or_invalid_entries_are_not_registered(db, weights_dir):
