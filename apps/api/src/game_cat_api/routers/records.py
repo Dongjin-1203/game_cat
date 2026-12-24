@@ -265,7 +265,9 @@ def get_my_match_replay(
         match_id=match.match_id,
         started_at=match.started_at,
         opponent=opponent_ref(model),
+        status=match.status,  # type: ignore[arg-type]
         result=match.result,  # type: ignore[arg-type]
+        user_side=match.user_side,  # type: ignore[arg-type]
         record=match_record(match),
         frames=match.frames or 0,
         point_frames=list(match.point_frames or []),

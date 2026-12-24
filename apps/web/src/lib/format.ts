@@ -81,6 +81,10 @@ export function isTimeLimitForfeit(status: "completed" | "forfeit", playedMs: nu
 
 /** 결과 배지: win → 승, loss + completed → 패, loss + forfeit → 포기(front-requests status 정의). */
 export type OutcomeBadge = "win" | "loss" | "forfeit";
+/** 결과 문구. 전적(S-01)과 리플레이(V-01)가 같이 쓴다. */
+export const OUTCOME_LABEL: Record<OutcomeBadge, string> = { win: "승", loss: "패", forfeit: "포기" };
+/** 30분 상한으로 끝난 경기의 결과 옆에 붙는 말 */
+export const TIME_LIMIT_NOTE = "30분 종료";
 export function outcomeBadge(result: "win" | "loss", status: "completed" | "forfeit"): OutcomeBadge {
   if (result === "win") return "win";
   return status === "forfeit" ? "forfeit" : "loss";

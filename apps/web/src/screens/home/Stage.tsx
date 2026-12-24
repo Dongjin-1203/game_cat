@@ -68,8 +68,8 @@ export function Stage({ opponents, opponent, nickname, hasKeyboard, privacyHref,
             className={cn("origin-[50%_93%] -scale-x-100", opponent ? "motion-safe:animate-breathe" : "opacity-20 brightness-0")}
           >
             <TwoSizes
-              wide={<AiCatArt difficulty={opponent?.difficulty ?? "easy"} name="" size={250} />}
-              narrow={<AiCatArt difficulty={opponent?.difficulty ?? "easy"} name="" size={140} />}
+              wide={<AiCatArt opponent={opponent} name="" size={250} />}
+              narrow={<AiCatArt opponent={opponent} name="" size={140} />}
             />
           </div>
         </div>

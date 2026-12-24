@@ -3,15 +3,17 @@
 // S-01 전적(회원) / S-02 전적(게스트·회원 빈 상태).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
+import { useExpiredLogin, useMemberQuery } from "@/components/app/use-member-query";
 import { PlayerCatArt } from "@/components/common/CatArt";
 import {
   DifficultyBadge,
   FilterChips,
   LoadError,
   LoadingBlock,
+  MoreButton,
   NO_KEYBOARD_MESSAGE,
   OutcomeBadgeView,
   Skeleton,
@@ -19,8 +21,8 @@ import {
 import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
 import { Button } from "@/components/ui/button";
 import type { MatchResultFilter, MyMatchItem } from "@/lib/api/types";
-import { formatDateTime, formatDelta, isTimeLimitForfeit, outcomeBadge } from "@/lib/format";
-import { useApiQuery } from "@/lib/use-api-query";
+import { formatDateTime, formatDelta, isTimeLimitForfeit, outcomeBadge, TIME_LIMIT_NOTE } from "@/lib/format";
+import { useApiQuery, usePagedQuery } from "@/lib/use-api-query";
 
 import { ActionColumn, Caption, MoreRow, Page, PageHeader, Panel } from "../layout";
 import { StatCards, StatCardsSkeleton } from "../StatCards";
@@ -53,7 +55,7 @@ function QuickPlayButton() {
 }
 
 function GuestRecords() {
-  const { client, openLogin } = useApp();
+  const { client, session } = useApp();
   const loadGuest = useCallback(() => client.getGuestSummary(), [client]);
   const guest = useApiQuery(loadGuest);
   const count = guest.state.status === "success" ? guest.state.data.match_count : 0;
@@ -62,7 +64,7 @@ function GuestRecords() {
       <PlayerCatArt size={120} alt="" />
       <p className={emptyTitleClass}>전적은 로그인하면 저장돼요</p>
       {count > 0 && <p className="m-0 text-caption-1 text-muted-foreground">게스트로 한 경기 {count}판은 로그인할 때 계정으로 옮겨집니다</p>}
-      <Button onClick={() => openLogin()}>구글로 로그인</Button>
+      <Button onClick={session.openLogin}>구글로 로그인</Button>
     </Panel>
   );
 }
@@ -88,7 +90,7 @@ function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResu
       render: (row) => (
         <span className="flex items-center gap-2">
           <OutcomeBadgeView outcome={outcomeBadge(row.result, row.status)} />
-          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <Caption>30분 종료</Caption>}
+          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <Caption>{TIME_LIMIT_NOTE}</Caption>}
         </span>
       ),
     },
@@ -120,26 +122,14 @@ function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResu
 }
 
 function MemberRecords() {
-  const { client, handleAuthError } = useApp();
+  const { client } = useApp();
   const [filter, setFilter] = useState<MatchResultFilter>("all");
-  const [extra, setExtra] = useState<{ items: MyMatchItem[]; cursor: string | null; loading: boolean } | null>(null);
   const loadStats = useCallback(() => client.getMyStats(), [client]);
-  const loadMatches = useCallback(() => client.listMyMatches({ result: filter }), [client, filter]);
-  const stats = useApiQuery(loadStats);
-  const matches = useApiQuery(loadMatches);
-
-  useEffect(() => {
-    if (stats.state.status === "error") handleAuthError(stats.state.error);
-    if (matches.state.status === "error") handleAuthError(matches.state.error);
-  }, [handleAuthError, matches.state, stats.state]);
-
-  // 필터·시나리오가 바뀌면 "더 보기"로 붙인 목록을 버린다.
-  // (함수를 useState에 그대로 넣으면 초기화 함수로 불리므로 객체로 감싼다)
-  const [extraKey, setExtraKey] = useState({ load: loadMatches });
-  if (extraKey.load !== loadMatches) {
-    setExtraKey({ load: loadMatches });
-    setExtra(null);
-  }
+  const loadMatches = useCallback((cursor: string | null) => client.listMyMatches({ result: filter, cursor }), [client, filter]);
+  const stats = useMemberQuery(loadStats);
+  const matches = usePagedQuery(loadMatches);
+  const { items, more } = matches;
+  useExpiredLogin(matches.state.error ?? more.error);
 
   const noMatches =
     stats.state.status === "success" && stats.state.data.rated_match_count === 0 && filter === "all";
@@ -153,21 +143,6 @@ function MemberRecords() {
       </Panel>
     );
   }
-
-  const firstPage = matches.state.status === "success" ? matches.state.data : null;
-  const items = [...(firstPage?.items ?? []), ...(extra?.items ?? [])];
-  const nextCursor = extra ? extra.cursor : (firstPage?.next_cursor ?? null);
-
-  const loadMore = async () => {
-    if (!nextCursor) return;
-    setExtra((prev) => ({ items: prev?.items ?? [], cursor: nextCursor, loading: true }));
-    try {
-      const page = await client.listMyMatches({ result: filter, cursor: nextCursor });
-      setExtra((prev) => ({ items: [...(prev?.items ?? []), ...page.items], cursor: page.next_cursor, loading: false }));
-    } catch {
-      setExtra((prev) => ({ items: prev?.items ?? [], cursor: nextCursor, loading: false }));
-    }
-  };
 
   return (
     <>
@@ -203,11 +178,7 @@ function MemberRecords() {
               <Caption>
                 {stats.state.status === "success" && `전체 ${stats.state.data.rated_match_count}경기 중 ${items.length}경기 표시`}
               </Caption>
-              {nextCursor && (
-                <Button variant="outline" size="sm" onClick={loadMore} loading={extra?.loading}>
-                  더 보기
-                </Button>
-              )}
+              <MoreButton more={more} />
             </MoreRow>
           </>
         )}
@@ -218,7 +189,7 @@ function MemberRecords() {
 }
 
 export function RecordsScreen() {
-  const { isMember, hasKeyboard } = useApp();
+  const { isMember, hasKeyboard, session, status } = useApp();
   return (
     <Page>
       <PageHeader
@@ -232,7 +203,14 @@ export function RecordsScreen() {
           )
         }
       />
-      {isMember ? <MemberRecords /> : <GuestRecords />}
+      {status === "checking" && (
+        <LoadingBlock>
+          <StatCardsSkeleton />
+        </LoadingBlock>
+      )}
+      {status === "unknown" && <LoadError onRetry={session.check} />}
+      {status === "guest" && <GuestRecords />}
+      {status === "member" && <MemberRecords />}
     </Page>
   );
 }

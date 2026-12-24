@@ -4,6 +4,7 @@ back-model.md 표에 없는 칸(내부용):
 - `matches.request_sha256`, `matches.result_response`: 결과 저장 멱등(같은 본문이면 처음 응답 그대로).
 - `matches.is_best_survival`: 처음 응답의 최고 기록 여부.
 - `matches.migrated_from_guest`: 게스트에서 옮긴 경기 표시.
+- `training_rallies`: 학습용 익명 사본(training_copy.py).
 - `rate_limits`: 호출 제한 계수(DB 한 문장으로 확인·증가, 8절).
 """
 
@@ -21,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     false,
@@ -152,7 +154,8 @@ class Match(Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False)
-    seed: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # 원본 리플레이를 지울 때 비운다(training_copy.py). 그 전에는 늘 값이 있다.
+    seed: Mapped[int | None] = mapped_column(BigInteger)
     rules_version: Mapped[int] = mapped_column(Integer, nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     submit_deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -181,6 +184,29 @@ class Match(Base):
         Index("ix_matches_guest", "guest_id"),
         Index("ix_matches_status_deadline", "status", "submit_deadline"),
     )
+
+
+class TrainingRally(Base):
+    """학습용 익명 사본. AI 학습은 이 테이블만 읽는다.
+
+    랠리 하나를 코어로 재현하는 데 필요한 값만 있다. 원본 경기를 가리키는 값과 시각·순서는 두지 않는다.
+    """
+
+    __tablename__ = "training_rallies"
+
+    sample_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    game_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    rules_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    opponent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 서브한 쪽과 득점한 쪽: user(P1) 또는 ai(P2)
+    server: Mapped[str] = mapped_column(String(4), nullable=False)
+    serve_vx: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 플레이 틱마다 1바이트(아래 4비트 P1, 위 4비트 P2)
+    inputs: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    winner: Mapped[str] = mapped_column(String(4), nullable=False)
+    fault: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # 경기가 있던 달 `2026-10`(UTC)
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
 
 
 class RateLimit(Base):

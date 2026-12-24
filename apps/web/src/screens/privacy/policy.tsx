@@ -113,7 +113,7 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
               key: "guest",
               cells: [
                 "게스트 정보",
-                "게스트 번호, 게스트 확인값을 알아볼 수 없게 바꾼 값, 만든 시각, 옮겨 간 회원 번호와 옮긴 시각",
+                "게스트 번호, 게스트 확인값을 알아볼 수 없게 바꾼 값, 만든 시각. 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
                 SAME,
               ],
             },
@@ -170,6 +170,16 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
           <strong>내 기기에만 남는 정보:</strong> 마지막으로 고른 상대 AI를 브라우저 저장 공간(<code>gc.last_opponent</code>)에
           기억합니다. 서버로 보내지 않으며, 브라우저에서 사이트 데이터를 지우면 없어집니다.
         </P>
+        <P>
+          <strong>저장을 기다리는 경기 결과:</strong> 연결이 끊기거나 로그인이 만료돼도 경기 결과를 다시 보낼 수 있게, 서버에 저장될
+          때까지 브라우저 저장 공간(<code>gc.pending_results</code>)에 둡니다. 경기 번호, 조작 입력, 경기 조건, 끝난 이유, 보관한
+          시각이 들어 있습니다. 보낼 계정을 확인하려고 회원 ID도 함께 저장합니다. 결과가 서버에 저장되면 바로 지웁니다. 보관 기간은 24시간이고, 지난 결과는 다음에 사이트를
+          열 때 지웁니다.
+        </P>
+        <P>
+          <strong>로그아웃 표시:</strong> 로그아웃이 서버에 전달되지 않았을 때 다시 보내려고 브라우저 저장 공간(
+          <code>gc.logged_out</code>)에 표시를 남깁니다. 누구인지 알 수 있는 정보는 없고, 로그아웃이 끝나면 지웁니다.
+        </P>
       </>
     ),
   },
@@ -185,7 +195,13 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
           { key: "member", cells: ["회원 정보, 순위 정보, 회원의 경기 기록", "회원 탈퇴(계정 삭제) 때까지"] },
           { key: "replay", cells: ["원본 리플레이", <strong key="period">경기 시작일부터 60일</strong>] },
           { key: "session", cells: ["로그인 상태", "로그인한 때부터 30일. 로그아웃하면 바로 삭제"] },
-          { key: "guest", cells: ["게스트 정보, 게스트의 경기 기록", "마지막 경기 뒤 60일"] },
+          {
+            key: "guest",
+            cells: [
+              "게스트 정보, 게스트의 경기 기록",
+              "마지막 경기 뒤 60일. 게스트 정보는 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
+            ],
+          },
           {
             key: "rate-limit",
             cells: ["요청 제한용 IP 주소와 요청 횟수", <Blank key="blank" name="요청 제한 기록 보유 기간" />],

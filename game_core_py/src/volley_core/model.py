@@ -1,23 +1,23 @@
 """Trained AI opponents: the score network (MLP) and the controller that plays it.
 
-Port of packages/game-core-ts/src/model.ts, standard library only (no numpy,
-no ML framework). The server uses it to re-derive the AI inputs of an uploaded
+Port of packages/game-core-ts/src/model.ts on numpy (no ML framework). The server uses it to re-derive the AI inputs of an uploaded
 replay (verify.verify_ai_inputs), so it must choose the same action as the
 browser on every tick, not just a statistically similar one. The arithmetic
 therefore copies the TS code step for step:
 
-- observations and weights are rounded to float32 (``array('f')``, like a
-  ``Float32Array``);
+- observations and weights are rounded to float32 (like a ``Float32Array``);
 - each output is ``bias + w[0]*x[0] + w[1]*x[1] + ...`` summed in that order in
-  float64 (Python floats, like JS numbers; float32 x float32 is exact in
-  float64), then rounded to float32;
+  float64 (like JS numbers; float32 x float32 is exact in float64), then
+  rounded to float32;
 - ReLU (``sum > 0``) between layers, none after the last;
 - argmax keeps the lowest index on ties.
 
-Terms with ``x[k] == 0`` are skipped: adding ``w*0`` (a signed zero) leaves a
-nonzero sum unchanged and can only flip the sign of a zero sum, which neither
-ReLU nor argmax can see. shared/model-parity/ holds TS-made fixtures that the
-tests replay tick by tick (``npm run model-parity`` regenerates them).
+The order of the additions matters: a different order gives a different last
+bit and, sooner or later, a different action. So no BLAS (``@``, ``np.dot``),
+``einsum`` or ``np.sum`` over the inputs of one output, which reorder or pair up
+the terms. See ScoreNetwork.forward for the form that keeps the order.
+shared/model-parity/ holds TS-made fixtures that the tests replay tick by tick
+(``npm run model-parity`` regenerates them).
 
 Sampling at temperature > 0 uses ``Math.random`` in the browser, which the
 server cannot reproduce, so load_model() rejects such models for verification.
@@ -25,13 +25,11 @@ server cannot reproduce, so load_model() rejects such models for verification.
 
 from __future__ import annotations
 
-import sys
-from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import repeat
-from operator import add, mul
 from typing import Any
+
+import numpy as np
 
 from . import constants as C
 from .core import GameState
@@ -50,44 +48,41 @@ class ScoreNetwork:
     __slots__ = ("_layers", "shape")
 
     def __init__(self, weights: bytes, shape: Sequence[Sequence[int]]) -> None:
-        data = array("f")
-        if data.itemsize != 4:
-            raise ModelError("this platform has no 4-byte float")
-        data.frombytes(weights)
-        if sys.byteorder != "little":
-            data.byteswap()
         self.shape: tuple[tuple[int, int], ...] = tuple((int(i), int(o)) for i, o in shape)
-        # Per layer: columns[k] = weights of input k for every output (the
-        # transpose, so one input is applied to all outputs in one C-level map),
-        # and the bias.
-        self._layers: list[tuple[list[list[float]], list[float]]] = []
+        size = sum((n_in + 1) * n_out for n_in, n_out in self.shape)
+        if len(weights) != 4 * size:
+            raise ModelError(f"weights size {len(weights) / 4:g} does not match layers ({size})")
+        if any(n_out < 2 for _, n_out in self.shape):
+            # With one output the sum in forward() would run along contiguous
+            # memory, where numpy adds pairwise instead of in order.
+            raise ModelError("a layer needs at least 2 outputs")
+        data = np.frombuffer(weights, dtype="<f4").astype(np.float64)
+        # Per layer: the weights transposed to [in][out] (one row per input,
+        # C order) and the bias, as float64 copies of the float32 values.
+        self._layers: list[tuple[np.ndarray, np.ndarray]] = []
         off = 0
         for n_in, n_out in self.shape:
-            w = data[off : off + n_in * n_out]
+            w = data[off : off + n_in * n_out].reshape(n_out, n_in)
             off += n_in * n_out
-            b = data[off : off + n_out]
+            self._layers.append((np.ascontiguousarray(w.T), data[off : off + n_out]))
             off += n_out
-            columns = [list(w[k::n_in]) for k in range(n_in)]
-            self._layers.append((columns, list(b)))
-        if off != len(data):
-            raise ModelError(f"weights size {len(data)} does not match layers ({off})")
 
     def forward(self, obs: Sequence[float]) -> list[float]:
         """Action scores (float32 values as Python floats) for one observation."""
-        x: Sequence[float] = array("f", obs)
+        x = np.array(obs, dtype=np.float32)
         last = len(self._layers) - 1
-        for li, (columns, bias) in enumerate(self._layers):
-            n_out = len(bias)
-            s = bias
-            for k, xk in enumerate(x):
-                if xk != 0.0:
-                    # s[o] += columns[k][o] * xk for every o, in input order k.
-                    s = list(map(add, s, map(mul, columns[k], repeat(xk, n_out))))
-            if li == last:
-                x = array("f", s)
-            else:
-                x = array("f", [v if v > 0 else 0.0 for v in s])
-        return list(x)
+        for li, (w, bias) in enumerate(self._layers):
+            # Row 0 is the bias, row k + 1 is input k times its weights. Reducing
+            # over axis 0 of a C-order array adds whole rows top to bottom, so
+            # every output is summed in input order like the TS loop.
+            terms = np.empty((len(w) + 1, len(bias)))
+            terms[0] = bias
+            np.multiply(w, x[:, None], out=terms[1:], dtype=np.float64)
+            s = np.add.reduce(terms, axis=0)
+            if li != last:
+                s = np.where(s > 0, s, 0.0)  # not np.maximum: NaN becomes 0 as in TS
+            x = s.astype(np.float32)
+        return x.tolist()
 
 
 def choose_action(scores: Sequence[float], temperature: float) -> int:

@@ -1,0 +1,7 @@
+# 화면 e2e(실제 스택) 전용. `docker compose -f compose.yaml -f compose.e2e.yaml up`으로만 쓴다.
+# 구글 확인을 합성 계정으로 바꾸므로 이 PC 밖에 열지 않는다. 배포에 쓰지 않는다.
+services:
+  api:
+    command: ["uvicorn", "api_app:app", "--app-dir", "/srv/e2e", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ./apps/web/e2e/stack/api_app.py:/srv/e2e/api_app.py:ro

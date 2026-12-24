@@ -31,7 +31,7 @@ game_cat은 사용자가 웹 게임에서 직접 학습시킨 AI와 대결하는
 - API 테스트(컨테이너, 테스트 전용 DB): `docker compose run --rm --build api-test`
 - API 린트·테스트: `cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest`
 - 웹: `cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build`
-- 웹 E2E(CI에는 아직 없음): `cd apps/web && npx playwright install chromium && npm run test:e2e`
+- 웹 E2E(CI에는 아직 없음): `cd apps/web && npx playwright install chromium && npm run test:e2e`(가데이터), `npm run test:e2e:stack`(실제 API, README "테스트와 검사"대로 스택을 먼저 띄운다)
 - openapi.yaml 대조: `uv run --project apps/api python apps/api/scripts/check_openapi.py`
 
 ## 코딩 규칙 (코드 복원 후 적용)

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import ColumnElement, and_, delete, exists, func, select
 from sqlalchemy.orm import Session
 
-from game_cat_api import storage
+from game_cat_api import storage, training_copy
 from game_cat_api.models import Guest, Match
 from game_cat_api.services import FINISHED
 
@@ -64,8 +64,8 @@ def _delete_replay_file(match: Match) -> None:
 
 def _try_delete_file(match: Match, result: PurgeResult) -> bool:
     try:
-        # 자리: 학습용 익명 사본(#45)을 원본 삭제 직전에 만들게 되면 여기서 부른다. 지금은 없다.
-        _delete_replay_file(match)
+        # 학습용 익명 사본의 랠리를 꺼내면서 지운다. 사본 테이블에는 실행 끝에 settle이 쓴다.
+        training_copy.take(match, lambda: _delete_replay_file(match))
     except storage.StorageError as exc:
         logger.error("replay purge failed match_id=%s reason=%s", match.match_id, exc)
         result._failed_ids.add(match.match_id)

@@ -188,7 +188,7 @@ paths:
       description: |
         모든 게임의 내 기록(`DELETE /games/{game_id}/me/matches`와 같은 범위)과 회원 정보, 이 회원의 모든 세션을 지우고
         세션 쿠키 삭제 `Set-Cookie`를 준다. 되돌릴 수 없다.
-        익명 학습 사본과 AI 상대 Elo는 남는다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+        AI 상대 Elo는 남는다. 학습 사본은 지금 만들지 않는다(켜면 익명 사본만 남는다). 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
         `Origin` 확인에 실패하면 `401 UNAUTHORIZED`. 호출 제한: 회원별 1시간 5회.
       security:
         - sessionCookie: []
@@ -453,7 +453,7 @@ paths:
                         model:
                           url: /models/volley-easy.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
-                          rules_version: 2
+                          rules_version: 3
                           obs_size: 20
                           num_actions: 9
                           frame_skip: 4
@@ -470,7 +470,7 @@ paths:
                         model:
                           url: /models/volley-hard.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
-                          rules_version: 2
+                          rules_version: 3
                           obs_size: 20
                           num_actions: 9
                           frame_skip: 4
@@ -610,33 +610,33 @@ paths:
                 summary: 15점으로 끝난 경기
                 value:
                   end_reason: completed
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
               forfeit:
                 summary: 회원 포기(G-02)
                 value:
                   end_reason: forfeit
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
               time_limit:
                 summary: 30분(108,000틱)에서 멈춘 경기. 화면은 end_reason을 completed로 보낸다.
                 value:
                   end_reason: completed
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
       responses:
@@ -1020,7 +1020,7 @@ paths:
       description: |
         이 게임의 내 기록(원본 리플레이, 경기 기록, 계정으로 옮긴 게스트 기록, 전적, 리더보드 항목)을 지운다. 계정은 남는다.
         되돌릴 수 없다. 지울 것이 없어도 `204`다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
-        익명 학습 사본과 AI 상대 Elo는 남는다. `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
+        AI 상대 Elo는 남는다. 학습 사본은 지금 만들지 않는다(켜면 익명 사본만 남는다). `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
         호출 제한: 회원별 1시간 5회.
       security:
         - sessionCookie: []
@@ -1096,7 +1096,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: completed
                     result: win
+                    user_side: left
                     record:
                       won: true
                       survived_ms: 180200
@@ -1107,7 +1109,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 424242
                       inputs: AAECAwQFBgcICQ==
                 time_limit_forfeit:
@@ -1121,7 +1123,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: forfeit
                     result: loss
+                    user_side: left
                     record:
                       won: false
                       survived_ms: 1800000
@@ -1132,7 +1136,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 515151
                       inputs: AAECAwQFBgcICQ==
                 user_forfeit:
@@ -1146,7 +1150,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: forfeit
                     result: loss
+                    user_side: left
                     record:
                       won: false
                       survived_ms: 95000
@@ -1157,7 +1163,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 616161
                       inputs: AAECAwQFBgcICQ==
         '401':
@@ -2174,7 +2180,7 @@ components:
     ReplayView:
       type: object
       description: 리플레이 조회 응답(V-01)
-      required: [game_id, match_id, started_at, opponent, result, record, frames, point_frames, replay]
+      required: [game_id, match_id, started_at, opponent, status, result, user_side, record, frames, point_frames, replay]
       properties:
         game_id:
           $ref: '#/components/schemas/GameIdValue'
@@ -2186,8 +2192,12 @@ components:
           format: date-time
         opponent:
           $ref: '#/components/schemas/OpponentRef'
+        status:
+          $ref: '#/components/schemas/FinishedMatchStatus'
         result:
           $ref: '#/components/schemas/MatchOutcome'
+        user_side:
+          $ref: '#/components/schemas/UserSide'
         record:
           $ref: '#/components/schemas/MatchRecord'
         frames:

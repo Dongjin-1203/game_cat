@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import random
 import struct
 from functools import cache
 from pathlib import Path
@@ -193,6 +194,44 @@ def test_relu_and_float32_rounding():
     assert net.forward([1.0, 2.0]) == [_f32(_f32(1e-8) + h0 + h1), _f32(h0 - h1)]
 
 
+def _reference_forward(raw: bytes, shape: list[tuple[int, int]], obs: list[float]) -> list[float]:
+    """The TS loop (model.ts ScoreNetwork.forward) written out in plain Python."""
+    data = struct.unpack(f"<{len(raw) // 4}f", raw)
+    x = [_f32(v) for v in obs]
+    off = 0
+    for li, (n_in, n_out) in enumerate(shape):
+        w, b = data[off : off + n_in * n_out], data[off + n_in * n_out : off + (n_in + 1) * n_out]
+        off += (n_in + 1) * n_out
+        y = []
+        for o in range(n_out):
+            total = b[o]
+            for k in range(n_in):
+                total += w[o * n_in + k] * x[k]
+            y.append(_f32(total if li == len(shape) - 1 or total > 0 else 0.0))
+        x = y
+    return x
+
+
+@pytest.mark.parametrize("n_in, n_out", [(20, 256), (256, 9), (300, 2)])
+def test_sums_run_in_input_order(n_in, n_out):
+    """Every output adds a few huge terms that cancel later, so the small terms
+    in between are rounded differently in any other order (BLAS, pairwise,
+    reversed, bias last) and the float32 result changes. With ordinary weights
+    the difference mostly hides below float32, so the other tests can miss it."""
+    rng = random.Random(71)
+    big = 2.0**55  # one float64 step is 8 here
+    weights = []
+    for _ in range(n_out):
+        row = [rng.uniform(-9, 9) for _ in range(n_in)]
+        at = rng.sample(range(n_in), 6)
+        for plus, minus in zip(at[:3], at[3:]):
+            row[plus], row[minus] = big, -big
+        weights += row
+    raw = struct.pack(f"<{(n_in + 1) * n_out}f", *weights, *(rng.uniform(-9, 9) for _ in range(n_out)))
+    obs = [1.0] * n_in
+    assert ScoreNetwork(raw, [(n_in, n_out)]).forward(obs) == _reference_forward(raw, [(n_in, n_out)], obs)
+
+
 def _entry(**over) -> dict:
     e = dict(next(e for e in ENTRIES if e["difficulty"] == "hard"))
     e.update(over)
@@ -224,3 +263,10 @@ def test_load_model_rejects_bad_entries(over):
 def test_load_model_rejects_wrong_weights_size():
     with pytest.raises(ModelError, match="weights size"):
         load_model(_entry(), _weights(_entry())[:-4])
+    with pytest.raises(ModelError, match="weights size"):
+        load_model(_entry(), _weights(_entry())[:-1])
+
+
+def test_one_output_layer_is_rejected():
+    with pytest.raises(ModelError, match="at least 2 outputs"):
+        ScoreNetwork(bytes(4 * 5), [(4, 1)])

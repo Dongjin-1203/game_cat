@@ -8,6 +8,8 @@ manifest 항목은 snake_case이고 `game_id`를 가진다(ai-plan.md 5장). 이
 `reaction_delay`)은 `model`에 넣는다. MLflow 출처(`source`)는 공개 manifest에 없으므로 비워 둔다.
 가중치 파일은 manifest와 같은 폴더에서 `file`의 이름으로 읽고, SHA-256을 `model.weights_sha256`에 넣는다
 (서버가 AI 입력을 대조할 때 쓰는 값이고 공개 응답에는 나가지 않는다).
+가중치 첫 층에서 점수 두 칸의 값이 모두 0이면 `model.score_blind`를 true로 둔다. manifest의 값은 믿지
+않고 파일로 확인하며, 0이 아니면 칸을 넣지 않는다(학습용 사본은 표시가 있는 배포의 경기만 쓴다).
 `tagline`·`character_key`는 manifest에 있으면 쓰고, 없으면 빈 소개와 `opponent_id`를 쓴다.
 
 다시 돌려도 중복이 생기지 않는다.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import struct
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,9 +34,15 @@ from typing import Any, get_args
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from volley_core import ModelError, load_model
+from volley_core import ModelError, init, load_model, observe
 
-from game_cat_api.ai_check import WEIGHTS_SHA256_KEY, CheckUnavailable, weights_path
+from game_cat_api.ai_check import (
+    AI_SIDE,
+    SCORE_BLIND_KEY,
+    WEIGHTS_SHA256_KEY,
+    CheckUnavailable,
+    weights_path,
+)
 from game_cat_api.db import get_sessionmaker
 from game_cat_api.models import AiModel, Game
 from game_cat_api.schemas import Algorithm, Difficulty
@@ -61,8 +70,27 @@ class ImportReport:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
-def _weights_sha256(entry: dict[str, Any], weights_dir: Path) -> str:
-    """서버가 재현할 수 있는 모델인지 확인하고 가중치의 SHA-256을 준다. 아니면 ValueError."""
+def _score_columns() -> list[int]:
+    """관측에서 점수가 들어가는 칸. 점수만 바꿔 보고 달라지는 칸을 찾는다."""
+    state = init(0)
+    before = observe(state, AI_SIDE)
+    state.score[0] = state.score[1] = 1
+    after = observe(state, AI_SIDE)
+    columns = [i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b]
+    if len(columns) != 2:
+        raise RuntimeError("cannot find the score columns of the observation")
+    return columns
+
+
+def is_score_blind(layers: list[list[int]], weights: bytes) -> bool:
+    """첫 층(출력마다 입력 수만큼, float32)에서 점수 칸에 곱하는 값이 모두 0인지."""
+    n_in, n_out = layers[0]
+    first = struct.unpack_from(f"<{n_in * n_out}f", weights)
+    return all(w == 0 for column in _score_columns() for w in first[column::n_in])
+
+
+def _weights_facts(entry: dict[str, Any], weights_dir: Path) -> dict[str, Any]:
+    """서버가 재현할 수 있는 모델인지 확인하고 `model`에 넣을 서버 전용 칸을 준다. 아니면 ValueError."""
     try:
         weights = weights_path(weights_dir, str(entry["file"])).read_bytes()
     except (CheckUnavailable, OSError):
@@ -71,10 +99,15 @@ def _weights_sha256(entry: dict[str, Any], weights_dir: Path) -> str:
         load_model(entry, weights)
     except ModelError as exc:
         raise ValueError(f"cannot be verified on the server: {exc}") from None
-    return hashlib.sha256(weights).hexdigest()
+    facts: dict[str, Any] = {WEIGHTS_SHA256_KEY: hashlib.sha256(weights).hexdigest()}
+    if is_score_blind(entry["layers"], weights):
+        facts[SCORE_BLIND_KEY] = True
+    return facts
 
 
-def to_ai_model(entry: dict[str, Any], *, weights_sha256: str, deployed_at: datetime) -> AiModel:
+def to_ai_model(
+    entry: dict[str, Any], *, weights_facts: dict[str, Any], deployed_at: datetime
+) -> AiModel:
     """manifest 항목 하나를 새 배포 행으로 옮긴다. 저장하지 않는다."""
     return AiModel(
         deployment_id=uuid.uuid4(),
@@ -89,7 +122,7 @@ def to_ai_model(entry: dict[str, Any], *, weights_sha256: str, deployed_at: date
         model={
             "url": entry["file"],
             **{k: entry[k] for k in MODEL_KEYS},
-            WEIGHTS_SHA256_KEY: weights_sha256,
+            **weights_facts,
         },
         source=None,
         deployed_at=deployed_at,
@@ -134,11 +167,11 @@ def register(
             report.skipped.append((label, "incompatible with the current core"))
             continue
         try:
-            sha256 = _weights_sha256(entry, weights_dir)
+            facts = _weights_facts(entry, weights_dir)
         except ValueError as exc:
             report.skipped.append((label, str(exc)))
             continue
-        new = to_ai_model(entry, weights_sha256=sha256, deployed_at=now)
+        new = to_ai_model(entry, weights_facts=facts, deployed_at=now)
         current = db.scalars(
             select(AiModel).where(
                 AiModel.game_id == new.game_id,

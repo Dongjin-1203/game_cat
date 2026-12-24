@@ -62,17 +62,24 @@ services:
   web:
     build:
       context: ./apps/web
+      # 브라우저에서 경기를 돌리는 TypeScript 게임 코어
+      additional_contexts:
+        core: ./packages/game-core-ts
     environment:
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      # 웹 서버가 /api/v1 요청을 넘길 주소(컨테이너 사이 주소). 브라우저에는 나가지 않는다.
+      API_ORIGIN: http://api:8000
+      # 구글 로그인 창에 넣는 공개 값. API가 확인하는 값과 같아야 한다.
+      NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       # Windows·macOS의 폴더 연결에서도 파일 변경을 감지한다.
       WATCHPACK_POLLING: "true"
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     volumes:
-      - ./apps/web:/srv/web
+      - ./apps/web:/srv/game_cat/apps/web
+      - ./packages/game-core-ts/src:/srv/game_cat/packages/game-core-ts/src:ro
       # 이미지 안의 의존성과 빌드 결과를 PC 폴더가 덮어쓰지 않게 한다.
-      - /srv/web/node_modules
-      - /srv/web/.next
+      - /srv/game_cat/apps/web/node_modules
+      - /srv/game_cat/apps/web/.next
     depends_on:
       api:
         condition: service_healthy

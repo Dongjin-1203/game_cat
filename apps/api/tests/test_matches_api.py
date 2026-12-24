@@ -6,6 +6,7 @@ import base64
 import uuid
 from datetime import timedelta
 
+import pytest
 from volley_core.constants import RULES_VERSION
 
 from game_cat_api.models import Match, UserGameRating
@@ -310,3 +311,37 @@ def test_replay_view_owner_only(client, db, make_client):
     assert (
         client.get(f"{BASE}/games/volleyball/me/matches/{uuid.uuid4()}/replay").status_code == 404
     )
+
+
+@pytest.mark.parametrize(
+    ("result", "frames", "end_reason", "expected"),
+    [
+        (finished(15, 12, 10_812), 10_812, "completed", ("completed", "win")),
+        (finished(12, 15, 10_812), 10_812, "completed", ("completed", "loss")),
+        (unfinished(7, 5, 5_700), 5_700, "forfeit", ("forfeit", "loss")),
+        # 30분 상한에 닿은 경기는 스스로 포기하지 않아도 forfeit이다.
+        (unfinished(11, 13, 108_000), 108_000, "completed", ("forfeit", "loss")),
+    ],
+    ids=["win", "loss", "user-forfeit", "time-limit-forfeit"],
+)
+def test_replay_view_status_matches_record_list(
+    client, db, simulator, result, frames, end_reason, expected
+):
+    """포기와 일반 패배가 리플레이에서도 전적 목록과 같은 값으로 나뉜다(#74)."""
+    add_opponent(db)
+    login(client)
+    simulator.result = result
+    started = start(client)
+    saved = submit(client, db, started, frames=frames, end_reason=end_reason)
+    assert saved.status_code == 200, saved.text
+    base = f"{BASE}/games/volleyball/me/matches"
+
+    replay = client.get(f"{base}/{started['match_id']}/replay").json()
+    [item] = client.get(base).json()["items"]
+
+    assert (replay["status"], replay["result"]) == expected
+    assert (item["status"], item["result"]) == expected
+    db.expire_all()
+    row = db.get(Match, uuid.UUID(started["match_id"]))
+    assert (replay["status"], replay["user_side"]) == (row.status, row.user_side)
+    assert replay["user_side"] == "left"

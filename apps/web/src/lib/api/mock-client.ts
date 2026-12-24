@@ -1,25 +1,9 @@
 // 가데이터 API 클라이언트. 응답은 모두 openapi.yaml 예시(examples.gen.ts)에서 꺼낸다. 값을 손으로 넣지 않는다.
 // 시나리오(로그인 상태, 데이터 상태, 예시 이름)에 따라 어느 예시를 돌려줄지만 고른다.
 import type { Scenario } from "../mock/scenario";
+import type { ApiClient } from "./client";
 import { apiExamples } from "./examples.gen";
-import {
-  ApiError,
-  type ApiErrorBody,
-  type GuestClaimResponse,
-  type GuestSummary,
-  type Leaderboard,
-  type LeaderboardFilter,
-  type LeaderboardMe,
-  type LoginResponse,
-  type MatchResult,
-  type MatchResultFilter,
-  type MatchStartResponse,
-  type MyMatchList,
-  type MyStats,
-  type OpponentList,
-  type ReplayView,
-  type User,
-} from "./types";
+import { ApiError, type ApiErrorBody } from "./types";
 
 type Examples = typeof apiExamples;
 type OperationId = keyof Examples;
@@ -65,29 +49,16 @@ export interface MockClientOptions {
   delayMs?: number;
 }
 
-export interface ApiClient {
-  getMe(): Promise<User>;
-  loginWithGoogle(): Promise<LoginResponse>;
-  setNickname(nickname: string): Promise<User>;
-  getGuestSummary(): Promise<GuestSummary>;
-  claimGuestMatches(): Promise<GuestClaimResponse>;
-  listOpponents(): Promise<OpponentList>;
-  startMatch(opponentId: string): Promise<MatchStartResponse>;
-  submitMatchResult(): Promise<MatchResult>;
-  getMyStats(): Promise<MyStats>;
-  listMyMatches(query: { result: MatchResultFilter; cursor?: string | null }): Promise<MyMatchList>;
-  getMyMatchReplay(matchId: string): Promise<ReplayView>;
-  getLeaderboard(query: { filter: LeaderboardFilter; cursor?: string | null }): Promise<Leaderboard>;
-  getMyLeaderboardCard(): Promise<LeaderboardMe>;
-}
-
 /**
  * 시나리오의 `state`는 화면의 주 데이터 요청에만 적용한다(`primary: true`).
  * loading은 끝나지 않는 요청, error는 500, expired는 회원 API의 401이다.
  */
 export function createMockClient(scenario: Scenario, options: MockClientOptions = {}): ApiClient {
   const delayMs = options.delayMs ?? 400;
-  const isMember = scenario.auth !== "guest";
+  // 이 탭에서 로그인·로그아웃하면 바뀐다.
+  let auth = scenario.auth;
+  let expired = scenario.state === "expired";
+  const isMember = () => auth !== "guest";
 
   function respond<T>(
     produce: () => T,
@@ -97,8 +68,8 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
     return new Promise<T>((resolve, reject) => {
       setTimeout(() => {
         try {
-          if (member && !isMember) throw unauthorized();
-          if (member && scenario.state === "expired") throw unauthorized();
+          if (member && !isMember()) throw unauthorized();
+          if (member && expired) throw unauthorized();
           if (primary && scenario.state === "error") throw internalError();
           resolve(produce());
         } catch (error) {
@@ -114,8 +85,8 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
     getMe: () =>
       respond(
         () => {
-          if (!isMember) throw unauthorized();
-          return scenario.auth === "new_member"
+          if (!isMember()) throw unauthorized();
+          return auth === "new_member"
             ? example("getMe", "200", "without_nickname")
             : example("getMe", "200", "with_nickname");
         },
@@ -126,9 +97,18 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
         if (scenario.variant === "login_failed") {
           throw apiError(401, example("loginWithGoogle", "401", "invalid_credentials"));
         }
-        return scenario.variant === "returning_user"
-          ? example("loginWithGoogle", "200", "returning_user")
-          : example("loginWithGoogle", "200", "first_login");
+        const login =
+          scenario.variant === "returning_user"
+            ? example("loginWithGoogle", "200", "returning_user")
+            : example("loginWithGoogle", "200", "first_login");
+        auth = login.user.nickname === null ? "new_member" : "member";
+        expired = false;
+        return login;
+      }),
+
+    logout: () =>
+      respond(() => {
+        auth = "guest";
       }),
 
     setNickname: () =>
@@ -137,6 +117,7 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
           if (scenario.variant === "nickname_taken") {
             throw apiError(409, example("setNickname", "409", "nickname_taken"));
           }
+          auth = "member";
           return example("setNickname", "200", "saved");
         },
         { member: true },
@@ -144,7 +125,7 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
 
     getGuestSummary: () =>
       respond(() =>
-        isMember || empty
+        isMember() || empty
           ? example("getGuestSummary", "200", "no_cookie")
           : example("getGuestSummary", "200", "has_matches"),
       ),
@@ -167,10 +148,10 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
     submitMatchResult: () =>
       respond(
         () => {
-          const fallback = isMember ? "member_win" : "guest_completed";
+          const fallback = isMember() ? "member_win" : "guest_completed";
           return pickExample("submitMatchResult", "200", scenario.variant, fallback);
         },
-        { primary: true, member: isMember },
+        { primary: true, member: isMember() },
       ),
 
     getMyStats: () =>
@@ -214,11 +195,11 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
               ? example("getLeaderboard", "200", "filter_user")
               : filter === "ai"
                 ? example("getLeaderboard", "200", "filter_ai")
-                : isMember
+                : isMember()
                   ? example("getLeaderboard", "200", "all")
                   : example("getLeaderboard", "200", "guest_view");
           // 서버는 세션이 없으면 모든 행을 is_me: false로 준다(openapi.yaml getLeaderboard).
-          if (!isMember) for (const row of board.items) row.is_me = false;
+          if (!isMember()) for (const row of board.items) row.is_me = false;
           return board;
         },
         { primary: true },
@@ -227,7 +208,7 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
     getMyLeaderboardCard: () =>
       respond(
         () => {
-          if (scenario.auth === "new_member") return example("getMyLeaderboardCard", "200", "unranked");
+          if (auth === "new_member") return example("getMyLeaderboardCard", "200", "unranked");
           return pickExample("getMyLeaderboardCard", "200", scenario.variant, "ranked_below_ai");
         },
         { member: true },
