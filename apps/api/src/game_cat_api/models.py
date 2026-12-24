@@ -3,6 +3,7 @@
 back-model.md 표에 없는 칸(내부용):
 - `matches.request_sha256`, `matches.result_response`: 결과 저장 멱등(같은 본문이면 처음 응답 그대로).
 - `matches.is_best_survival`: 처음 응답의 최고 기록 여부.
+- `matches.migrated_from_guest`: 게스트에서 옮긴 경기 표시.
 - `rate_limits`: 호출 제한 계수(DB 한 문장으로 확인·증가, 8절).
 """
 
@@ -22,6 +23,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -144,6 +146,10 @@ class Match(Base):
     )
     guest_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("guests.guest_id", ondelete="SET NULL")
+    )
+    # 옮길 때 게스트 행을 지워 guest_id가 비므로 표시를 따로 남긴다.
+    migrated_from_guest: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     seed: Mapped[int] = mapped_column(BigInteger, nullable=False)

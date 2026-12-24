@@ -335,7 +335,7 @@ export interface paths {
         };
         /**
          * 내 경기 리플레이 (V-01)
-         * @description 본인 경기만. 남의 경기, 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이(1년 보관 만료)는 모두 `404`
+         * @description 본인 경기만. 남의 경기, 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이(60일 보관 만료)는 모두 `404`
          *     (V-01 "볼 수 없는 리플레이예요"). 버킷 주소는 주지 않고 API가 내용을 직접 준다.
          */
         get: operations["getMyMatchReplay"];
@@ -715,7 +715,7 @@ export interface components {
             elo_delta: number | null;
             /** @description 게스트 때 둔 경기를 옮긴 것이면 `true` */
             migrated_from_guest: boolean;
-            /** @description 리플레이가 없거나 지워졌으면(1년 보관 만료) `false` */
+            /** @description 리플레이가 없거나 지워졌으면(60일 보관 만료) `false` */
             replay_available: boolean;
         };
         MyMatchList: {
