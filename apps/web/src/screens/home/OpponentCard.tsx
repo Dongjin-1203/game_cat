@@ -25,10 +25,10 @@ export function OpponentCard({ opponent, selected, onPick }: { opponent: Opponen
         )}
       >
         <span className="contents max-md:hidden">
-          <AiCatArt difficulty={opponent.difficulty} name="" size={132} />
+          <AiCatArt opponent={opponent} name="" size={132} />
         </span>
         <span className="hidden max-md:contents">
-          <AiCatArt difficulty={opponent.difficulty} name="" size={78} />
+          <AiCatArt opponent={opponent} name="" size={78} />
         </span>
       </span>
       <span className="flex min-w-0 flex-col gap-1.5 px-4 py-3.5 max-md:flex-1 max-md:gap-1 max-md:p-0">

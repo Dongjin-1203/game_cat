@@ -3,14 +3,13 @@
 // 공통 레이아웃: 화면 폭 전체의 상단 간판(로고, 홈·전적·리더보드 탭, 로그인)과 본문. 좁은 화면은 로고와 탭 아이콘 + 작은 글자다.
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
-import { type ReactNode, useCallback } from "react";
+import type { ReactNode } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { PlayerCatArt } from "@/components/common/CatArt";
 import { Button } from "@/components/ui/button";
-import { useApiQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
 
 import { PawIcon, TrophyIcon, VolleyballIcon } from "./SignIcons";
@@ -29,18 +28,23 @@ function isActive(pathname: string, href: string) {
 
 /** 간판 오른쪽 끝: 게스트는 "로그인", 회원은 내 고양이 얼굴과 닉네임(누르면 로그아웃 메뉴). */
 function SignAccount() {
-  const { client, isMember, openLogin, updateQuery } = useApp();
-  const loadMe = useCallback(() => client.getMe(), [client]);
-  const me = useApiQuery(loadMe, isMember);
+  const { href, session, status, user } = useApp();
+  const router = useRouter();
 
-  if (!isMember) {
+  // 확인하기 전에 "로그인"을 보이면 회원에게 단추가 잠깐 나왔다 사라진다. 자리만 잡아 둔다.
+  if (status === "checking") return <span className="h-11 w-24 max-md:w-17" role="status" aria-label="로그인 상태 확인 중" />;
+  if (!user) {
     return (
-      <Button variant="outline" onClick={() => openLogin()} className="h-11 px-6 max-md:px-3">
+      <Button variant="outline" onClick={session.openLogin} className="h-11 px-6 max-md:px-3">
         로그인
       </Button>
     );
   }
-  const nickname = me.state.status !== "success" ? "" : (me.state.data.nickname ?? "닉네임 정하기 전");
+  const nickname = user.nickname ?? "닉네임 정하기 전";
+  const logout = () => {
+    session.logout();
+    router.push(href("/"));
+  };
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
@@ -64,7 +68,7 @@ function SignAccount() {
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={8} className="z-40 min-w-36 rounded-lg border-2 bg-popover p-1 shadow-sm">
           <DropdownMenu.Item
-            onSelect={() => updateQuery({ as: null, state: null, dialog: null })}
+            onSelect={logout}
             className="flex h-11 cursor-pointer items-center rounded-md px-3 text-label-1 outline-none data-highlighted:bg-muted data-highlighted:outline-2 data-highlighted:outline-ring"
           >
             로그아웃

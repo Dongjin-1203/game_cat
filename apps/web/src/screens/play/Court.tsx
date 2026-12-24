@@ -1,19 +1,52 @@
-// 게임 화면 자리 표시. 코트·네트·고양이·공은 게임 코어(#29)가 붙으면 Canvas로 그린다.
-// 그때 그림은 코어 히트박스(몸통 원 하나)에 맞춘다. 지금은 자리 표시 도형만 둔다.
-import { cn } from "@/lib/utils";
+"use client";
 
-const catClass =
-  "absolute bottom-[28%] grid h-26 w-21 place-items-center rounded-t-lg border-2 border-dashed bg-card text-caption-1";
+// 게임 코트(G-01, V-01 공통). 게임 코어 상태를 Canvas에 그린다.
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef } from "react";
 
-export function CourtPlaceholder({ note }: { note: string }) {
+import { type GameState, init } from "@game-cat/volley-core";
+
+import { CourtRenderer } from "@/game/renderer";
+import type { Difficulty } from "@/lib/api/types";
+
+export interface CourtHandle {
+  draw(state: GameState): void;
+}
+
+export function Court({ ref, difficulty, children }: { ref: Ref<CourtHandle>; difficulty: Difficulty; children?: ReactNode }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const renderer = useRef<CourtRenderer | null>(null);
+  // 경기 전에는 첫 서브 자리를 보인다.
+  const latest = useRef<GameState>(init(0));
+
+  useImperativeHandle(ref, () => ({
+    draw(state) {
+      latest.current = state;
+      if (canvasRef.current) renderer.current?.draw(canvasRef.current, state);
+    },
+  }), []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const redraw = () => renderer.current?.draw(canvas, latest.current);
+    renderer.current = new CourtRenderer(difficulty, redraw);
+    const observer = new ResizeObserver(() => {
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(canvas.clientWidth * ratio);
+      canvas.height = Math.round(canvas.clientHeight * ratio);
+      redraw();
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      renderer.current = null;
+    };
+  }, [difficulty]);
+
   return (
-    <div className="relative min-h-105 flex-1 overflow-hidden" role="img" aria-label="게임 코트 자리 표시">
-      <span className="absolute top-3 left-6 text-caption-1 text-muted-foreground">{note}</span>
-      <span className="absolute top-[22%] left-[44%] size-9 rounded-full border-2 bg-accent" />
-      <span className="absolute bottom-[28%] left-1/2 h-[30%] w-2 -translate-x-1/2 rounded-xs bg-foreground" />
-      <span className={cn(catClass, "left-[22%]")}>나 고양이</span>
-      <span className={cn(catClass, "right-[22%]")}>AI 고양이</span>
-      <span className="absolute inset-x-0 bottom-0 h-[28%] border-t-2 bg-court-floor" />
+    <div className="relative min-h-105 flex-1 overflow-hidden">
+      <canvas ref={canvasRef} role="img" aria-label="게임 코트" className="absolute inset-0 size-full" />
+      {children}
     </div>
   );
 }

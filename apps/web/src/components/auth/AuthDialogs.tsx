@@ -1,8 +1,8 @@
 "use client";
 
-// L-01 구글 로그인 창과 L-02 닉네임 창. 어느 화면에서든 열린다(주소 쿼리 dialog=login|nickname).
-import { usePathname, useSearchParams } from "next/navigation";
-import { type FormEvent, useCallback, useState } from "react";
+// L-01 구글 로그인 창과 L-02 닉네임 창. 어느 화면에서든 열린다(여는 조건은 lib/session.ts의 login·user).
+import { usePathname } from "next/navigation";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
@@ -10,50 +10,92 @@ import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { LoginPrivacyNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { TextField } from "@/components/common/TextField";
 import { Button } from "@/components/ui/button";
+import { failureMessage } from "@/lib/api/failure";
+import { MOCK_MODE } from "@/lib/api/mode";
+import { isApiError } from "@/lib/api/types";
+import { type GoogleSignIn, prepareGoogleSignIn } from "@/lib/google-identity";
 import { useApiQuery } from "@/lib/use-api-query";
 
 import { nicknameErrorMessage, normalizeNickname, validateNickname } from "./nickname";
 
 export const LOGIN_EXPIRED_MESSAGE = "로그인이 만료됐어요. 다시 로그인해 주세요";
 export const LOGIN_FAILED_MESSAGE = "로그인하지 못했어요. 다시 시도해 주세요";
+export const MIGRATION_EXPIRED_MESSAGE = "게스트 기록을 옮기지 못했어요. 다음에 로그인할 때 다시 옮길게요";
+
+/** 구글이 만든 단추를 두는 자리. 보이지 않고 초점도 받지 않는다. 우리 단추가 대신 누른다. */
+function GoogleButtonHost({ onReady, onToken }: { onReady: (google: GoogleSignIn) => void; onToken: (idToken: string | null) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (host.current) onReady(prepareGoogleSignIn(host.current, onToken));
+  }, [onReady, onToken]);
+  return <div ref={host} inert aria-hidden="true" className="pointer-events-none absolute size-px overflow-hidden opacity-0" />;
+}
 
 function LoginDialog() {
-  const { client, href, scenario, updateQuery } = useApp();
-  const searchParams = useSearchParams();
-  const open = scenario.dialog === "login";
-  const expired = searchParams.get("reason") === "expired";
+  const { client, href, session, login: dialog } = useApp();
+  const open = dialog !== null;
   const loadGuest = useCallback(() => client.getGuestSummary(), [client]);
   const guest = useApiQuery(loadGuest, open);
   const guestCount = guest.state.status === "success" ? guest.state.data.match_count : 0;
+  const google = useRef<GoogleSignIn | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [migrationExpired, setMigrationExpired] = useState(false);
 
   const close = () => {
-    setFailed(false);
-    updateQuery({ dialog: null, reason: null });
+    setError(null);
+    setMigrationExpired(false);
+    session.closeLogin();
   };
 
-  const login = async () => {
-    setBusy(true);
-    setFailed(false);
-    try {
-      const { user } = await client.loginWithGoogle();
-      if (guestCount > 0) {
-        // 로그인 성공 직후에만 게스트 기록을 옮긴다. 실패해도 로그인은 유지하고 다음 로그인 때 다시 한다.
-        await client.claimGuestMatches().catch(() => undefined);
+  const login = useCallback(
+    async (idToken: string | null) => {
+      setBusy(true);
+      setError(null);
+      try {
+        if (idToken === null) throw new Error("no credential");
+        const outcome = await session.login(idToken);
+        setMigrationExpired(outcome.migrationExpired);
+      } catch (cause) {
+        setError(failureMessage(cause, LOGIN_FAILED_MESSAGE));
+      } finally {
+        setBusy(false);
       }
-      updateQuery({
-        as: user.nickname === null ? "new_member" : "member",
-        dialog: user.nickname === null ? "nickname" : null,
-        reason: null,
-        state: scenario.state === "expired" ? null : scenario.state,
-      });
+    },
+    [session],
+  );
+  const setGoogle = useCallback((ready: GoogleSignIn) => {
+    google.current = ready;
+  }, []);
+
+  const start = async () => {
+    if (MOCK_MODE) return login("mock");
+    setError(null);
+    try {
+      // 구글 창을 그냥 닫으면 구글이 알려 주지 않는다. 그래서 토큰을 받은 뒤에만 단추를 처리 중으로 바꾼다.
+      if (!google.current) throw new Error("google sign-in is not ready");
+      await google.current.open();
     } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
+      setError(LOGIN_FAILED_MESSAGE);
     }
   };
+
+  if (migrationExpired) {
+    return (
+      <Modal
+        open={open}
+        onClose={close}
+        hideClose
+        title="로그인"
+        description={MIGRATION_EXPIRED_MESSAGE}
+        footer={
+          <Button data-autofocus size="lg" onClick={close} className="w-full">
+            확인
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
     <Modal
@@ -64,7 +106,7 @@ function LoginDialog() {
       description="로그인하면 전적과 리플레이가 저장되고 리더보드에 오릅니다"
       footer={
         <div className="flex w-full flex-col gap-2">
-          <Button data-autofocus size="lg" onClick={login} loading={busy} className="w-full">
+          <Button data-autofocus size="lg" onClick={start} loading={busy} className="w-full">
             구글로 계속하기
           </Button>
           <Button variant="outline" onClick={close} className="w-full">
@@ -74,14 +116,14 @@ function LoginDialog() {
       }
     >
       <div className="flex flex-col gap-3">
-        {expired && (
+        {dialog?.expired && (
           <p className="m-0 rounded-md bg-muted px-3 py-2 text-label-1 text-destructive" role="alert">
             {LOGIN_EXPIRED_MESSAGE}
           </p>
         )}
-        {failed && (
+        {error && (
           <p className="m-0 rounded-md bg-muted px-3 py-2 text-label-1 text-destructive" role="alert">
-            {LOGIN_FAILED_MESSAGE}
+            {error}
           </p>
         )}
         {guestCount > 0 && (
@@ -93,18 +135,18 @@ function LoginDialog() {
         <p className="m-0 text-caption-1 text-muted-foreground">
           <LoginPrivacyNotice href={href(PRIVACY_PATH)} />
         </p>
+        {!MOCK_MODE && <GoogleButtonHost onReady={setGoogle} onToken={login} />}
       </div>
     </Modal>
   );
 }
 
 export function NicknameDialog() {
-  const { client, scenario, updateQuery } = useApp();
+  const { client, session, user, login } = useApp();
   const pathname = usePathname();
   // 닉네임 전 회원은 창을 닫거나 새로 고쳐도 다음 접속 때 L-02를 다시 연다.
   // 처리방침(P-01)에서는 저절로 열지 않는다. 닫을 수 없는 창이라 본문을 읽을 수 없게 된다.
-  const autoOpen = scenario.auth === "new_member" && scenario.dialog !== "login" && pathname !== PRIVACY_PATH;
-  const open = scenario.dialog === "nickname" || autoOpen;
+  const open = user !== null && user.nickname === null && login === null && pathname !== PRIVACY_PATH;
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,10 +161,13 @@ export function NicknameDialog() {
     setBusy(true);
     setError(null);
     try {
-      await client.setNickname(normalizeNickname(value));
-      updateQuery({ as: "member", dialog: null, variant: null });
+      session.setUser(await client.setNickname(normalizeNickname(value)));
     } catch (err) {
-      setError(nicknameErrorMessage(err) ?? "저장하지 못했어요. 다시 시도해 주세요");
+      // 다른 탭에서 이미 정했으면 그 닉네임을 다시 읽어 창을 닫는다.
+      if (isApiError(err, "NICKNAME_ALREADY_SET")) void session.check();
+      else if (!session.handleAuthError(err)) {
+        setError(nicknameErrorMessage(err) ?? failureMessage(err, "저장하지 못했어요. 다시 시도해 주세요"));
+      }
     } finally {
       setBusy(false);
     }

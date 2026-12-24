@@ -58,6 +58,20 @@ export function LoadError({ onRetry, message = "불러오지 못했어요" }: { 
   );
 }
 
+/** 목록 아래 "더 보기". 실패하면 받은 목록은 두고 이 자리에서 다시 시도한다. */
+export function MoreButton({ more }: { more: { hasMore: boolean; status: "idle" | "loading" | "error"; load: () => void } }) {
+  if (!more.hasMore) return null;
+  const failed = more.status === "error";
+  return (
+    <span className="flex items-center gap-2 text-label-1">
+      {failed && <span role="alert">불러오지 못했어요</span>}
+      <Button variant="outline" size="sm" onClick={more.load} loading={more.status === "loading"}>
+        {failed ? "다시 시도" : "더 보기"}
+      </Button>
+    </span>
+  );
+}
+
 export function Notice({ title, children, action }: { title: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className={noticeClass}>

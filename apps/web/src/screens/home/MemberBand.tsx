@@ -4,9 +4,9 @@
 import { useCallback } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
+import { useMemberQuery } from "@/components/app/use-member-query";
 import { LoadError, LoadingBlock, Skeleton } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { useApiQuery } from "@/lib/use-api-query";
 
 import { Panel } from "../layout";
 import { statItems } from "../StatCards";
@@ -14,38 +14,42 @@ import { statItems } from "../StatCards";
 const bandClass = "rounded-lg bg-foreground px-7 py-[18px] text-card max-md:p-5";
 
 function GuestBand() {
-  const { openLogin } = useApp();
+  const { session } = useApp();
   return (
     <div className={`${bandClass} flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch max-md:gap-3.5`}>
       <p className="m-0 text-[18px] leading-[26px] font-bold max-md:text-body-2">로그인하면 내 Elo와 전적이 저장돼요</p>
       {/* 어두운 바탕이라 이 단추만 포커스 링이 흰색이고 그림자가 없다 */}
-      <Button variant="outline" size="lg" onClick={() => openLogin()} className="px-7 text-body-2 font-medium shadow-none focus-visible:outline-card">
+      <Button variant="outline" size="lg" onClick={session.openLogin} className="px-7 text-body-2 font-medium shadow-none focus-visible:outline-card">
         구글로 로그인
       </Button>
     </div>
   );
 }
 
+function BandLoading() {
+  return (
+    <div className={bandClass}>
+      <LoadingBlock>
+        <Skeleton height={48} className="opacity-20" />
+      </LoadingBlock>
+    </div>
+  );
+}
+
+function BandError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Panel>
+      <LoadError onRetry={onRetry} />
+    </Panel>
+  );
+}
+
 function MemberScoreboard() {
   const { client } = useApp();
   const loadStats = useCallback(() => client.getMyStats(), [client]);
-  const { state, retry } = useApiQuery(loadStats);
-  if (state.status === "error") {
-    return (
-      <Panel>
-        <LoadError onRetry={retry} />
-      </Panel>
-    );
-  }
-  if (state.status === "loading") {
-    return (
-      <div className={bandClass}>
-        <LoadingBlock>
-          <Skeleton height={48} className="opacity-20" />
-        </LoadingBlock>
-      </div>
-    );
-  }
+  const { state, retry } = useMemberQuery(loadStats);
+  if (state.status === "error") return <BandError onRetry={retry} />;
+  if (state.status === "loading") return <BandLoading />;
   return (
     <dl className={`${bandClass} m-0 grid grid-cols-4 gap-4 text-center max-md:gap-2 max-md:px-3`}>
       {statItems(state.data).map((item) => (
@@ -59,10 +63,13 @@ function MemberScoreboard() {
 }
 
 export function MemberBand() {
-  const { isMember } = useApp();
+  const { session, status } = useApp();
   return (
     <section aria-label="내 기록" className="mx-auto w-full max-w-content px-10 pt-5 pb-8 max-lg:px-6 max-md:px-4 max-md:pb-6">
-      {isMember ? <MemberScoreboard /> : <GuestBand />}
+      {status === "checking" && <BandLoading />}
+      {status === "unknown" && <BandError onRetry={session.check} />}
+      {status === "guest" && <GuestBand />}
+      {status === "member" && <MemberScoreboard />}
     </section>
   );
 }
