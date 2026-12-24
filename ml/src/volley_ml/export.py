@@ -4,7 +4,7 @@
   (input "obs" [N,20] float32, output "scores" [N,9]), checked against PyTorch with onnxruntime.
 - `volley-export`: pulls an ONNX model from MLflow (a run artifact or a registry
   URI such as models:/volley-agent@champion), extracts its MLP weights into
-  apps/web/public/models/<id>.bin (verified against onnxruntime) and updates
+  apps/web/public/models/<id>-<sha8>.bin (verified against onnxruntime) and updates
   manifest.json, which the web app reads to list AI opponents. The browser runs
   the MLP synchronously in TS. In M4 this becomes an automated job writing to GCS.
 
@@ -21,13 +21,20 @@ cannot read and verify blocks the write. It replaces a champion only when the
 current one is exactly the incumbent a passed volley-calibrate --champion-match
 gate checked: its champion_identity() (weights and the knobs it plays with) is
 the one the match recorded. It writes a first champion only when asked to
-(--first-champion) and the folder has none. A set deploy writes into a staging
+(--first-champion) and the folder has none. A deploy writes into a staging
 folder it makes itself and checks the target again before moving files in.
 Model ids are single file names: lower-case letters, digits and single hyphens.
 
-A champion file (volley-champion.bin) without a champion entry, or model files
-without a manifest, is a damaged folder: nothing is written there, a first
-champion included. The decision and the writing for one folder run under its
+A weights file is named after its content (versioned_file(): the id and the
+start of the file's sha256), and no deploy moves, changes or deletes a .bin file
+that is already there: a match that started before a deploy is still played and
+checked with the file its deployment names. New files go in first and the
+manifest, which points to them, is replaced last. Old files are removed by hand,
+a day or more after the new set was registered in the API's database.
+
+A champion file (volley-champion.bin, volley-champion-<sha8>.bin) without a
+champion entry, or model files without a manifest, is a damaged folder: nothing
+is written there, a first champion included. The decision and the writing for one folder run under its
 deploy lock (web_lock(): a lock file created with O_EXCL next to the folder),
 shared by volley-export and volley-calibrate; a deploy that finds the lock
 taken is refused at once, without waiting. A lock file this process created is
@@ -41,7 +48,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import tempfile
 import time
 import uuid
@@ -65,6 +71,7 @@ CHAMPION_ID = "volley-champion"  # the id volley-calibrate gives it
 WEB_FILE_PREFIX = "/models/"  # manifest "file" values are URLs under apps/web/public
 # A model id is the stem of one file in the web folder: no separators, dots or upper case.
 MODEL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+CHAMPION_FILE = re.compile(rf"{CHAMPION_ID}(?:-[0-9a-f]{{8}})?\.bin", re.IGNORECASE)
 # Which character picture the web app shows for each difficulty (the API's
 # character_key). The only place that maps them.
 CHARACTER_KEYS = {"easy": "kitten", "normal": "trainee", "hard": "veteran", CHAMPION: "champion"}
@@ -158,6 +165,11 @@ def check_model_id(model_id: str) -> str:
     return model_id
 
 
+def versioned_file(model_id: str, layers: list[tuple[np.ndarray, np.ndarray]]) -> str:
+    """The .bin name of these weights: other weights never get the same name."""
+    return f"{model_id}-{layers_sha256(layers)[:8]}.bin"
+
+
 def character_key(difficulty: str) -> str:
     """The manifest's character_key for `difficulty` (CHARACTER_KEYS), else ValueError."""
     if not isinstance(difficulty, str) or difficulty not in CHARACTER_KEYS:
@@ -190,6 +202,11 @@ class WebModel:
     @property
     def is_champion(self) -> bool:
         return self.entry["difficulty"] == CHAMPION or self.model_id == CHAMPION_ID
+
+    @property
+    def file_name(self) -> str:
+        """The .bin file its entry names (versioned_file())."""
+        return web_file(self.entry, Path()).name
 
 
 def prepare_web_model(
@@ -253,7 +270,7 @@ def prepare_web_model(
         "character_key": character,
         "difficulty": difficulty,
         "algo": algo,
-        "file": f"{WEB_FILE_PREFIX}{model_id}.bin",
+        "file": WEB_FILE_PREFIX + versioned_file(model_id, layers),
         # [in, out] per layer; ReLU between layers, none after the last
         "layers": [[int(w.shape[1]), int(w.shape[0])] for w, _ in layers],
         "elo": None if elo is None else round(elo),
@@ -328,7 +345,7 @@ def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumb
     if current is not None:
         current_file = web_file(current[1], web_dir)
         hits = [m.model_id for m in models
-                if _same_file(web_dir / f"{m.model_id}.bin", current_file)
+                if _same_file(web_dir / m.file_name, current_file)
                 or m.model_id.casefold() == current[1]["id"].casefold()]
     if champion in ("replace", "keep"):
         if current is None:
@@ -491,11 +508,12 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
       and exactly one model replaces it;
     - "keep" (with `replace_set`): that same champion is carried over unchanged.
 
-    Without `replace_set` each model's file and entry are written in place
-    (upsert). With it the models (plus a kept champion) replace the folder's
-    whole set, all or nothing: they are written into a staging folder made here,
-    next to `web_dir`, the decision is made again on `web_dir` just before the
-    files move, and a failed move puts the old set back (_swap_in).
+    Without `replace_set` each model's entry is added, or replaces the one with
+    its id. With it the models (plus a kept champion) are the folder's whole set.
+    Either way it is all or nothing: the files are written into a staging folder
+    made here, next to `web_dir`, the decision is made again on `web_dir` just
+    before they move in, and a failed move leaves the old set as it was
+    (_move_in). The .bin files already in the folder are never touched.
 
     The decision and the writing run under `web_dir`'s deploy lock: `lock` when
     the caller holds it already (volley-calibrate, which decides once more
@@ -508,40 +526,24 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
     _require_lock(web_dir, lock)
     current = _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
 
-    if not replace_set:
-        manifest = read_manifest(web_dir)
-        web_dir.mkdir(parents=True, exist_ok=True)
-        targets = []
-        for m in models:
-            target = web_dir / f"{m.model_id}.bin"
-            _write_bin(target, m.layers)
-            targets.append(target)
-            manifest["models"] = [e for e in manifest["models"]
-                                  if e["id"].casefold() != m.model_id.casefold()] + [m.entry]
-        _write_manifest(web_dir, manifest)
-        return targets
+    entries = [m.entry for m in models]
+    if champion == "keep":
+        entries.append(current[1])  # its file stays where it is
+    elif not replace_set:
+        ids = {m.model_id.casefold() for m in models}
+        entries = [e for e in read_manifest(web_dir)["models"] if e["id"].casefold() not in ids] + entries
 
     web_dir.parent.mkdir(parents=True, exist_ok=True)
     # Next to web_dir, so the files are moved within one file system.
     with tempfile.TemporaryDirectory(dir=web_dir.parent, prefix=f".{web_dir.name}-staging-") as tmp:
         staging = Path(tmp)
         for m in models:
-            _write_bin(staging / f"{m.model_id}.bin", m.layers)
-        entries = [m.entry for m in models]
-        if champion == "keep":
-            kept_layers, kept_entry = current
-            kept_file = web_file(kept_entry, web_dir)
-            if any(f.name.casefold() == kept_file.name.casefold() for f in staging.iterdir()):
-                raise ChampionGuardError(f"the kept champion's file {kept_file.name} clashes with a new model")
-            shutil.copy2(kept_file, staging / kept_file.name)
-            entries.append(kept_entry)
+            _write_bin(staging / m.file_name, m.layers)
         _write_manifest(staging, {"models": entries})
-        if champion == "keep" and champion_identity(*read_champion(staging)) != incumbent_id:
-            raise ChampionGuardError("the champion carried over is not the checked one")
         # Decided again on the target right before the move: it may have changed meanwhile.
         _judge_champion(web_dir, models, champion, incumbent_id, replace_set)
-        _swap_in(staging, web_dir)
-    return [web_dir / f"{m.model_id}.bin" for m in models]
+        _move_in(staging, web_dir)
+    return [web_dir / m.file_name for m in models]
 
 
 def set_web_texts(web_dir: Path, texts: dict[str, tuple[str, str]], *, lock: WebLock | None = None) -> list[str]:
@@ -594,36 +596,35 @@ def set_web_texts(web_dir: Path, texts: dict[str, tuple[str, str]], *, lock: Web
     return changed
 
 
-def _swap_in(staging: Path, web_dir: Path) -> None:
-    """Moves the old set (*.bin, manifest.json) to a backup folder, then the new
-    set in. If a move fails (on Windows, e.g. a file another process holds open)
-    the new files are taken out and the old set is moved back; if that fails
-    too, the error names the backup folder to restore by hand."""
+def _move_in(staging: Path, web_dir: Path) -> None:
+    """Moves the new .bin files of `staging` into `web_dir`, then replaces
+    manifest.json in one step, so the manifest never names a missing file. The
+    .bin files already there are not touched: one with the same name and content
+    is used as it is, one with other content refuses the deploy. If a move fails
+    (on Windows, e.g. a manifest another process holds open) the files added
+    here are taken out again; one that cannot be is named in the error."""
+    new = []
+    for f in sorted(staging.glob("*.bin")):
+        old = web_dir / f.name
+        if not old.exists():
+            new.append(f)
+        elif old.read_bytes() != f.read_bytes():
+            raise ValueError(f"{old} exists with other weights: a deploy never changes a file that is there")
     web_dir.mkdir(exist_ok=True)
-    old = [f for f in [*web_dir.glob("*.bin"), web_dir / "manifest.json"] if f.exists()]
-    backup = Path(tempfile.mkdtemp(dir=web_dir.parent, prefix=f".{web_dir.name}-backup-"))
-    moved_old, moved_new = [], []
+    added = []
     try:
-        for f in old:
-            os.replace(f, backup / f.name)
-            moved_old.append(f.name)
-        for f in sorted(staging.iterdir()):
+        for f in new:
             os.replace(f, web_dir / f.name)
-            moved_new.append(f.name)
+            added.append(web_dir / f.name)
+        os.replace(staging / "manifest.json", web_dir / "manifest.json")
     except OSError as e:
-        try:
-            for name in moved_new:
-                (web_dir / name).unlink()
-            for name in moved_old:
-                os.replace(backup / name, web_dir / name)
-        except OSError as restore_error:
-            raise RuntimeError(
-                f"replacing the web models in {web_dir} failed ({e}) and so did putting the old set back "
-                f"({restore_error}); the old files are in {backup}: move them back into {web_dir} by hand"
-            ) from e
-        shutil.rmtree(backup, ignore_errors=True)
+        for path in added:
+            try:
+                path.unlink()
+            except OSError as unlink_error:
+                e.add_note(f"the old set is still in place, but the new file {path} could not be removed "
+                           f"({unlink_error}): delete it by hand")
         raise
-    shutil.rmtree(backup, ignore_errors=True)
 
 
 def read_manifest(web_dir: Path = WEB_MODELS_DIR) -> dict:
@@ -698,8 +699,8 @@ def read_champion(web_dir: Path = WEB_MODELS_DIR) -> tuple[list[tuple[np.ndarray
         champions = [m for m in manifest["models"] if m.get("difficulty") == CHAMPION or m["id"].casefold() == CHAMPION_ID]
         if not champions:
             files = [f.name for f in web_dir.iterdir() if f.is_file()] if web_dir.is_dir() else []
-            if any(name.casefold() == f"{CHAMPION_ID}.bin" for name in files):
-                raise ValueError(f"{CHAMPION_ID}.bin is there but the manifest lists no champion (damaged folder)")
+            if found := [name for name in files if CHAMPION_FILE.fullmatch(name)]:
+                raise ValueError(f"{found[0]} is there but the manifest lists no champion (damaged folder)")
             if not (web_dir / "manifest.json").exists() and any(n.casefold().endswith(".bin") for n in files):
                 raise ValueError("model files without a manifest (damaged folder)")
             return None

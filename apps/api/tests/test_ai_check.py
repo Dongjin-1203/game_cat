@@ -20,13 +20,21 @@ from game_cat_api.ai_check import (
     weights_path,
 )
 from game_cat_api.replay_check import ReplayMismatch
-from tests.ai_matches import MODELS_DIR, OPPONENT, SEED, flip_ai_input, manifest_entry, model_frames
+from tests.ai_matches import (
+    MODELS_DIR,
+    OPPONENT,
+    SEED,
+    flip_ai_input,
+    manifest_entry,
+    model_frames,
+    weights_file,
+)
 
 
 def registered_model(**overrides) -> dict:
     """등록 뒤 ai_models.model의 모양. game_id와 id는 들어 있지 않다."""
     entry = manifest_entry()
-    weights = (MODELS_DIR / f"{OPPONENT}.bin").read_bytes()
+    weights = weights_file().read_bytes()
     model = {k: v for k, v in entry.items() if k not in ("game_id", "id", "file")}
     model.update(url=entry["file"], **{WEIGHTS_SHA256_KEY: hashlib.sha256(weights).hexdigest()})
     return {**model, **overrides}
@@ -101,9 +109,9 @@ def test_unusable_model_is_unavailable_not_a_pass(checker, model):
 
 
 def test_weights_changed_on_disk_are_rejected(tmp_path):
-    weights = bytearray((MODELS_DIR / f"{OPPONENT}.bin").read_bytes())
+    weights = bytearray(weights_file().read_bytes())
     weights[0] ^= 1
-    (tmp_path / f"{OPPONENT}.bin").write_bytes(weights)
+    (tmp_path / weights_file().name).write_bytes(weights)
     value = ProcessAiChecker(tmp_path)
     try:
         with pytest.raises(CheckUnavailable, match="sha256"):

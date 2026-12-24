@@ -42,7 +42,7 @@ from volley_ml.calibrate import (
 )
 from volley_ml.compare import START_JITTER, CAPPED, Player, head_to_head, load_model_spec, play_game, vary_serve
 from volley_ml.evaluate import RETRY_SEED_STEP, MatchResult
-from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, read_web_model
+from volley_ml.export import deploy_to_web, export_onnx, onnx_to_mlp, read_web_model, web_file
 
 TIERS = ("easy", "normal", "hard", "champion")
 
@@ -509,6 +509,11 @@ def web_with_champion(tmp_path):
     return web
 
 
+def bin_of(web, model_id="volley-champion"):
+    """The .bin file the manifest names for `model_id`."""
+    return web_file(read_web_model(model_id, web)[1], web)
+
+
 def snapshot(web):
     return {f.name: f.read_bytes() for f in sorted(web.iterdir())}
 
@@ -551,14 +556,16 @@ def test_deploy_keeps_the_current_champion_without_a_match(mlflow_tmp, monkeypat
 
     web = web_with_champion(tmp_path)
     before = snapshot(web)
-    old_entry = read_web_model("volley-champion", web)[1]
+    old_entry, old_easy = read_web_model("volley-champion", web)[1], bin_of(web, "volley-easy")
     uri = log_onnx_run(mlflow_tmp, "dqn")
     fake_gate(monkeypatch, web, 1800.0)
     cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
     after = snapshot(web)
-    assert after["volley-champion.bin"] == before["volley-champion.bin"]
     assert read_web_model("volley-champion", web)[1] == old_entry
-    assert after["volley-easy.bin"] != before["volley-easy.bin"]
+    assert bin_of(web, "volley-easy") != old_easy
+    # The old files, the champion's included, are all still there.
+    assert {n: after[n] for n in before if n != "manifest.json"} == {
+        n: b for n, b in before.items() if n != "manifest.json"}
     client = mlflow.MlflowClient()
     assert client.get_model_version_by_alias(REGISTERED_MODEL, "easy")
     with pytest.raises(mlflow.exceptions.MlflowException):
@@ -634,6 +641,13 @@ def candidate_onnx(tmp_path, seed=7):
     return export_onnx(net, tmp_path / f"cand-{seed}.onnx")
 
 
+def candidate_file(tmp_path, model_id):
+    """The file name candidate_onnx() gets when it is written as `model_id`."""
+    from volley_ml.export import prepare_web_model
+
+    return prepare_web_model(candidate_onnx(tmp_path), model_id, "c", "hard", 1.0, "t", algo="dqn").file_name
+
+
 def export_cli(path, web, *extra):
     from volley_ml import export
 
@@ -688,11 +702,11 @@ def test_export_cannot_write_over_a_champion_under_another_id_or_file(mlflow_tmp
 
 
 def test_a_write_onto_the_champions_file_is_a_champion_write_whatever_the_id(tmp_path):
-    """Only the file says it: the champion keeps its id, its file has another name."""
+    """Only the file says it: the champion keeps its id, its file has the name the write would take."""
     from volley_ml.export import ChampionGuardError
 
     web = web_with_champion(tmp_path)
-    edit_champion(web, file="cached.bin")
+    edit_champion(web, file=candidate_file(tmp_path, "cached"))
     before = snapshot(web)
     with pytest.raises(ChampionGuardError):
         deploy_to_web(candidate_onnx(tmp_path), "cached", "c", "hard", 1.0, "t", web, algo="dqn")
@@ -716,15 +730,16 @@ def test_a_champion_file_in_another_case_is_the_same_file_where_the_disk_says_so
     from volley_ml.export import ChampionGuardError
 
     web = web_with_champion(tmp_path)
-    edit_champion(web, file="Cached-Champion.bin")
+    name = candidate_file(tmp_path, "cached-champion")
+    edit_champion(web, file=name.title())
     before = snapshot(web)
-    if (web / "cached-champion.bin").exists():  # a case-insensitive file system (Windows, macOS)
+    if (web / name).exists():  # a case-insensitive file system (Windows, macOS)
         with pytest.raises(ChampionGuardError):
             deploy_to_web(candidate_onnx(tmp_path), "cached-champion", "c", "hard", 1.0, "t", web, algo="dqn")
         assert snapshot(web) == before
     else:  # two different files: an ordinary write
         deploy_to_web(candidate_onnx(tmp_path), "cached-champion", "c", "hard", 1.0, "t", web, algo="dqn")
-        assert snapshot(web)["Cached-Champion.bin"] == before["Cached-Champion.bin"]
+        assert snapshot(web)[name.title()] == before[name.title()]
 
 
 @pytest.mark.parametrize("model_id", ["./volley-champion", "VOLLEY-CHAMPION", "../outside", "a/b", "a\\b",
@@ -743,9 +758,12 @@ def test_model_ids_are_plain_lower_case_file_names(tmp_path, model_id):
 
 def test_export_writes_other_tiers_and_a_first_champion_only_when_asked(mlflow_tmp, tmp_path):
     web = web_with_champion(tmp_path)
-    champion = snapshot(web)["volley-champion.bin"]
+    before = snapshot(web)
     export_cli(candidate_onnx(tmp_path), web, "--id", "volley-easy", "--difficulty", "easy")
-    assert snapshot(web)["volley-champion.bin"] == champion
+    after = snapshot(web)
+    assert len(after) == len(before) + 1  # the new easy file; the old one stays
+    assert {n: after[n] for n in before if n != "manifest.json"} == {
+        n: b for n, b in before.items() if n != "manifest.json"}
     empty = tmp_path / "empty"
     with pytest.raises(SystemExit):
         export_cli(candidate_onnx(tmp_path), empty, "--id", "volley-champion", "--difficulty", "champion")
@@ -789,7 +807,7 @@ def test_publish_refuses_when_the_champion_changed_after_the_gate(tmp_path):
 
     web = web_with_champion(tmp_path)
     checked = champion_identity(*read_web_model("volley-champion", web))
-    (web / "volley-champion.bin").write_bytes((web / "volley-easy.bin").read_bytes())
+    bin_of(web).write_bytes(bin_of(web, "volley-easy").read_bytes())
     changed = snapshot(web)
     champ = prepare_web_model(candidate_onnx(tmp_path), "volley-champion", "c", "champion", 1.0, "t", algo="dqn")
     with pytest.raises(ChampionGuardError):
@@ -805,7 +823,7 @@ def test_deploy_keeps_a_champion_whose_file_has_another_name(mlflow_tmp, monkeyp
     fake_gate(monkeypatch, web, 1800.0)
     cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web)])
     after = snapshot(web)
-    assert after["cached-champion.bin"] == kept and "volley-champion.bin" not in after
+    assert after["cached-champion.bin"] == kept and bin_of(web).name == "cached-champion.bin"
     assert read_web_model("volley-champion", web)[1] == entry
     assert load_model_spec("champion", "web:volley-champion", web_dir=web).layers is not None
 
@@ -815,12 +833,12 @@ def break_manifest(web):
 
 
 def truncate_champion(web):
-    path = web / "volley-champion.bin"
+    path = bin_of(web)
     path.write_bytes(path.read_bytes()[:-8])
 
 
 def lose_champion_file(web):
-    (web / "volley-champion.bin").unlink()
+    bin_of(web).unlink()
 
 
 def duplicate_champion(web):
@@ -890,7 +908,7 @@ def test_deploy_tiers_judges_the_target_folder(tmp_path):
         cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, first_champion=True)
     (tmp_path / "other").mkdir()
     other = web_with_champion(tmp_path / "other")
-    (other / "volley-champion.bin").write_bytes((other / "volley-easy.bin").read_bytes())  # another champion
+    bin_of(other).write_bytes(bin_of(other, "volley-easy").read_bytes())  # another champion
     wrong = champion_identity(*read_web_model("volley-champion", other))
     with pytest.raises(ChampionGuardError):
         cal.deploy_tiers(chosen, {"m": "x"}, onnx_files, web, incumbent_id=wrong)
@@ -913,12 +931,21 @@ def empty_manifest(web):
 
 
 def only_the_champion_file(web):
+    champion = bin_of(web)
     for f in web.iterdir():
-        if f.name != "volley-champion.bin":
+        if f != champion:
             f.unlink()
 
 
-@pytest.mark.parametrize("damage", [drop_manifest, empty_manifest, only_the_champion_file])
+def only_an_unversioned_champion_file(web):
+    champion = bin_of(web)
+    only_the_champion_file(web)
+    champion.rename(web / "volley-champion.bin")
+    (web / "manifest.json").write_text('{"models": []}', encoding="utf-8")
+
+
+@pytest.mark.parametrize("damage", [drop_manifest, empty_manifest, only_the_champion_file,
+                                    only_an_unversioned_champion_file])
 def test_a_champion_file_without_its_entry_stops_every_deploy(mlflow_tmp, monkeypatch, tmp_path, damage):
     from volley_ml.export import ChampionGuardError
 
@@ -950,16 +977,16 @@ def test_overlapping_deploys_to_one_folder_do_not_interleave(tmp_path, monkeypat
     web = tmp_path / "web"
     chosen = {tier: Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
     a_onnx = candidate_onnx(tmp_path, seed=1)
-    real_swap, seen = export._swap_in, []
+    real_move, seen = export._move_in, []
 
-    def swap_after_b(staging, web_dir):
+    def move_after_b(staging, web_dir):
         with pytest.raises(WebLockError) as e:
             deploy_to_web(candidate_onnx(tmp_path, seed=2), "volley-champion", "b", "champion", 1.0, "t", web,
                           algo="dqn", first_champion=True)
         seen.append(str(e.value))
-        return real_swap(staging, web_dir)
+        return real_move(staging, web_dir)
 
-    monkeypatch.setattr(export, "_swap_in", swap_after_b)
+    monkeypatch.setattr(export, "_move_in", move_after_b)
     cal.deploy_tiers(chosen, {"m": "x"}, {"m": a_onnx}, web, first_champion=True)
     assert len(seen) == 1 and "delete" in seen[0] and ".web.deploy.lock" in seen[0]
     a_layers = export.prepare_web_model(a_onnx, "volley-champion", "a", "champion", 1.0, "t", algo="dqn").layers
@@ -1004,14 +1031,13 @@ def test_a_champion_changed_during_the_match_check_registers_nothing(mlflow_tmp,
 
     def check_then_change(*args, **kwargs):
         r = real_check(*args, **kwargs)
-        (web / "volley-champion.bin").write_bytes((web / "volley-easy.bin").read_bytes())
+        bin_of(web).write_bytes(bin_of(web, "volley-easy").read_bytes())
         return r
 
     monkeypatch.setattr(cal, "check_champion_match", check_then_change)
     with pytest.raises(ChampionGuardError):
         cal.main(["--model", f"c={uri}", "--points", "2", "--deploy", "--web-dir", str(web), "--champion-match", match])
-    changed = snapshot(web)
-    assert changed["volley-champion.bin"] == changed["volley-easy.bin"]  # only the outside change
+    assert bin_of(web).read_bytes() == bin_of(web, "volley-easy").read_bytes()  # only the outside change
     assert no_versions()
 
 

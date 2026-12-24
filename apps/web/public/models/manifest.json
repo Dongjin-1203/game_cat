@@ -8,7 +8,7 @@
       "character_key": "kitten",
       "difficulty": "easy",
       "algo": "dqn",
-      "file": "/models/volley-easy.bin",
+      "file": "/models/volley-easy-1f670123.bin",
       "layers": [
         [
           20,
@@ -23,13 +23,13 @@
           9
         ]
       ],
-      "elo": 918,
+      "elo": 936,
       "rules_version": 3,
       "obs_size": 20,
       "num_actions": 9,
       "frame_skip": 4,
       "temperature": 0.0,
-      "reaction_delay": 8
+      "reaction_delay": 7
     },
     {
       "game_id": "volleyball",
@@ -39,7 +39,7 @@
       "character_key": "trainee",
       "difficulty": "normal",
       "algo": "dqn",
-      "file": "/models/volley-normal.bin",
+      "file": "/models/volley-normal-1f670123.bin",
       "layers": [
         [
           20,
@@ -54,7 +54,7 @@
           9
         ]
       ],
-      "elo": 1076,
+      "elo": 1093,
       "rules_version": 3,
       "obs_size": 20,
       "num_actions": 9,
@@ -70,7 +70,7 @@
       "character_key": "veteran",
       "difficulty": "hard",
       "algo": "dqn",
-      "file": "/models/volley-hard.bin",
+      "file": "/models/volley-hard-1f670123.bin",
       "layers": [
         [
           20,
@@ -85,7 +85,7 @@
           9
         ]
       ],
-      "elo": 1261,
+      "elo": 1255,
       "rules_version": 3,
       "obs_size": 20,
       "num_actions": 9,
@@ -101,7 +101,7 @@
       "character_key": "champion",
       "difficulty": "champion",
       "algo": "dqn",
-      "file": "/models/volley-champion.bin",
+      "file": "/models/volley-champion-06749515.bin",
       "layers": [
         [
           20,
@@ -116,7 +116,7 @@
           9
         ]
       ],
-      "elo": 2201,
+      "elo": 2119,
       "rules_version": 3,
       "obs_size": 20,
       "num_actions": 9,

@@ -32,11 +32,16 @@ def manifest_entry(opponent_id: str = OPPONENT) -> dict:
     return next(e for e in manifest()["models"] if e["id"] == opponent_id)
 
 
+def weights_file(opponent_id: str = OPPONENT) -> Path:
+    """manifest가 가리키는 가중치 파일. 이름은 가중치를 바꿀 때마다 달라진다."""
+    return MODELS_DIR / Path(manifest_entry(opponent_id)["file"]).name
+
+
 @cache
 def model_frames(seed: int = SEED, *, idle_ai: bool = False) -> bytes:
     """idle_ai면 AI가 가만히 있는(입력 0) 꾸민 경기다."""
     entry = manifest_entry()
-    agent = load_model(entry, (MODELS_DIR / f"{OPPONENT}.bin").read_bytes()).agent()
+    agent = load_model(entry, weights_file().read_bytes()).agent()
     state = init(seed)
     frames = bytearray()
     while not is_terminal(state) and len(frames) < MAX_REPLAY_FRAMES:

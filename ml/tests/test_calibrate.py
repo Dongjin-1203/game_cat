@@ -9,6 +9,7 @@ from volley_core import OBS_SIZE, init, step
 from volley_core import constants as C
 
 from volley_ml.calibrate import Trial, WebAgent, calibrate, choose_action, pick, play_vs_bot
+from volley_ml.export import champion_identity, read_champion, read_web_model, web_file
 
 
 def random_layers(seed=0, hidden=16):
@@ -141,8 +142,9 @@ def test_deploy_from_a_stage_uri_points_the_aliases_at_its_numeric_version(mlflo
     client = mlflow.MlflowClient()
     for tier in TIERS:
         assert client.get_model_version_by_alias(REGISTERED_MODEL, tier).version == version
-    assert sorted(f.name for f in web.iterdir()) == sorted(
-        [f"{cal.TIER_WEB[t][0]}.bin" for t in TIERS] + ["manifest.json"])
+    names = [web_file(read_web_model(cal.TIER_WEB[t][0], web)[1]).name for t in TIERS]
+    assert sorted(f.name for f in web.iterdir()) == sorted([*names, "manifest.json", "old.bin"])
+    assert (web / "old.bin").read_bytes() == b"old"
     assert not list(web.parent.glob(f".{web.name}-staging-*"))
 
 
@@ -234,9 +236,9 @@ def failing_replace(monkeypatch, fail_calls):
     return calls
 
 
-@pytest.mark.parametrize("fail_at", [1, 2, len(OLD_SET) + 1, len(OLD_SET) + 3])
-def test_a_failed_move_puts_the_old_set_back(tmp_path, monkeypatch, fail_at):
-    """Calls 1..3 move the old set to the backup, the next 5 move the new set in."""
+@pytest.mark.parametrize("fail_at", [1, 2, len(TIERS), len(TIERS) + 1])
+def test_a_failed_move_leaves_the_old_set(tmp_path, monkeypatch, fail_at):
+    """The first calls move the new .bin files in, the last one replaces the manifest."""
     from volley_ml import calibrate as cal
 
     web = old_set_dir(tmp_path)
@@ -247,18 +249,45 @@ def test_a_failed_move_puts_the_old_set_back(tmp_path, monkeypatch, fail_at):
     assert_old_set(web)
 
 
-def test_a_failed_restore_names_the_backup(tmp_path, monkeypatch):
+def test_a_deploy_only_adds_files_and_moves_the_manifest_last(tmp_path, monkeypatch):
+    """A running match still loads the old file: it is not even moved away for a moment."""
     from volley_ml import calibrate as cal
 
     web = old_set_dir(tmp_path)
     chosen, sources, onnx_files = tier_inputs(tmp_path)
-    # The 5th move (2nd new file) fails, then the first move back from the backup fails too.
-    failing_replace(monkeypatch, {len(OLD_SET) + 2, len(OLD_SET) + 3})
-    with pytest.raises(RuntimeError, match="by hand") as e:
+    calls = failing_replace(monkeypatch, set())
+    cal.deploy_tiers(chosen, sources, onnx_files, web, first_champion=True)
+    assert not [src for src, _ in calls if Path(src).parent == web]
+    assert [Path(dst).name for _, dst in calls].index("manifest.json") == len(calls) - 1 == len(TIERS)
+    after = {f.name: f.read_bytes() for f in web.iterdir()}
+    assert {n: after[n] for n in ("old.bin", "volley-easy.bin")} == {
+        n: OLD_SET[n] for n in ("old.bin", "volley-easy.bin")}
+    assert len(after) == len(OLD_SET) + len(TIERS)
+    # The same weights again: their files are already there and nothing is added.
+    again = read_champion(web)
+    cal.deploy_tiers(chosen, sources, onnx_files, web, incumbent_id=champion_identity(*again))
+    assert {f.name: f.read_bytes() for f in web.iterdir()} == after
+
+
+def test_a_new_file_that_cannot_be_taken_out_again_is_named(tmp_path, monkeypatch):
+    from volley_ml import calibrate as cal
+
+    web = old_set_dir(tmp_path)
+    chosen, sources, onnx_files = tier_inputs(tmp_path)
+    failing_replace(monkeypatch, {2})  # the first new file is in, the second fails
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.parent == web:
+            raise PermissionError(13, "held open", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(PermissionError, match="simulated lock") as e:
         cal.deploy_tiers(chosen, sources, onnx_files, web, first_champion=True)
-    (backup,) = [p for p in tmp_path.iterdir() if p.name.startswith(".web-backup-")]
-    assert str(backup) in str(e.value)
-    assert {f.name: f.read_bytes() for f in backup.iterdir()} == OLD_SET
+    (left,) = [f for f in web.iterdir() if f.name not in OLD_SET]
+    assert str(left) in e.value.__notes__[0] and "by hand" in e.value.__notes__[0]
+    assert {n: (web / n).read_bytes() for n in OLD_SET} == OLD_SET
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to move a file another handle holds open")

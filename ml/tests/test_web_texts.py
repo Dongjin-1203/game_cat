@@ -5,7 +5,7 @@ import json
 
 import pytest
 import torch
-from test_compare import snapshot, web_with_champion
+from test_compare import bin_of, snapshot, web_with_champion
 from volley_core import OBS_SIZE
 
 from volley_ml import calibrate as cal
@@ -163,7 +163,7 @@ def test_web_texts_refuse_an_id_the_manifest_does_not_list(tmp_path):
 
 def test_web_texts_refuse_a_folder_whose_champion_cannot_be_verified(tmp_path):
     web = web_with_champion(tmp_path)
-    (web / "volley-champion.bin").write_bytes(b"broken")
+    bin_of(web).write_bytes(b"broken")
     before = snapshot(web)
     with pytest.raises(ChampionGuardError):
         set_web_texts(web, cal.tier_texts())
