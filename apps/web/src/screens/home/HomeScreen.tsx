@@ -14,6 +14,7 @@ import {
   Notice,
   Skeleton,
 } from "@/components/common";
+import { MatchRecordNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { Button } from "@/components/ui/button";
 import type { Opponent } from "@/lib/api/types";
 import { getLastOpponent, subscribeLastOpponent } from "@/lib/last-opponent";
@@ -111,20 +112,11 @@ export function HomeScreen() {
       )}
 
       {!isMember && (
-        <Panel asChild className="px-4 py-3 text-label-2">
-        <details>
-          <summary className="flex cursor-pointer list-none justify-between gap-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-            <span>
-              게스트 경기 리플레이는 AI 학습을 위해 로그인 전까지는 익명으로 수집됩니다. 로그인하면 전적이 저장되고
-              지금까지 기록도 옮겨집니다.
-            </span>
-            <span className="shrink-0 underline">자세히</span>
-          </summary>
-          <p className="mt-2 mb-0 text-caption-1 text-muted-foreground">
-            개인정보 처리방침 &quot;경기 리플레이&quot;: 수집 항목은 경기 입력 기록이고, AI 학습에 쓰며, 1년 보관합니다.
-            삭제 요청은 처리방침에 적은 문의 메일로 받습니다.
+        <Panel className="gap-1 px-4 py-3 text-label-2">
+          <p className="m-0">
+            <MatchRecordNotice href={href(PRIVACY_PATH)} />
           </p>
-        </details>
+          <p className="m-0">로그인하면 전적이 저장되고 지금까지 기록도 옮겨집니다.</p>
         </Panel>
       )}
 

@@ -6,6 +6,7 @@ import { type FormEvent, useCallback, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
+import { LoginPrivacyNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { TextField } from "@/components/common/TextField";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/lib/use-api-query";
@@ -16,7 +17,7 @@ export const LOGIN_EXPIRED_MESSAGE = "로그인이 만료됐어요. 다시 로�
 export const LOGIN_FAILED_MESSAGE = "로그인하지 못했어요. 다시 시도해 주세요";
 
 function LoginDialog() {
-  const { client, scenario, updateQuery } = useApp();
+  const { client, href, scenario, updateQuery } = useApp();
   const searchParams = useSearchParams();
   const open = scenario.dialog === "login";
   const expired = searchParams.get("reason") === "expired";
@@ -88,8 +89,9 @@ function LoginDialog() {
             <span>옮긴 경기도 전적에 보이고, Elo는 옮긴 뒤 다시 계산합니다</span>
           </div>
         )}
-        <p className="m-0 text-caption-1 text-muted-foreground">계속하면 이용약관과 개인정보 처리방침에 동의하게 됩니다</p>
-        <p className="m-0 text-caption-1 text-muted-foreground">경기 리플레이는 이름 없이 AI 학습에 쓰이고 1년 보관됩니다</p>
+        <p className="m-0 text-caption-1 text-muted-foreground">
+          <LoginPrivacyNotice href={href(PRIVACY_PATH)} />
+        </p>
       </div>
     </Modal>
   );
