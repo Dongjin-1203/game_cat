@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ApiClient } from "./api/client";
 import { example } from "./api/mock-client";
-import { ApiError, type ApiErrorBody, NetworkError, type User } from "./api/types";
+import { DeletionUnconfirmedError, OtherOwnerError } from "./api/failure";
+import { ApiError, type ApiErrorBody, NetworkError, UNEXPECTED_RESPONSE, type User } from "./api/types";
 import type { KeyValueStore } from "./browser-store";
 import { PENDING_RESULTS_KEY, PendingResults } from "./pending-results";
 import { LOGGED_OUT_KEY, Session } from "./session";
@@ -47,6 +48,10 @@ function setup(overrides: Partial<ApiClient> = {}) {
       cookie = null;
     },
     submitMatchResult: async () => example("submitMatchResult", "200", "member_win"),
+    deleteMyMatches: async () => {},
+    deleteMe: async () => {
+      cookie = null;
+    },
     ...overrides,
   };
   const client = Object.fromEntries(
@@ -186,6 +191,198 @@ describe("로그아웃", () => {
     const { session } = setup({ logout: () => Promise.reject(new NetworkError()) });
     await session.check();
     await expect(session.ownerForNewMatch()).rejects.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe("기록·계정 삭제", () => {
+  /** 이 회원의 결과 둘(다른 게임 것 포함), 다른 회원과 게스트의 결과 하나씩. 429로 미뤄 두어 저절로 보내지 않는다. */
+  function keepAll() {
+    const saved_at = new Date().toISOString();
+    const later = { saved_at, retry_at: new Date(Date.now() + 60_000).toISOString() };
+    const results = new PendingResults(store);
+    results.put({ ...result("mine", "member"), game_id: "volleyball", ...later });
+    results.put({ ...result("mine-elsewhere", "member"), game_id: "other-game", ...later });
+    results.put({ ...result("other", "member", B), game_id: "volleyball", ...later });
+    results.put({ ...result("guest", "guest"), game_id: "volleyball", ...later });
+  }
+  const KINDS = ["deleteRecords", "deleteAccount"] as const;
+  const request = { deleteRecords: "deleteMyMatches", deleteAccount: "deleteMe" } as const;
+
+  it.each(KINDS)("%s: 확인 창에 보인 계정의 ID를 함께 보낸다", async (kind) => {
+    const send = vi.fn(async () => {});
+    const { session } = setup({ [request[kind]]: send });
+    await session.check();
+    await session[kind](A.user_id);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ confirm: true, user_id: A.user_id });
+  });
+
+  it("기록을 지우면 이 게임에서 그 회원이 보관한 결과만 지우고 로그인은 유지한다", async () => {
+    const { session, calls } = setup();
+    await session.check();
+    keepAll();
+    await session.deleteRecords(A.user_id);
+    expect(calls).toEqual(["getMe", "getMe", "deleteMyMatches"]);
+    expect(pending()).toEqual(["mine-elsewhere", "other", "guest"]);
+    expect(session.getState()).toMatchObject({ status: "member", user: A, login: null });
+  });
+
+  it("계정을 지우면 그 회원이 보관한 결과를 모두 지우고 게스트가 된다", async () => {
+    const { session, calls } = setup();
+    await session.check();
+    keepAll();
+    await session.deleteAccount(A.user_id);
+    expect(pending()).toEqual(["other", "guest"]);
+    expect(session.getState()).toMatchObject({ status: "guest", user: null, login: null });
+    expect(calls).toEqual(["getMe", "getMe", "deleteMe", "logout"]);
+    await vi.waitFor(() => expect(store.get(LOGGED_OUT_KEY)).toBeNull());
+  });
+
+  it.each(KINDS)("%s: 실패하면 보관한 결과와 로그인 상태를 그대로 둔다", async (kind) => {
+    const error = fail(500, "INTERNAL_ERROR");
+    const { session } = setup({ [request[kind]]: () => Promise.reject(error) });
+    await session.check();
+    keepAll();
+    await expect(session[kind](A.user_id)).rejects.toBe(error);
+    expect(pending()).toHaveLength(4);
+    expect(session.getState()).toMatchObject({ status: "member", user: A });
+  });
+
+  it.each(KINDS)("%s: 다른 탭에서 계정이 바뀌었으면 그 계정을 지우지 않는다", async (kind) => {
+    const { session, calls } = setup();
+    await session.check();
+    cookie = B;
+    await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(OtherOwnerError);
+    expect(session.getState().user).toEqual(B);
+    cookie = null;
+    await expect(session[kind](B.user_id)).rejects.toMatchObject({ status: 401 });
+    expect(calls).not.toContain(request[kind]);
+  });
+
+  describe("확인한 뒤에 계정이 바뀌어 서버가 409 ACCOUNT_MISMATCH를 줄 때", () => {
+    const switched = (kind: (typeof KINDS)[number], next: User | null, overrides: Partial<ApiClient> = {}) =>
+      setup({
+        [request[kind]]: async () => {
+          cookie = next;
+          throw new ApiError(409, example(request[kind], "409", "account_mismatch"));
+        },
+        ...overrides,
+      });
+
+    it.each(KINDS)("%s: 계정을 다시 확인하고 보관한 결과는 지우지 않는다", async (kind) => {
+      const { session, calls } = switched(kind, B);
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(OtherOwnerError);
+      expect(calls).toEqual(["getMe", "getMe", request[kind], "getMe"]);
+      expect(session.getState()).toMatchObject({ status: "member", user: B });
+      expect(pending()).toHaveLength(4);
+    });
+
+    it.each(KINDS)("%s: 그 사이 로그아웃했으면 로그인 만료로 본다", async (kind) => {
+      const { session } = switched(kind, null);
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toMatchObject({ status: 401 });
+      expect(pending()).toHaveLength(4);
+    });
+
+    it.each(KINDS)("%s: 계정을 다시 확인하지 못해도 다른 계정이라고 알린다", async (kind) => {
+      let checks = 0;
+      const getMe = async () => {
+        if (++checks > 2) throw new NetworkError();
+        return A;
+      };
+      const { session } = switched(kind, B, { getMe });
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(OtherOwnerError);
+      expect(pending()).toHaveLength(4);
+    });
+  });
+
+  it.each(KINDS)("%s: 422면 보관한 결과를 지우지 않고 계정도 다시 묻지 않는다", async (kind) => {
+    const error = new ApiError(422, example(request[kind], "422", "user_id_required"));
+    const { session, calls } = setup({ [request[kind]]: () => Promise.reject(error) });
+    await session.check();
+    keepAll();
+    await expect(session[kind](A.user_id)).rejects.toBe(error);
+    expect(calls).toEqual(["getMe", "getMe", request[kind]]);
+    expect(pending()).toHaveLength(4);
+  });
+
+  describe("응답을 받지 못했을 때", () => {
+    const lost: [string, Error][] = [
+      ["연결 끊김·시간 초과", new NetworkError()],
+      ["웹 서버가 준 500", new ApiError(500, { code: "INTERNAL_ERROR", message: UNEXPECTED_RESPONSE })],
+    ];
+    const matches = (name: "page" | "empty") => async () => example("listMyMatches", "200", name);
+
+    it.each(lost)("%s: 계정이 지워졌으면 완료로 본다", async (_, error) => {
+      const { session, calls } = setup({
+        deleteMe: async () => {
+          cookie = null;
+          throw error;
+        },
+      });
+      await session.check();
+      keepAll();
+      await session.deleteAccount(A.user_id);
+      expect(calls.slice(0, 4)).toEqual(["getMe", "getMe", "deleteMe", "getMe"]);
+      expect(pending()).toEqual(["other", "guest"]);
+      expect(session.getState()).toMatchObject({ status: "guest", user: null });
+    });
+
+    it.each(lost)("%s: 기록이 비었으면 완료로 본다", async (_, error) => {
+      const { session } = setup({ deleteMyMatches: () => Promise.reject(error), listMyMatches: matches("empty") });
+      await session.check();
+      keepAll();
+      await session.deleteRecords(A.user_id);
+      expect(pending()).toEqual(["mine-elsewhere", "other", "guest"]);
+    });
+
+    const reject = () => Promise.reject(new NetworkError());
+    it.each<[string, (typeof KINDS)[number], () => void, Partial<ApiClient>]>([
+      ["계정이 남아 있다", "deleteAccount", () => {}, {}],
+      ["기록이 남아 있다", "deleteRecords", () => {}, { listMyMatches: matches("page") }],
+      ["기록을 다시 볼 수 없다", "deleteRecords", () => {}, { listMyMatches: reject }],
+      ["다른 탭에서 로그아웃하는 중이다", "deleteAccount", () => store.set(LOGGED_OUT_KEY, "1"), {}],
+      ["다른 계정으로 바뀌었다", "deleteAccount", () => (cookie = B), {}],
+      ["다른 계정의 빈 기록이다", "deleteRecords", () => (cookie = B), { listMyMatches: matches("empty") }],
+    ])("%s: 지워졌다고도 못 지웠다고도 하지 않는다", async (_, kind, meanwhile, overrides) => {
+      const { session, calls } = setup({
+        [request[kind]]: () => {
+          meanwhile();
+          return reject();
+        },
+        ...overrides,
+      });
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+      expect(pending()).toHaveLength(4);
+      expect(calls.filter((name) => name === request[kind])).toHaveLength(1);
+    });
+
+    it("보내기 전 확인에서 끊겼으면 보내지 않은 실패다", async () => {
+      let offline = false;
+      const { session, calls } = setup({ getMe: async () => (offline ? reject() : A) });
+      await session.check();
+      offline = true;
+      await expect(session.deleteAccount(A.user_id)).rejects.toBeInstanceOf(NetworkError);
+      expect(calls).not.toContain("deleteMe");
+    });
+  });
+
+  it("보내던 결과가 삭제 뒤에 429를 받아도 다시 보관하지 않는다", async () => {
+    let reject: (error: unknown) => void = () => {};
+    const { session, calls } = setup({ submitMatchResult: () => new Promise((_, no) => (reject = no)) });
+    await session.check();
+    const saving = session.saveResult(result("m1", "member"));
+    await vi.waitFor(() => expect(calls).toContain("submit:m1"));
+    await session.deleteRecords(A.user_id);
+    reject(fail(429, "RATE_LIMITED", 20_000));
+    await saving;
+    expect(pending()).toEqual([]);
   });
 });
 

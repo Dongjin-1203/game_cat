@@ -1,5 +1,6 @@
 // 화면이 부르는 API 목록. 실제 클라이언트(http-client.ts)와 가데이터 클라이언트(mock-client.ts)가 함께 따른다.
 import type {
+  DeleteConfirmRequest,
   GuestClaimResponse,
   GuestSummary,
   Leaderboard,
@@ -33,4 +34,8 @@ export interface ApiClient {
   getMyMatchReplay(matchId: string): Promise<ReplayView>;
   getLeaderboard(query: { filter: LeaderboardFilter; cursor?: string | null }): Promise<Leaderboard>;
   getMyLeaderboardCard(): Promise<LeaderboardMe>;
+  /** 이 게임의 내 기록을 지운다. 계정은 남는다. */
+  deleteMyMatches(body: DeleteConfirmRequest): Promise<void>;
+  /** 모든 게임의 기록과 회원 정보, 모든 세션을 지운다. */
+  deleteMe(body: DeleteConfirmRequest): Promise<void>;
 }

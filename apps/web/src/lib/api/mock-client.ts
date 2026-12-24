@@ -44,6 +44,14 @@ const unauthorized = () => apiError(401, example("getMe", "401", "unauthorized")
 const internalError = () => apiError(500, example("getMe", "500", "internal_error"));
 const notFound = () => apiError(404, example("getMyMatchReplay", "404", "not_found"));
 
+/** `variant`가 그 요청의 오류 예시 이름(rate_limited 등)이면 그 오류를 낸다. */
+function throwErrorExample(operationId: "deleteMyMatches" | "deleteMe", variant: string | null): void {
+  for (const [status, bucket] of Object.entries(apiExamples[operationId])) {
+    const body = (bucket as Record<string, ApiErrorBody>)[variant ?? ""];
+    if (body) throw apiError(Number(status), structuredClone(body));
+  }
+}
+
 export interface MockClientOptions {
   /** 응답 지연(ms). 로딩 상태가 잠깐 보이게 한다. 테스트는 0. */
   delayMs?: number;
@@ -210,6 +218,17 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
         () => {
           if (auth === "new_member") return example("getMyLeaderboardCard", "200", "unranked");
           return pickExample("getMyLeaderboardCard", "200", scenario.variant, "ranked_below_ai");
+        },
+        { member: true },
+      ),
+
+    deleteMyMatches: () => respond(() => throwErrorExample("deleteMyMatches", scenario.variant), { member: true }),
+
+    deleteMe: () =>
+      respond(
+        () => {
+          throwErrorExample("deleteMe", scenario.variant);
+          auth = "guest";
         },
         { member: true },
       ),

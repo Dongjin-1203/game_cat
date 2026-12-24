@@ -2,7 +2,7 @@
 // 경로·요청·응답 타입은 모두 openapi.yaml에서 만든 schema.d.ts에서 온다.
 import type { ApiClient } from "./client";
 import type { operations, paths } from "./schema";
-import { ApiError, type ApiErrorBody, GAME_ID, NetworkError } from "./types";
+import { ApiError, type ApiErrorBody, GAME_ID, NetworkError, UNEXPECTED_RESPONSE } from "./types";
 
 const BASE_PATH = "/api/v1";
 /** 목록 한 쪽의 행 수(front-requests "페이지네이션"). */
@@ -11,7 +11,7 @@ const TIMEOUT_MS = 15_000;
 /** 결과 저장은 서버가 리플레이를 다시 돌리고 AI 입력까지 대조하므로 더 기다린다(next.config.ts proxyTimeout과 맞춘다). */
 const RESULT_TIMEOUT_MS = 120_000;
 
-type Method = "get" | "post" | "put";
+type Method = "get" | "post" | "put" | "delete";
 type Json<R> = R extends { content: { "application/json": infer Body } } ? Body : void;
 type Responses<Op extends keyof operations> = operations[Op]["responses"];
 /** 그 요청의 성공(2xx) 응답 본문. */
@@ -54,7 +54,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const body: unknown = await response.json().catch(() => null);
   return new ApiError(
     response.status,
-    isErrorBody(body) ? body : { code: "INTERNAL_ERROR", message: "unexpected response" },
+    isErrorBody(body) ? body : { code: "INTERNAL_ERROR", message: UNEXPECTED_RESPONSE },
     parseRetryAfter(response.headers.get("Retry-After")),
   );
 }
@@ -106,5 +106,7 @@ export function createHttpClient(fetchImpl: typeof fetch = (...args) => fetch(..
     getLeaderboard: ({ filter, cursor }) =>
       request<"getLeaderboard">("get", "/games/{game_id}/leaderboard", { query: { filter, cursor, limit: PAGE_SIZE } }),
     getMyLeaderboardCard: () => request<"getMyLeaderboardCard">("get", "/games/{game_id}/leaderboard/me"),
+    deleteMyMatches: (body) => request<"deleteMyMatches">("delete", "/games/{game_id}/me/matches", { body }),
+    deleteMe: (body) => request<"deleteMe">("delete", "/me", { body }),
   };
 }
