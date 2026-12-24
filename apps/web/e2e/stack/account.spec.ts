@@ -143,8 +143,14 @@ test.describe("실제 API", () => {
     const me = (await (await again.request.get("/api/v1/me")).json()) as User;
     expect(me).toMatchObject({ nickname: null });
     expect(me.user_id).not.toBe(mine.userId);
-    // 닉네임 전 회원도 계정 화면에서 지울 수 있다. 남는 합성 회원은 다른 회원 하나뿐이다
+    // 닉네임 전 회원도 계정 화면에서 지울 수 있다. 남는 합성 회원은 다른 회원 하나뿐이다.
+    // 서버는 지웠는데 응답만 끊겨도 다시 확인해 완료로 알린다
     await again.goto("/account");
+    await again.route("**/api/v1/me", async (route) => {
+      if (route.request().method() !== "DELETE") return route.continue();
+      expect((await route.fetch()).status()).toBe(204);
+      await route.abort("connectionreset");
+    });
     await requestDeletion(again, "계정 삭제");
     await expect(dialog(again, "계정을 삭제했어요")).toBeVisible();
     expect(await everything(other.page.request)).toEqual(before);
@@ -155,6 +161,7 @@ test.describe("실패 처리", () => {
   const ME = apiExamples.getMe["200"].with_nickname;
   const RELOAD = "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요";
   const RETRY = "삭제하지 못했어요. 다시 시도해 주세요";
+  const UNCONFIRMED = "삭제됐는지 확인하지 못했어요. 새로 고침해서 계정과 기록이 남아 있는지 확인해 주세요";
   const open = async (page: Page, overrides: Parameters<typeof fakeApi>[2]) => {
     const calls = await fakeApi(page, "member", overrides);
     await page.goto("/account");
@@ -166,7 +173,7 @@ test.describe("실패 처리", () => {
   for (const [name, reply, message] of [
     ["429", error(429, "RATE_LIMITED"), "잠시 후 다시 시도해 주세요"],
     ["500", error(500, "INTERNAL_ERROR"), RETRY],
-    ["연결 끊김", "offline", RETRY],
+    ["연결 끊김", "offline", UNCONFIRMED],
     ["404", error(404, "NOT_FOUND"), RELOAD],
     ["422", error(422, "VALIDATION_ERROR", { confirm: "REQUIRED" }), RELOAD],
   ] as const) {
@@ -176,6 +183,7 @@ test.describe("실패 처리", () => {
         const confirm = await requestDeletion(page, action);
         await expect(confirm.getByRole("alert")).toHaveText(message);
         if (name === "429" && action === "기록 삭제") await shot(page, "web-50-a01-error-429");
+        if (name === "연결 끊김" && action === "계정 삭제") await shot(page, "web-50-a01-error-unconfirmed");
         await expect(confirm.getByRole("button", { name: action })).not.toHaveAttribute("aria-busy", "true");
         await confirm.getByRole("button", { name: "취소" }).click();
         await expect(confirm).toHaveCount(0);

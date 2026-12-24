@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { PENDING_RESULTS_KEY } from "@/lib/pending-results";
 import { LOGGED_OUT_KEY } from "@/lib/session";
+import { DELETION_COPY } from "@/screens/account/deletion";
 
 import { findPreviousScreen } from "./previous-screen";
 import { PrivacyDocument } from "./PrivacyScreen";
@@ -59,6 +60,7 @@ describe("P-01 개인정보 처리방침", () => {
         "운영자 이름",
         "요청 제한 기록 보유 기간",
         "접속 기록 보유 기간",
+        "백업 보유 기간",
         "맡는 곳",
         "맡기는 일",
         "국외 이전 내용",
@@ -96,6 +98,23 @@ describe("P-01 개인정보 처리방침", () => {
     expect(text(retention)).toContain(
       "마지막 경기 뒤 60일. 게스트 정보는 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
     );
+  });
+
+  it("삭제해도 남는 것은 확인 창과 같고, AI 학습용 사본은 만들지 않는다고 알린다", () => {
+    const rights = text(html.split(/<h2[^>]*id="rights"/)[1].split("<h2")[0]).replace(/\s+/g, " ");
+    expect(rights).toContain("서버 접속 기록(IP 주소, 경기 번호): 【빈칸: 접속 기록 보유 기간】");
+    expect(rights).toContain("백업에 들어 있는 기록: 【빈칸: 백업 보유 기간】");
+    expect(rights).toContain("문의 메일과 처리 기록: 처리를 마친 뒤 1년");
+    expect(rights).toContain("AI 상대의 Elo도 그대로 남습니다");
+    expect(rights).toContain("AI 학습용 사본: 지금 만들지 않습니다");
+    // 목적(1항)과 삭제(6항)가 같은 말을 한다
+    const notice = "지금 만들지 않습니다.";
+    const later = "만들게 되면 누구 것인지 알아볼 수 없게 바꾼 사본만 쓰고, 미리 알려 드립니다.";
+    const all = text(html).replace(/\s+/g, " ");
+    expect(all.split(notice)).toHaveLength(3);
+    expect(all.split(later)).toHaveLength(3);
+    expect(all).not.toMatch(/사본을 만들어|누구의 경기인지 찾을 수/);
+    for (const item of DELETION_COPY.account.kept) expect(rights).toContain(item.replace(/\(처리.*/, ""));
   });
 
   it("이전 처리방침 보기는 비활성이다", () => {

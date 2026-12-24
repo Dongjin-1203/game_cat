@@ -5,9 +5,10 @@ import { type RefObject, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
+import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { Button } from "@/components/ui/button";
 
-import { DELETION_COPY, type DeletionKind, deletionFailureMessage } from "./deletion";
+import { DELETION_COPY, type DeletionKind, deletionFailureMessage, TRAINING_COPY_NOTE } from "./deletion";
 
 function ItemList({ title, items }: { title: string; items: string[] }) {
   return (
@@ -28,9 +29,10 @@ export function DeletionDetails({ kind, error }: { kind: DeletionKind; error: st
   return (
     <div className="flex flex-col gap-3">
       {/* 낮은 화면에서도 아래 단추가 보이게 목록만 스크롤한다 */}
-      <div className="flex max-h-[45dvh] flex-col gap-3 overflow-y-auto">
+      <div className="flex max-h-[50dvh] flex-col gap-3 overflow-y-auto">
         <ItemList title="지워지는 것" items={removed} />
         <ItemList title="남는 것" items={kept} />
+        <p className="m-0 text-label-1 font-normal">{TRAINING_COPY_NOTE}</p>
       </div>
       {error && (
         <p className="m-0 rounded-md bg-muted px-3 py-2 text-label-1 text-destructive" role="alert">
@@ -95,7 +97,10 @@ export function DeletionDialog({
         </>
       }
     >
-      <DeletionDetails kind={kind} error={error} />
+      <div className="flex flex-col items-start gap-3">
+        <DeletionDetails kind={kind} error={error} />
+        <PrivacyLink newTab />
+      </div>
     </Modal>
   );
 }

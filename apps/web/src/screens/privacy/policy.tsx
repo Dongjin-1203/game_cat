@@ -76,7 +76,8 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
             <strong>문의 처리:</strong> 개인정보 관련 요청을 받고 결과를 알려 드립니다.
           </li>
           <li>
-            <strong>AI 학습:</strong> 경기 기록에서 회원·게스트를 알아볼 수 있는 값을 뺀 사본을 만들어 AI 학습에 씁니다.
+            <strong>AI 학습:</strong> AI 학습용 사본은 지금 만들지 않습니다. 만들게 되면 누구 것인지 알아볼 수 없게 바꾼 사본만 쓰고,
+            미리 알려 드립니다.
           </li>
         </ol>
       </>
@@ -297,8 +298,21 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
           로그인 상태도 지웁니다. 리더보드에서도 빠집니다.
         </li>
         <li>
-          <strong>삭제해도 남는 것:</strong> AI 학습용 사본은 회원·게스트를 알아볼 수 있는 값을 빼고 만들어 누구의 경기인지 찾을 수
-          없으므로, 기록이나 계정을 삭제해도 지우지 않고 남깁니다.
+          <strong>삭제해도 남는 것:</strong> 아래 기록은 기록이나 계정을 삭제해도 바로 지우지 않고, 적힌 기간이 지나면 지웁니다. AI
+          상대의 Elo도 그대로 남습니다.
+          <ul className="mt-2 mb-0 flex list-[circle] flex-col gap-2 pl-6">
+            <li>
+              서버 접속 기록(IP 주소, 경기 번호): <Blank name="접속 기록 보유 기간" />
+            </li>
+            <li>
+              백업에 들어 있는 기록: <Blank name="백업 보유 기간" />
+            </li>
+            <li>문의 메일과 처리 기록: 처리를 마친 뒤 1년</li>
+          </ul>
+        </li>
+        <li>
+          <strong>AI 학습용 사본:</strong> 지금 만들지 않습니다. 그래서 삭제한 뒤 AI 학습용으로 남는 기록도 없습니다. 만들게 되면
+          누구 것인지 알아볼 수 없게 바꾼 사본만 쓰고, 미리 알려 드립니다.
         </li>
         <li>
           <strong>대리인:</strong> 법정대리인이나 위임받은 사람도 요구할 수 있습니다. 이때 위임장 같은 확인 자료를 요청할 수

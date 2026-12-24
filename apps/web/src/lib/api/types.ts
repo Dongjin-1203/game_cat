@@ -43,6 +43,9 @@ export class ApiError extends Error {
   }
 }
 
+/** 본문이 명세와 다른 오류 응답(프록시 오류 등)에 넣는 문구. 서버가 준 오류가 아니다. */
+export const UNEXPECTED_RESPONSE = "unexpected response";
+
 /** 응답을 받지 못했다(연결 끊김, 시간 초과). */
 export class NetworkError extends Error {
   constructor(cause?: unknown) {

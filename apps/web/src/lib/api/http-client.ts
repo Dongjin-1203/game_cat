@@ -2,7 +2,7 @@
 // 경로·요청·응답 타입은 모두 openapi.yaml에서 만든 schema.d.ts에서 온다.
 import type { ApiClient } from "./client";
 import type { operations, paths } from "./schema";
-import { ApiError, type ApiErrorBody, GAME_ID, NetworkError } from "./types";
+import { ApiError, type ApiErrorBody, GAME_ID, NetworkError, UNEXPECTED_RESPONSE } from "./types";
 
 const BASE_PATH = "/api/v1";
 /** 목록 한 쪽의 행 수(front-requests "페이지네이션"). */
@@ -54,7 +54,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const body: unknown = await response.json().catch(() => null);
   return new ApiError(
     response.status,
-    isErrorBody(body) ? body : { code: "INTERNAL_ERROR", message: "unexpected response" },
+    isErrorBody(body) ? body : { code: "INTERNAL_ERROR", message: UNEXPECTED_RESPONSE },
     parseRetryAfter(response.headers.get("Retry-After")),
   );
 }

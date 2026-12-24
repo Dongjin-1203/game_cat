@@ -8,7 +8,7 @@ const cases = [
   {
     name: "H-01",
     component: MatchRecordNotice,
-    text: "경기 기록은 순위와 검증에 쓰고, 누구 것인지 알 수 없게 바꾼 사본만 AI 학습에 씁니다. 개인정보 처리방침",
+    text: "경기 기록은 순위와 검증에 씁니다. AI 학습용 사본은 지금 만들지 않습니다. 개인정보 처리방침",
   },
   {
     name: "L-01",

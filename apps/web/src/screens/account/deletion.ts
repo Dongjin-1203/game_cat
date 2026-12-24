@@ -1,5 +1,5 @@
 // 기록 삭제·계정 삭제의 문구. 지워지는 것과 남는 것은 openapi.yaml(deleteMyMatches, deleteMe)의 범위를 따른다.
-import { failureMessage, OtherOwnerError } from "@/lib/api/failure";
+import { DeletionUnconfirmedError, failureMessage, OtherOwnerError } from "@/lib/api/failure";
 import { isApiError } from "@/lib/api/types";
 
 export type DeletionKind = "records" | "account";
@@ -20,7 +20,14 @@ const RECORDS = [
   "전적과 Elo",
   "리더보드 항목",
 ];
-const KEPT = ["누구의 경기인지 알 수 없게 만든 AI 학습용 사본", "AI 상대의 Elo"];
+/** 처리방침 6항 "삭제해도 남는 것"과 같은 내용이다. 함께 고친다. 정하지 않은 기간은 처리방침에 빈칸으로 둔다. */
+const KEPT = [
+  "서버 접속 기록(IP 주소, 경기 번호)",
+  "백업에 들어 있는 기록",
+  "문의 메일과 처리 기록(처리를 마친 뒤 1년)",
+  "AI 상대의 Elo",
+];
+export const TRAINING_COPY_NOTE = "AI 학습용 사본은 지금 만들지 않습니다.";
 
 export const DELETION_COPY: Record<DeletionKind, DeletionCopy> = {
   records: {
@@ -42,6 +49,9 @@ export const DELETION_COPY: Record<DeletionKind, DeletionCopy> = {
 /** 401은 여기 오지 않는다(로그인 만료 안내가 맡는다). */
 export function deletionFailureMessage(error: unknown): string {
   if (error instanceof OtherOwnerError) return "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요";
+  if (error instanceof DeletionUnconfirmedError) {
+    return "삭제됐는지 확인하지 못했어요. 새로 고침해서 계정과 기록이 남아 있는지 확인해 주세요";
+  }
   // 404·422는 같은 요청을 다시 보내도 같다. 열어 둔 화면이 옛 버전일 때 난다.
   if (isApiError(error, "NOT_FOUND") || isApiError(error, "VALIDATION_ERROR")) {
     return "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요";
