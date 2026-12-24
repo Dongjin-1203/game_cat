@@ -187,12 +187,13 @@ describe("결과 저장", () => {
     ["500", fail(500, "INTERNAL_ERROR"), true],
     ["429", fail(429, "RATE_LIMITED", 20_000), true],
     ["401", fail(401, "UNAUTHORIZED"), true],
-    ["404", fail(404, "NOT_FOUND"), true],
-    ["409 다른 계정", fail(409, "MATCH_OWNER_MISMATCH"), true],
-    ["409 규칙 버전", fail(409, "RULES_OUTDATED"), true],
+    ["404 경기 없음", fail(404, "NOT_FOUND"), false],
+    ["409 이미 기록됨", fail(409, "MATCH_ALREADY_RECORDED"), false],
+    ["409 주인 다름", fail(409, "MATCH_OWNER_MISMATCH"), false],
+    ["409 규칙 버전 지남", fail(409, "RULES_OUTDATED"), false],
     ["422 리플레이 거부", fail(422, "REPLAY_REJECTED"), false],
     ["422 입력 오류", fail(422, "VALIDATION_ERROR"), false],
-  ])("%s 실패 뒤: 422일 때만 보관한 결과를 지운다", async (_, error, kept) => {
+  ])("%s 실패 뒤: 404·409·422면 보관한 결과를 바로 지운다", async (_, error, kept) => {
     const { session } = setup({ submitMatchResult: () => Promise.reject(error) });
     await expect(session.saveResult(result("m1", "member"))).resolves.toMatchObject({ status: "failed", error });
     expect(pending()).toEqual(kept ? ["m1"] : []);
@@ -273,15 +274,29 @@ describe("다시 보내기", () => {
     expect(store.get(PENDING_RESULTS_KEY)).toBeNull();
   });
 
-  it("409는 저절로 되풀이하지 않고, 다른 계정으로 로그인하면 다시 보낸다", async () => {
-    const submitMatchResult = vi.fn<ApiClient["submitMatchResult"]>().mockRejectedValueOnce(fail(409, "MATCH_OWNER_MISMATCH")).mockResolvedValue(SAVED);
+  it("401이면 지우지 않고 기다렸다가, 다시 로그인하면 보낸다", async () => {
+    const submitMatchResult = vi.fn<ApiClient["submitMatchResult"]>().mockRejectedValueOnce(fail(401, "UNAUTHORIZED")).mockResolvedValue(SAVED);
     const { session, calls } = setup({ submitMatchResult });
     await session.saveResult(result("m1", "member"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(submits(calls)).toBe(1);
+    expect(pending()).toEqual(["m1"]);
     await session.login("synthetic");
     await vi.advanceTimersByTimeAsync(0);
     expect(submits(calls)).toBe(2);
+    expect(pending()).toEqual([]);
+  });
+
+  it("다시 보낸 결과가 404·409면 지우고 다음 결과를 이어 보낸다", async () => {
+    for (const id of ["g1", "g2", "g3"]) keep(id, "guest");
+    const submitMatchResult = vi.fn<ApiClient["submitMatchResult"]>()
+      .mockRejectedValueOnce(fail(404, "NOT_FOUND"))
+      .mockRejectedValueOnce(fail(409, "MATCH_ALREADY_RECORDED"))
+      .mockResolvedValue(SAVED);
+    const { session, calls } = setup({ ...guest, submitMatchResult });
+    await session.check();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(submits(calls)).toBe(3);
     expect(pending()).toEqual([]);
   });
 

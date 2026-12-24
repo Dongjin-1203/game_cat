@@ -36,5 +36,5 @@ export function classifySaveFailure(error: unknown): SaveFailure {
   }
 }
 
-/** 서버가 내용을 거부했다(422). 이때만 보관한 결과를 지운다. 다른 실패는 24시간까지 둔다. */
-export const isRefused = (error: unknown) => isApiError(error) && error.status === 422;
+/** 다시 보내도 저장되지 않는다: 경기 없음(404), 이미 기록됨·주인 다름·규칙 버전 지남(409), 내용 거부(422). 보관한 결과를 지운다. */
+export const isFinalSaveFailure = (error: unknown) => isApiError(error) && [404, 409, 422].includes(error.status);

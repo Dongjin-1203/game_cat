@@ -1,5 +1,5 @@
 // 아직 서버에 저장되지 않은 경기 결과(front-requests 4-2 "보관 결과"). 보내기 전에 먼저 넣고,
-// 저장되거나 서버가 내용을 거부하면(422) 지운다. 나머지는 24시간까지 둔다.
+// 저장되거나 다시 보내도 소용없는 응답(404, 409, 422)을 받으면 지운다. 나머지는 24시간까지 둔다.
 // 계정·게스트 ID와 토큰은 담지 않는다. 누구 경기인지는 서버가 경기 ID로 확인한다.
 import type { MatchResultRequest } from "./api/types";
 import type { KeyValueStore } from "./browser-store";

@@ -1,7 +1,7 @@
 // 로그인 상태와 그에 딸린 흐름(앱 열 때 확인, 로그인·기록 이전, 로그아웃, 결과 저장·재전송).
 // 순서 규칙은 docs/api/front-requests.md 4절을 따른다. 화면(React)을 모르고, AppProvider가 구독한다.
 import type { ApiClient } from "./api/client";
-import { classifySaveFailure, isRefused, type SaveFailure } from "./api/failure";
+import { classifySaveFailure, isFinalSaveFailure, type SaveFailure } from "./api/failure";
 import { ApiError, GAME_ID, isApiError, type MatchResult, type User } from "./api/types";
 import type { KeyValueStore } from "./browser-store";
 import { type MatchOwner, type PendingResult, PendingResults } from "./pending-results";
@@ -139,7 +139,7 @@ export class Session {
       client: { ...this.client },
       login: migrationExpired ? { expired: false } : null,
     });
-    // 앞 계정에서 거부된 결과도 이 계정 것일 수 있어 처음부터 다시 보낸다.
+    // 로그인이 만료돼 멈춘 결과도 다시 보낸다.
     void this.resend("member", { again: true });
     return { migrationExpired };
   }
@@ -226,7 +226,7 @@ export class Session {
 
   private saveFailed(entry: PendingResult, error: unknown): SaveState {
     const failure = classifySaveFailure(error);
-    if (isRefused(error)) this.pending.remove(entry.match_id);
+    if (isFinalSaveFailure(error)) this.pending.remove(entry.match_id);
     if (failure !== "retry") return { status: "failed", failure, error, retryAt: null };
 
     const waitMs = error instanceof ApiError ? error.retryAfterMs : null;
@@ -257,7 +257,7 @@ export class Session {
   private async resend(owner: MatchOwner, { again = false } = {}): Promise<void> {
     for (const entry of this.pending.list(owner)) {
       const known = this.saves.get(entry.match_id);
-      // 이 화면에서 이미 거부된 결과는 되풀이하지 않는다.
+      // 로그인이 만료돼 멈춘 결과는 다시 로그인할 때까지 보내지 않는다.
       if (!again && known?.status === "failed" && known.failure !== "retry") continue;
       const retryAt = entry.retry_at === undefined ? 0 : Date.parse(entry.retry_at);
       if (retryAt > Date.now()) {

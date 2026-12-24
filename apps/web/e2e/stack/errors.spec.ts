@@ -273,9 +273,9 @@ test.describe("경기", () => {
     expect(await pending(page)).toBe(1);
   });
 
-  for (const [name, reply, message, button, kept] of [
-    ["규칙 버전이 다르면(409) 새로 고침을 안내한다", error(409, "RULES_OUTDATED"), "새 버전이 나왔어요. 새로 고침해 주세요", "새로 고침", 1],
-    ["리플레이가 거부되면(422) 다시 시도 없이 알리고 보관한 결과를 지운다", error(422, "REPLAY_REJECTED", { replay: "MISMATCH" }), "기록을 저장하지 못했어요", null, 0],
+  for (const [name, reply, message, button] of [
+    ["규칙 버전이 다르면(409) 새로 고침을 안내하고 보관한 결과를 지운다", error(409, "RULES_OUTDATED"), "새 버전이 나왔어요. 새로 고침해 주세요", "새로 고침"],
+    ["리플레이가 거부되면(422) 다시 시도 없이 알리고 보관한 결과를 지운다", error(422, "REPLAY_REJECTED", { replay: "MISMATCH" }), "기록을 저장하지 못했어요", null],
   ] as const) {
     test(`${name}`, async ({ page }) => {
       await fakeApi(page, "member", { "POST /result": reply });
@@ -283,7 +283,7 @@ test.describe("경기", () => {
       const alert = result(page).getByRole("alert");
       await expect(alert).toContainText(message);
       await expect(alert.getByRole("button")).toHaveText(button ? [button] : []);
-      expect(await pending(page)).toBe(kept);
+      expect(await pending(page)).toBe(0);
     });
   }
 
