@@ -12,7 +12,7 @@ export function failureMessage(error: unknown, fallback: string): string {
 /** 게스트로 한 경기의 결과를 보내지 못한 채 기록 이전이 끝났다. 게스트 쿠키가 없어져 더 보낼 수 없다. */
 export const guestResultsLostMessage = (count: number) => `로그인 전 경기 결과 ${count}건은 저장되지 않았어요`;
 
-/** 보관한 결과의 주인이 지금 로그인 상태와 다르다. 서버에 보내지 않고 낸다. */
+/** 보관한 결과의 주인이나 삭제하려던 계정이 지금 로그인한 계정과 다르다. 저장하거나 지운 것이 없다. */
 export class OtherOwnerError extends Error {}
 
 /** 서버가 요청을 처리했는지 알 수 없는 실패: 연결 끊김, 시간 초과, 웹 서버가 API의 응답을 받지 못함(명세와 다른 5xx). */

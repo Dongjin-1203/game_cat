@@ -116,10 +116,11 @@
 | 409 | `MATCH_OWNER_MISMATCH` | 경기를 시작한 회원과 다른 회원이 결과를 올림 | 그 보관 결과를 지운다. 사용자 문구 없음([Q8](#q8-다른-계정으로-다시-로그인하면-보관-결과는)) |
 | 409 | `MATCH_ALREADY_RECORDED` | 같은 `match_id`에 다른 내용을 다시 보냄(PM 결정 2026-12-23): 이미 결과를 저장했거나 서버가 처리를 끝낸 경기에 다른 내용을 올림, 제출 기한이 지난 경기([Q6](#q6-끝내지-않은-경기탭-닫기-새로-고침)) | 보관 결과를 지운다. 사용자 문구 없음 |
 | 409 | `RULES_OUTDATED` | 결과 저장 요청의 `rules_version`(화면 게임 코어의 규칙 버전)이 서버 규칙과 다름(배포 직후 열어 둔 탭, PM 결정) | 보관 결과를 지우고 다시 시도를 숨긴 채 "새 버전이 나왔어요. 새로 고침해 주세요" + "새로 고침"([Q11](#q11-명세에-없는-상태-문구)) |
+| 409 | `ACCOUNT_MISMATCH` | 기록 삭제·계정 삭제 본문의 `user_id`(화면이 확인 창에 보여 준 계정)가 세션의 계정과 다름. 지운 것이 없다(오너 확정 2026-12-24, #50) | 확인 창 안에 "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요". `GET /me`로 계정을 다시 확인한다. 보관 결과는 지우지 않는다([A-01](../screens/A-01.md)) |
 | 422 | `REPLAY_REJECTED` | 리플레이 검증 실패. `fields.replay`에 사유(아래) | 사유별 처리(아래 표 다음 목록) |
 | (응답 없음) | - | 네트워크 끊김, 시간 초과 | 불러오기 실패 / 저장 실패. 경기 결과는 브라우저에 보관([4절](#4-흐름)) |
 
-공통 코드 5개(`VALIDATION_ERROR`, `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`)와 도메인 코드 9개(위 표 아래 9줄)다. `GUEST_MIGRATION_EXPIRED`는 #16 5b68f92에 맞춰 더했다. 재전송 충돌 코드 이름은 `MATCH_ALREADY_RECORDED`로 확정됐다(PM 결정 2026-12-23, #16이 쓰던 `MATCH_ALREADY_SUBMITTED`를 바꿈). #16도 이 목록에 맞춘다. 규칙 버전 불일치는 `409 RULES_OUTDATED`다(PM 결정으로 되살림). 리플레이 형식 버전(`replay.version`)만 `REPLAY_REJECTED`의 `UNSUPPORTED_VERSION`이다. `fields` 사유 코드(#16 목록 + `RESERVED`·`TOO_LARGE`):
+공통 코드 5개(`VALIDATION_ERROR`, `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`)와 도메인 코드 10개(위 표 아래 10줄)다. `GUEST_MIGRATION_EXPIRED`는 #16 5b68f92에 맞춰 더했다. 재전송 충돌 코드 이름은 `MATCH_ALREADY_RECORDED`로 확정됐다(PM 결정 2026-12-23, #16이 쓰던 `MATCH_ALREADY_SUBMITTED`를 바꿈). #16도 이 목록에 맞춘다. 규칙 버전 불일치는 `409 RULES_OUTDATED`다(PM 결정으로 되살림). 리플레이 형식 버전(`replay.version`)만 `REPLAY_REJECTED`의 `UNSUPPORTED_VERSION`이다. `fields` 사유 코드(#16 목록 + `RESERVED`·`TOO_LARGE`):
 
 | 사유 코드 | 필드 | 뜻 | 화면 문구·처리 |
 |---|---|---|---|

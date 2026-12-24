@@ -221,7 +221,7 @@ export class Session {
   /** A-01 기록 삭제. 이 게임에서 그 회원이 보관한 결과도 지운다(지운 경기라 다시 보내도 404다). 실패하면 그대로 둔다. */
   async deleteRecords(userId: string): Promise<void> {
     await this.confirmAccount(userId);
-    await this.confirmDeletion(this.client.deleteMyMatches({ confirm: true }), async () => {
+    await this.confirmDeletion(this.client.deleteMyMatches({ confirm: true, user_id: userId }), async () => {
       if ((await this.identify()) !== userId) return false;
       return (await this.client.listMyMatches({ result: "all" })).items.length === 0;
     });
@@ -233,7 +233,7 @@ export class Session {
     await this.confirmAccount(userId);
     // 보내기 직전에 로그인을 확인했으므로, 이 탭에서 로그아웃하지 않았는데 401이면 계정이 지워진 것으로 본다.
     await this.confirmDeletion(
-      this.client.deleteMe({ confirm: true }),
+      this.client.deleteMe({ confirm: true, user_id: userId }),
       async () => !this.isLoggedOut() && (await this.identify()) === null && !this.isLoggedOut(),
     );
     this.dropResults((entry) => entry.user_id === userId);
@@ -245,12 +245,17 @@ export class Session {
     try {
       await request;
     } catch (error) {
+      // 확인과 삭제 사이에 다른 탭에서 계정이 바뀌어 서버가 아무것도 지우지 않았다. 이 탭의 계정을 다시 맞춘다.
+      if (isApiError(error, "ACCOUNT_MISMATCH")) {
+        const current = await this.identify().catch(() => undefined);
+        throw current === null ? sessionExpired() : new OtherOwnerError();
+      }
       if (!isUnansweredFailure(error)) throw error;
       if (!(await isDeleted().catch(() => false))) throw new DeletionUnconfirmedError();
     }
   }
 
-  /** 다른 탭에서 계정을 바꿨으면 확인 창에 보인 회원이 아닌 회원을 지우게 된다. 되돌릴 수 없으므로 보내기 직전에 확인한다. */
+  /** 다른 탭에서 계정을 바꿨으면 확인 창에 보인 회원이 아닌 회원을 지우게 된다. 되돌릴 수 없으므로 보내기 직전에 확인한다. 그 뒤에 바뀌는 것은 서버가 `user_id`로 막는다. */
   private async confirmAccount(userId: string): Promise<void> {
     const current = await this.identify();
     if (current === userId) return;

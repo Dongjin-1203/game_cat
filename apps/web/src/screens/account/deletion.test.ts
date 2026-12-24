@@ -48,6 +48,7 @@ describe("실패 문구", () => {
   it.each([
     [404, example("deleteMyMatches", "404", "not_found"), RELOAD],
     [422, example("deleteMe", "422", "confirm_required"), RELOAD],
+    [422, example("deleteMe", "422", "user_id_required"), RELOAD],
     [429, example("deleteMe", "429", "rate_limited"), "잠시 후 다시 시도해 주세요"],
     [500, example("deleteMe", "500", "internal_error"), RETRY],
   ])("%i", (status, body, message) => {
@@ -61,6 +62,8 @@ describe("실패 문구", () => {
 
   it("보내기 전에 연결이 끊기거나 다른 계정으로 바뀌었을 때", () => {
     expect(deletionFailureMessage(new NetworkError())).toBe(RETRY);
-    expect(deletionFailureMessage(new OtherOwnerError())).toContain("다른 계정으로 로그인되어 있어 삭제하지 않았어요");
+    expect(deletionFailureMessage(new OtherOwnerError())).toBe(
+      "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요",
+    );
   });
 });

@@ -208,6 +208,14 @@ describe("기록·계정 삭제", () => {
   const KINDS = ["deleteRecords", "deleteAccount"] as const;
   const request = { deleteRecords: "deleteMyMatches", deleteAccount: "deleteMe" } as const;
 
+  it.each(KINDS)("%s: 확인 창에 보인 계정의 ID를 함께 보낸다", async (kind) => {
+    const send = vi.fn(async () => {});
+    const { session } = setup({ [request[kind]]: send });
+    await session.check();
+    await session[kind](A.user_id);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ confirm: true, user_id: A.user_id });
+  });
+
   it("기록을 지우면 이 게임에서 그 회원이 보관한 결과만 지우고 로그인은 유지한다", async () => {
     const { session, calls } = setup();
     await session.check();
@@ -248,6 +256,58 @@ describe("기록·계정 삭제", () => {
     cookie = null;
     await expect(session[kind](B.user_id)).rejects.toMatchObject({ status: 401 });
     expect(calls).not.toContain(request[kind]);
+  });
+
+  describe("확인한 뒤에 계정이 바뀌어 서버가 409 ACCOUNT_MISMATCH를 줄 때", () => {
+    const switched = (kind: (typeof KINDS)[number], next: User | null, overrides: Partial<ApiClient> = {}) =>
+      setup({
+        [request[kind]]: async () => {
+          cookie = next;
+          throw new ApiError(409, example(request[kind], "409", "account_mismatch"));
+        },
+        ...overrides,
+      });
+
+    it.each(KINDS)("%s: 계정을 다시 확인하고 보관한 결과는 지우지 않는다", async (kind) => {
+      const { session, calls } = switched(kind, B);
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(OtherOwnerError);
+      expect(calls).toEqual(["getMe", "getMe", request[kind], "getMe"]);
+      expect(session.getState()).toMatchObject({ status: "member", user: B });
+      expect(pending()).toHaveLength(4);
+    });
+
+    it.each(KINDS)("%s: 그 사이 로그아웃했으면 로그인 만료로 본다", async (kind) => {
+      const { session } = switched(kind, null);
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toMatchObject({ status: 401 });
+      expect(pending()).toHaveLength(4);
+    });
+
+    it.each(KINDS)("%s: 계정을 다시 확인하지 못해도 다른 계정이라고 알린다", async (kind) => {
+      let checks = 0;
+      const getMe = async () => {
+        if (++checks > 2) throw new NetworkError();
+        return A;
+      };
+      const { session } = switched(kind, B, { getMe });
+      await session.check();
+      keepAll();
+      await expect(session[kind](A.user_id)).rejects.toBeInstanceOf(OtherOwnerError);
+      expect(pending()).toHaveLength(4);
+    });
+  });
+
+  it.each(KINDS)("%s: 422면 보관한 결과를 지우지 않고 계정도 다시 묻지 않는다", async (kind) => {
+    const error = new ApiError(422, example(request[kind], "422", "user_id_required"));
+    const { session, calls } = setup({ [request[kind]]: () => Promise.reject(error) });
+    await session.check();
+    keepAll();
+    await expect(session[kind](A.user_id)).rejects.toBe(error);
+    expect(calls).toEqual(["getMe", "getMe", request[kind]]);
+    expect(pending()).toHaveLength(4);
   });
 
   describe("응답을 받지 못했을 때", () => {

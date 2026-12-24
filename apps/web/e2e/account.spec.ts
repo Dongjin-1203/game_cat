@@ -90,6 +90,8 @@ test("계정을 삭제하면 게스트로 홈에 가고 완료를 알린다", as
 for (const [variant, message] of [
   ["not_found", "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요"],
   ["confirm_required", "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요"],
+  ["user_id_required", "삭제하지 못했어요. 새로 고침한 뒤 다시 시도해 주세요"],
+  ["account_mismatch", "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요"],
   ["rate_limited", "잠시 후 다시 시도해 주세요"],
   ["internal_error", "삭제하지 못했어요. 다시 시도해 주세요"],
 ]) {

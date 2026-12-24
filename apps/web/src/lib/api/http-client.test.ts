@@ -4,6 +4,7 @@ import { createHttpClient } from "./http-client";
 import { example } from "./mock-client";
 import { ApiError, isApiError, NetworkError } from "./types";
 
+const DELETE_BODY = { confirm: true, user_id: "8f1c2a7e-0000-4000-8000-000000000001" } as const;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 function setup(respond: () => Response | Promise<Response>) {
@@ -38,8 +39,8 @@ describe("실제 API 클라이언트", () => {
     ["닉네임", "setNickname", ["냥냥"], "PUT", "/me/nickname", { nickname: "냥냥" }],
     ["경기 시작", "startMatch", ["volley-easy"], "POST", "/games/volleyball/matches", { opponent_id: "volley-easy" }],
     ["기록 이전", "claimGuestMatches", [], "POST", "/me/guest-claims", undefined],
-    ["기록 삭제", "deleteMyMatches", [{ confirm: true }], "DELETE", "/games/volleyball/me/matches", { confirm: true }],
-    ["계정 삭제", "deleteMe", [{ confirm: true }], "DELETE", "/me", { confirm: true }],
+    ["기록 삭제", "deleteMyMatches", [DELETE_BODY], "DELETE", "/games/volleyball/me/matches", DELETE_BODY],
+    ["계정 삭제", "deleteMe", [DELETE_BODY], "DELETE", "/me", DELETE_BODY],
   ] as const)("%s 요청의 주소와 본문", async (_, name, args, method, path, body) => {
     const { client, call } = setup(() => json(200, {}));
     await (client[name] as (...values: readonly unknown[]) => Promise<unknown>)(...args);

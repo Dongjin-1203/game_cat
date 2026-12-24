@@ -1,4 +1,4 @@
-import { type APIRequestContext, type Browser, expect, type Page, test } from "@playwright/test";
+import { type APIRequestContext, type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
 import { apiExamples } from "../../src/lib/api/examples.gen";
 import type { MyMatchList, User } from "../../src/lib/api/types";
@@ -9,6 +9,7 @@ import { newAccount, useSyntheticGoogle as fakeGoogle } from "./synthetic-google
 // A-01 기록 삭제·계정 삭제. 앞은 실제 API·DB에 합성 회원 두 명을 만들어 한 명만 지우고, 뒤는 실제 클라이언트의 실패 처리를 본다.
 
 const GAME = "/api/v1/games/volleyball";
+const MISMATCH = "다른 계정으로 로그인되어 있어 삭제하지 않았어요. 창을 닫고 계정을 확인해 주세요";
 const PENDING = "gc.pending_results";
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name });
 const accountButton = (page: Page) => page.getByRole("button", { name: /^내 계정/ });
@@ -38,8 +39,9 @@ async function requestDeletion(page: Page, action: "기록 삭제" | "계정 삭
 test.describe("실제 API", () => {
   async function newMember(browser: Browser) {
     const { account, nickname } = newAccount();
-    const signIn = async () => {
-      const context = await browser.newContext();
+    /** 새 브라우저에서 로그인한다. `context`를 주면 그 브라우저의 새 탭에서 한다. */
+    const signIn = async (context?: BrowserContext) => {
+      context ??= await browser.newContext();
       await fakeGoogle(context, account);
       const page = await context.newPage();
       await page.goto("/");
@@ -155,6 +157,54 @@ test.describe("실제 API", () => {
     await expect(dialog(again, "계정을 삭제했어요")).toBeVisible();
     expect(await everything(other.page.request)).toEqual(before);
   });
+
+  test("삭제를 보내는 순간 다른 탭에서 계정이 바뀌면 어느 계정도 지우지 않는다", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const [mine, other] = await Promise.all([newMember(browser), newMember(browser)]);
+    await Promise.all([forfeit(mine.page, 1), forfeit(other.page, 1)]);
+    // 계정마다 따로 로그인한 브라우저로 서버에 남은 것을 본다
+    const watch = await mine.signIn();
+    await expect(accountButton(watch)).toContainText(mine.nickname);
+    const before = [await everything(watch.request), await everything(other.page.request)];
+
+    for (const [action, path] of [["기록 삭제", "/games/volleyball/me/matches"], ["계정 삭제", "/me"]] as const) {
+      const page = await mine.signIn();
+      await expect(accountButton(page)).toContainText(mine.nickname);
+      await page.goto("/account");
+      await expect(page.getByRole("main")).toContainText(mine.nickname);
+      await keepPending(page, [{ match_id: "mine", user_id: mine.userId }, { match_id: "other", user_id: other.userId }]);
+
+      // 이 탭의 GET /me 확인은 끝났고 DELETE는 아직 서버에 가지 않은 때, 다른 탭에서 로그아웃하고 다른 회원으로 로그인한다
+      const sent: unknown[] = [];
+      await page.route(`**/api/v1${path}`, async (route) => {
+        if (route.request().method() !== "DELETE") return route.continue();
+        sent.push(route.request().postDataJSON());
+        const tab = await page.context().newPage();
+        await tab.goto("/");
+        await accountButton(tab).click();
+        await tab.getByRole("menuitem", { name: "로그아웃" }).click();
+        await expect(tab.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+        await expect.poll(() => tab.evaluate(() => localStorage.getItem("gc.logged_out"))).toBeNull();
+        await expect(accountButton(await other.signIn(page.context()))).toContainText(other.nickname);
+        await route.continue();
+      });
+      const answered = page.waitForResponse((r) => r.request().method() === "DELETE", { timeout: 60_000 });
+      const confirm = await requestDeletion(page, action);
+      const answer = await answered;
+      expect(answer.status()).toBe(409);
+      expect(await answer.json()).toMatchObject({ code: "ACCOUNT_MISMATCH" });
+      expect(sent).toEqual([{ confirm: true, user_id: mine.userId }]);
+      await expect(confirm.getByRole("alert")).toHaveText(MISMATCH);
+      await shot(page, action === "기록 삭제" ? "web-50-a01-error-mismatch-records" : "web-50-a01-error-mismatch-account");
+
+      // 창을 닫으면 지금 계정이 보인다. 보관한 결과와 두 회원의 기록은 그대로다
+      await confirm.getByRole("button", { name: "취소" }).click();
+      await expect(page.getByRole("main")).toContainText(other.nickname);
+      expect(await pendingIds(page)).toEqual(["mine", "other"]);
+      expect([await everything(watch.request), await everything(other.page.request)]).toEqual(before);
+      await page.context().close();
+    }
+  });
 });
 
 test.describe("실패 처리", () => {
@@ -176,6 +226,7 @@ test.describe("실패 처리", () => {
     ["연결 끊김", "offline", UNCONFIRMED],
     ["404", error(404, "NOT_FOUND"), RELOAD],
     ["422", error(422, "VALIDATION_ERROR", { confirm: "REQUIRED" }), RELOAD],
+    ["409 계정 불일치", error(409, "ACCOUNT_MISMATCH"), MISMATCH],
   ] as const) {
     test(`${name}: 창 안에 알리고 다시 누를 수 있다`, async ({ page }) => {
       const calls = await open(page, { "DELETE /me/matches": reply, "DELETE /me": reply });
@@ -207,7 +258,7 @@ test.describe("실패 처리", () => {
     const calls = await open(page, { "GET /me": () => ({ status: 200, body: user }) });
     user = { ...ME, user_id: "00000000-0000-4000-8000-00000000ffff", nickname: "다른냥" };
     const confirm = await requestDeletion(page, "계정 삭제");
-    await expect(confirm.getByRole("alert")).toContainText("다른 계정으로 로그인되어 있어 삭제하지 않았어요");
+    await expect(confirm.getByRole("alert")).toHaveText(MISMATCH);
     await confirm.getByRole("button", { name: "취소" }).click();
     await expect(page.getByRole("main")).toContainText("다른냥");
     expect(calls.filter((c) => c.startsWith("DELETE"))).toEqual([]);
