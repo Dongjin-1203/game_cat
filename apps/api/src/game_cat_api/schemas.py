@@ -7,9 +7,9 @@ import binascii
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
@@ -89,6 +89,24 @@ class LoginResponse(BaseModel):
 
 class NicknameRequest(_Request):
     nickname: str = Field(max_length=64)
+
+
+class DeleteConfirmRequest(_Request):
+    confirm: Literal[True]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _object_only(cls, value: Any) -> Any:
+        # 본문이 객체가 아니면 confirm이 없는 것과 같다.
+        return value if isinstance(value, dict) else {}
+
+    @field_validator("confirm", mode="before")
+    @classmethod
+    def _must_be_true(cls, value: Any) -> Any:
+        # "true"나 1은 확인으로 보지 않는다.
+        if value is not True:
+            raise PydanticCustomError("gc_required", "confirm must be true")
+        return value
 
 
 class GuestSummary(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -11,11 +12,21 @@ from sqlalchemy import select
 from volley_core import NUM_ACTIONS, OBS_SIZE
 from volley_core.constants import RULES_VERSION
 
+from game_cat_api.config import get_settings
 from game_cat_api.models import AiModel
 from game_cat_api.opponents_import import register
 from tests.support import BASE
 
-REPO_MANIFEST = Path(__file__).resolve().parents[3] / "apps/web/public/models/manifest.json"
+REPO_MANIFEST = Path(get_settings().model_weights_dir) / "manifest.json"
+WEIGHTS = bytes(4 * ((OBS_SIZE + 1) * 8 + (8 + 1) * NUM_ACTIONS))
+WEIGHTS_SHA256 = hashlib.sha256(WEIGHTS).hexdigest()
+
+
+@pytest.fixture
+def weights_dir(tmp_path):
+    for name in ("volley-synthetic", "a", "b", "ok", "sampling", "bad-layers"):
+        (tmp_path / f"{name}.bin").write_bytes(WEIGHTS)
+    return tmp_path
 
 
 def entry(opponent_id: str = "volley-synthetic", **overrides):
@@ -44,8 +55,8 @@ def rows(db):
     return db.scalars(select(AiModel).order_by(AiModel.deployed_at)).all()
 
 
-def test_field_names_map_to_the_model(db):
-    report = register(db, {"models": [entry()]})
+def test_field_names_map_to_the_model(db, weights_dir):
+    report = register(db, {"models": [entry()]}, weights_dir)
     db.commit()
 
     assert report.added == ["volley-synthetic"]
@@ -63,6 +74,7 @@ def test_field_names_map_to_the_model(db):
         "frame_skip": 4,
         "temperature": 0.0,
         "reaction_delay": 6,
+        "weights_sha256": WEIGHTS_SHA256,
     }
     assert model.source is None
     assert (model.name, model.difficulty, model.elo) == ("합성 고양이", "normal", 1100.0)
@@ -71,21 +83,21 @@ def test_field_names_map_to_the_model(db):
     assert model.retired_at is None
 
 
-def test_running_twice_creates_no_duplicates(db):
+def test_running_twice_creates_no_duplicates(db, weights_dir):
     manifest = {"models": [entry("a"), entry("b", difficulty="hard")]}
-    register(db, manifest)
+    register(db, manifest, weights_dir)
     db.commit()
-    again = register(db, copy.deepcopy(manifest))
+    again = register(db, copy.deepcopy(manifest), weights_dir)
     db.commit()
 
     assert sorted(again.unchanged) == ["a", "b"] and again.added == again.replaced == []
     assert len(rows(db)) == 2
 
 
-def test_changed_entry_retires_the_current_deployment(db):
-    register(db, {"models": [entry(elo=1100)]})
+def test_changed_entry_retires_the_current_deployment(db, weights_dir):
+    register(db, {"models": [entry(elo=1100)]}, weights_dir)
     db.commit()
-    report = register(db, {"models": [entry(elo=1150)]})
+    report = register(db, {"models": [entry(elo=1150)]}, weights_dir)
     db.commit()
 
     assert report.replaced == ["volley-synthetic"]
@@ -94,7 +106,20 @@ def test_changed_entry_retires_the_current_deployment(db):
     assert new.retired_at is None and new.elo == 1150.0
 
 
-def test_incompatible_or_invalid_entries_are_not_registered(db):
+def test_changed_weights_retire_the_current_deployment(db, weights_dir):
+    """같은 이름의 파일이 바뀌면 다시 등록해야 새 해시로 대조한다."""
+    register(db, {"models": [entry()]}, weights_dir)
+    db.commit()
+    (weights_dir / "volley-synthetic.bin").write_bytes(b"\x01" + WEIGHTS[1:])
+    report = register(db, {"models": [entry()]}, weights_dir)
+    db.commit()
+
+    assert report.replaced == ["volley-synthetic"]
+    old, new = rows(db)
+    assert old.model["weights_sha256"] == WEIGHTS_SHA256 != new.model["weights_sha256"]
+
+
+def test_incompatible_or_invalid_entries_are_not_registered(db, weights_dir):
     manifest = {
         "models": [
             entry("old-rules", rules_version=RULES_VERSION - 1),
@@ -103,10 +128,14 @@ def test_incompatible_or_invalid_entries_are_not_registered(db):
             entry("other-game", game_id="no-such-game"),
             entry("bad-difficulty", difficulty="legend"),
             {k: v for k, v in entry("no-file").items() if k != "file"},
+            entry("no-weights"),
+            entry("sampling", temperature=0.05),
+            entry("bad-layers", layers=[[OBS_SIZE, 9], [9, NUM_ACTIONS]]),
+            entry("escape", file="/models/..\\ok.bin"),
             entry("ok"),
         ]
     }
-    report = register(db, manifest)
+    report = register(db, manifest, weights_dir)
     db.commit()
 
     assert report.added == ["ok"]
@@ -117,20 +146,25 @@ def test_incompatible_or_invalid_entries_are_not_registered(db):
         "other-game",
         "bad-difficulty",
         "no-file",
+        "no-weights",
+        "sampling",
+        "bad-layers",
+        "escape",
     ]
+    assert "temperature" in dict(report.skipped)["sampling"]
     assert [m.opponent_id for m in rows(db)] == ["ok"]
 
 
-@pytest.mark.skipif(
-    not REPO_MANIFEST.is_file(), reason="저장소의 웹 manifest가 없는 환경(api 이미지)이라 건너뜀"
-)
 def test_repository_manifest_registers_and_lists_without_source(client, db):
     manifest = json.loads(REPO_MANIFEST.read_text(encoding="utf-8"))
-    report = register(db, manifest)
+    report = register(db, manifest, REPO_MANIFEST.parent)
     db.commit()
     assert report.skipped == [] and len(report.added) == len(manifest["models"])
 
     items = client.get(f"{BASE}/games/volleyball/opponents").json()["items"]
     assert {i["opponent_id"] for i in items} == {m["id"] for m in manifest["models"]}
+    # 서버 전용 해시는 DB에만 있고 응답에 나가지 않는다
+    assert all(len(m.model["weights_sha256"]) == 64 for m in rows(db))
+    assert "sha256" not in json.dumps(items)
     # MLflow 출처는 응답에 나가지 않는다
     assert all("source" not in i and "source" not in i["model"] for i in items)

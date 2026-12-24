@@ -45,7 +45,7 @@ docker compose exec api python -m game_cat_api.opponents_import /srv/models/mani
 
 `init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣고, `compose.yaml`은 프로젝트 이름을 이 값에서만 가져온다(`name: ${COMPOSE_PROJECT_NAME:?...}`). 그래서 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고, 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. 값이 없거나 비면 compose가 폴더 이름으로 돌아가지 않고 멈춘다. 이전에 만든 `.env`라 값이 없으면 `python scripts/init_env.py`를 다시 실행한다. `.env`는 그대로 두고 넣을 한 줄을 알려 준다.
 
-API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라도 없거나 비면 시작하지 않고 빠진 이름만 알린다. 로컬에서는 `compose.yaml`이 `DATABASE_URL`을 만들고, 나머지 둘은 `.env`에서 온다. `GOOGLE_CLIENT_ID`의 로컬 기본값은 가짜라 구글 로그인만 401로 실패한다.
+API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라도 없거나 약하거나 예시용 자리표시값이면 시작하지 않고(`--lifespan off`로 띄워도 모든 요청을 500으로 거부한다) 이름과 사유만 알린다. DB 비밀번호는 16자, `EMAIL_HMAC_KEY`는 32자 이상이어야 한다. 로컬에서는 `compose.yaml`이 `DATABASE_URL`을 만들고, 나머지 둘은 `.env`에서 온다. `GOOGLE_CLIENT_ID`의 로컬 기본값은 가짜라 구글 로그인만 401로 실패한다. 이 가짜 값은 웹 출처(`ALLOWED_ORIGINS`)와 DB가 모두 로컬일 때만 받는다.
 
 **이미 `.env`가 있으면** 아래 두 이름을 직접 넣는다. `python scripts/init_env.py`를 다시 실행하면 빠진 이름을 알려 주고, `.env`는 바꾸지 않는다.
 
@@ -54,7 +54,7 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
 
-끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터까지 삭제).
+끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터와 저장된 리플레이까지 삭제).
 
 ## 테스트와 검사
 CI(GitHub Actions)가 PR마다 같은 검사를 한다. 로컬에서 따로 돌릴 때:

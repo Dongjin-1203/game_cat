@@ -46,10 +46,10 @@ SPEC_OPS = dict(_operations(SPEC))
 IMPL_OPS = dict(_operations(IMPL))
 
 
-def test_strict_contract_passes_with_all_14_operations():
+def test_strict_contract_passes_with_all_16_operations():
     report = compare(SPEC, IMPL, strict=True)
     assert report.errors == [] and report.warnings == []
-    assert report.checked == 14
+    assert report.checked == 16
 
 
 def test_servers_prefix():

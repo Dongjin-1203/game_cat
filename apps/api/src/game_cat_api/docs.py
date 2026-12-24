@@ -51,5 +51,10 @@ def errors(*codes: int, headers: dict[int, dict[str, Any]] | None = None) -> dic
     return out
 
 
+def required_body(security_extra: dict[str, Any]) -> dict[str, Any]:
+    """처리기에서 직접 확인하느라 기본값을 둔 본문을 문서에는 필수로 적는다."""
+    return {**security_extra, "requestBody": {"required": True}}
+
+
 def security(*alternatives: dict[str, list[str]]) -> dict[str, Any]:
     return {"security": list(alternatives)}

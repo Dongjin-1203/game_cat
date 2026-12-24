@@ -43,6 +43,20 @@ export const apiExamples = {
       "internal_error": {"code":"INTERNAL_ERROR","message":"internal error"} satisfies S["Error"],
     },
   },
+  deleteMe: {
+    "401": {
+      "unauthorized": {"code":"UNAUTHORIZED","message":"login required"} satisfies S["Error"],
+    },
+    "422": {
+      "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+    },
+    "429": {
+      "rate_limited": {"code":"RATE_LIMITED","message":"too many requests"} satisfies S["Error"],
+    },
+    "500": {
+      "internal_error": {"code":"INTERNAL_ERROR","message":"internal error"} satisfies S["Error"],
+    },
+  },
   setNickname: {
     "200": {
       "saved": {"user_id":"8f1c2a7e-0000-4000-8000-000000000001","nickname":"테스트냥01"} satisfies S["User"],
@@ -201,6 +215,24 @@ export const apiExamples = {
       "invalid_filter": {"code":"VALIDATION_ERROR","message":"unsupported filter value","fields":{"filter":"INVALID_FORMAT"}} satisfies S["Error"],
       "invalid_result_filter": {"code":"VALIDATION_ERROR","message":"unsupported result value","fields":{"result":"INVALID_FORMAT"}} satisfies S["Error"],
       "invalid_cursor": {"code":"VALIDATION_ERROR","message":"cursor is invalid","fields":{"cursor":"INVALID_FORMAT"}} satisfies S["Error"],
+    },
+    "500": {
+      "internal_error": {"code":"INTERNAL_ERROR","message":"internal error"} satisfies S["Error"],
+    },
+  },
+  deleteMyMatches: {
+    "401": {
+      "unauthorized": {"code":"UNAUTHORIZED","message":"login required"} satisfies S["Error"],
+    },
+    "404": {
+      "not_found": {"code":"NOT_FOUND","message":"resource not found"} satisfies S["Error"],
+    },
+    "422": {
+      "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+      "invalid_game_id": {"code":"VALIDATION_ERROR","message":"game_id has an invalid format","fields":{"game_id":"INVALID_FORMAT"}} satisfies S["Error"],
+    },
+    "429": {
+      "rate_limited": {"code":"RATE_LIMITED","message":"too many requests"} satisfies S["Error"],
     },
     "500": {
       "internal_error": {"code":"INTERNAL_ERROR","message":"internal error"} satisfies S["Error"],

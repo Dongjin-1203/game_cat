@@ -61,7 +61,14 @@ export interface paths {
         get: operations["getMe"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * 계정 삭제 (계정 화면)
+         * @description 모든 게임의 내 기록(`DELETE /games/{game_id}/me/matches`와 같은 범위)과 회원 정보, 이 회원의 모든 세션을 지우고
+         *     세션 쿠키 삭제 `Set-Cookie`를 준다. 되돌릴 수 없다.
+         *     익명 학습 사본과 AI 상대 Elo는 남는다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+         *     `Origin` 확인에 실패하면 `401 UNAUTHORIZED`. 호출 제한: 회원별 1시간 5회.
+         */
+        delete: operations["deleteMe"];
         options?: never;
         head?: never;
         patch?: never;
@@ -295,7 +302,14 @@ export interface paths {
         get: operations["listMyMatches"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * 이 게임의 내 기록 삭제 (계정 화면)
+         * @description 이 게임의 내 기록(원본 리플레이, 경기 기록, 계정으로 옮긴 게스트 기록, 전적, 리더보드 항목)을 지운다. 계정은 남는다.
+         *     되돌릴 수 없다. 지울 것이 없어도 `204`다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+         *     익명 학습 사본과 AI 상대 Elo는 남는다. `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
+         *     호출 제한: 회원별 1시간 5회.
+         */
+        delete: operations["deleteMyMatches"];
         options?: never;
         head?: never;
         patch?: never;
@@ -524,6 +538,11 @@ export interface components {
              *     64자를 넘는 입력도 `TOO_LONG`이다.
              */
             nickname: string;
+        };
+        /** @description 기록 삭제와 계정 삭제의 확인. `true`가 아니면 `422`(`fields.confirm` = `REQUIRED`). */
+        DeleteConfirmRequest: {
+            /** @constant */
+            confirm: true;
         };
         GuestSummary: {
             /** @description 아직 옮기지 않은, 결과가 정해진 게스트 경기 수(모든 게임 합계, 서버가 끝낸 forfeit 포함) */
@@ -996,6 +1015,41 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    deleteMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description 계정 삭제 완료(본문 없음). 세션 쿠키를 지운다. */
+            204: {
+                headers: {
+                    "Set-Cookie": components["headers"]["ClearSessionCookie"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description `confirm`이 `true`가 아님(본문 없음 포함) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setNickname: {
         parameters: {
             query?: never;
@@ -1306,6 +1360,47 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ListValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteMyMatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 게임 ID. 소문자·숫자·`-`만. 등록되지 않았으면 `404`, 형식이 틀리면 `422`(`INVALID_FORMAT`).
+                 * @example volleyball
+                 */
+                game_id: components["parameters"]["GameId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description 기록 삭제 완료(본문 없음) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description `confirm`이 `true`가 아님(본문 없음 포함), 경로 변수 형식 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
     };
