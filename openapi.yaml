@@ -397,10 +397,10 @@ paths:
                   value:
                     items:
                       - opponent_id: volley-easy
-                        name: 아기 고양이
+                        name: 초급 AI
                         difficulty: easy
                         algorithm: dqn
-                        tagline: 공을 쫓아다니느라 바쁜 고양이
+                        tagline: 공만 보면 일단 달려들고 보는 새내기
                         character_key: kitten
                         elo: null
                         deployed_at: '2026-12-17T01:00:00Z'
@@ -414,10 +414,10 @@ paths:
                           temperature: 0.3
                           reaction_delay: 8
                       - opponent_id: volley-hard
-                        name: 베테랑 고양이
+                        name: 고급 AI
                         difficulty: hard
                         algorithm: dqn
-                        tagline: 빈틈을 노려 스파이크를 꽂는 고양이
+                        tagline: 빈틈을 놓치지 않고 스파이크를 꽂는다
                         character_key: veteran
                         elo: 1258
                         deployed_at: '2026-12-17T01:00:00Z'
@@ -488,7 +488,7 @@ paths:
                     user_side: left
                     opponent:
                       opponent_id: volley-hard
-                      name: 베테랑 고양이
+                      name: 고급 AI
                       difficulty: hard
                       algorithm: dqn
         '401':
@@ -890,7 +890,7 @@ paths:
                         started_at: '2026-12-23T05:02:00Z'
                         opponent:
                           opponent_id: volley-hard
-                          name: 베테랑 고양이
+                          name: 고급 AI
                           difficulty: hard
                           algorithm: dqn
                         status: completed
@@ -907,7 +907,7 @@ paths:
                         started_at: '2026-12-23T04:38:00Z'
                         opponent:
                           opponent_id: volley-normal
-                          name: 훈련생 고양이
+                          name: 중급 AI
                           difficulty: normal
                           algorithm: dqn
                         status: forfeit
@@ -924,7 +924,7 @@ paths:
                         started_at: '2026-12-22T12:00:00Z'
                         opponent:
                           opponent_id: volley-normal
-                          name: 훈련생 고양이
+                          name: 중급 AI
                           difficulty: normal
                           algorithm: dqn
                         status: forfeit
@@ -941,7 +941,7 @@ paths:
                         started_at: '2026-12-21T09:00:00Z'
                         opponent:
                           opponent_id: volley-normal
-                          name: 훈련생 고양이
+                          name: 중급 AI
                           difficulty: normal
                           algorithm: dqn
                         status: forfeit
@@ -996,7 +996,7 @@ paths:
                     started_at: '2026-12-23T05:02:00Z'
                     opponent:
                       opponent_id: volley-hard
-                      name: 베테랑 고양이
+                      name: 고급 AI
                       difficulty: hard
                       algorithm: dqn
                     result: win
@@ -1021,7 +1021,7 @@ paths:
                     started_at: '2026-12-23T06:00:00Z'
                     opponent:
                       opponent_id: volley-hard
-                      name: 베테랑 고양이
+                      name: 고급 AI
                       difficulty: hard
                       algorithm: dqn
                     result: loss
@@ -1046,7 +1046,7 @@ paths:
                     started_at: '2026-12-23T05:20:00Z'
                     opponent:
                       opponent_id: volley-hard
-                      name: 베테랑 고양이
+                      name: 고급 AI
                       difficulty: hard
                       algorithm: dqn
                     result: loss
@@ -1118,7 +1118,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-champion
-                          name: 챔피언 고양이
+                          name: 최강 AI
                           difficulty: champion
                           algorithm: dqn
                           user_win_rate: 0.04
@@ -1139,7 +1139,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-hard
-                          name: 베테랑 고양이
+                          name: 고급 AI
                           difficulty: hard
                           algorithm: dqn
                           user_win_rate: 0.21
@@ -1175,7 +1175,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-champion
-                          name: 챔피언 고양이
+                          name: 최강 AI
                           difficulty: champion
                           algorithm: dqn
                           user_win_rate: 0.04
@@ -1196,7 +1196,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-hard
-                          name: 베테랑 고양이
+                          name: 고급 AI
                           difficulty: hard
                           algorithm: dqn
                           user_win_rate: 0.21
@@ -1267,7 +1267,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-champion
-                          name: 챔피언 고양이
+                          name: 최강 AI
                           difficulty: champion
                           algorithm: dqn
                           user_win_rate: 0.04
@@ -1278,7 +1278,7 @@ paths:
                         is_me: false
                         ai:
                           opponent_id: volley-hard
-                          name: 베테랑 고양이
+                          name: 고급 AI
                           difficulty: hard
                           algorithm: dqn
                           user_win_rate: 0.21
@@ -1329,7 +1329,7 @@ paths:
                     above:
                       kind: ai
                       opponent_id: volley-hard
-                      name: 베테랑 고양이
+                      name: 고급 AI
                       elo: 1258
                       elo_gap: 62
                 ranked_below_user:
@@ -1776,7 +1776,7 @@ components:
           $ref: '#/components/schemas/OpponentIdValue'
         name:
           type: string
-          examples: [베테랑 고양이]
+          examples: [고급 AI]
         difficulty:
           $ref: '#/components/schemas/Difficulty'
         algorithm:

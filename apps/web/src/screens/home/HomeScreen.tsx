@@ -103,7 +103,7 @@ export function HomeScreen() {
           >
             빠른 대전
           </Button>
-          <Caption>마지막 상대와 바로 시작 (첫 판: {list[0]?.name ?? "아기 고양이"})</Caption>
+          <Caption>마지막 상대와 바로 시작 (첫 판: {list[0]?.name ?? "초급 AI"})</Caption>
         </ActionColumn>
         }
       />

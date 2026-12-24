@@ -549,7 +549,7 @@ export interface components {
         /** @description 배포된 AI 상대(H-01 상대 카드) */
         Opponent: {
             opponent_id: components["schemas"]["OpponentIdValue"];
-            /** @example 베테랑 고양이 */
+            /** @example 고급 AI */
             name: string;
             difficulty: components["schemas"]["Difficulty"];
             algorithm: components["schemas"]["Algorithm"];
