@@ -99,6 +99,7 @@ WEAK = {
     "padded-short": lambda n: secrets.token_hex(n)[: n - 1] + "  ",
     "one-char": lambda n: "a" * (n * 2),
     "two-chars": lambda n: "ab" * n,
+    "few-chars": lambda n: "a" * n + "bcd",
     "repeated-block": lambda n: secrets.token_hex(n // 4) * 2,
     "change-me": lambda n: "CHANGE-ME-" + secrets.token_hex(n),
     "example": lambda n: secrets.token_hex(n) + "_example",
