@@ -59,12 +59,10 @@ class Settings(BaseSettings):
     @field_validator("training_copy_enabled", mode="before")
     @classmethod
     def _only_true_or_false(cls, value: Any) -> Any:
-        """1, yes, on 같은 값이나 빈 값으로 뜻하지 않게 켜지지 않게 true와 false만 받는다."""
-        if isinstance(value, bool) or (
-            isinstance(value, str) and value.lower() in ("true", "false")
-        ):
+        """뜻하지 않게 켜지지 않게 소문자 true와 false만 받는다(TRUE, True, 1, yes, 빈 값은 거부)."""
+        if isinstance(value, bool) or (isinstance(value, str) and value in ("true", "false")):
             return value
-        raise ValueError("true 또는 false만 쓸 수 있습니다")
+        raise ValueError("소문자 true 또는 false만 쓸 수 있습니다")
 
     @property
     def origin_list(self) -> list[str]:

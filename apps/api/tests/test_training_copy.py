@@ -385,15 +385,15 @@ def test_copy_is_off_by_default(monkeypatch):
     assert Settings().training_copy_enabled is False
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"), [("true", True), ("True", True), ("false", False), ("FALSE", False)]
-)
-def test_copy_setting_accepts_true_and_false(monkeypatch, value, expected):
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+def test_copy_setting_accepts_lowercase_true_and_false(monkeypatch, value, expected):
     monkeypatch.setenv("TRAINING_COPY_ENABLED", value)
     assert Settings().training_copy_enabled is expected
 
 
-@pytest.mark.parametrize("value", ["", "1", "0", "yes", "on", "t", "enabled", " true"])
+@pytest.mark.parametrize(
+    "value", ["TRUE", "True", "FALSE", "False", "", "1", "0", "yes", "on", "t", " true"]
+)
 def test_copy_setting_rejects_other_values(monkeypatch, value):
     monkeypatch.setenv("TRAINING_COPY_ENABLED", value)
     with pytest.raises(ValidationError):

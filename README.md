@@ -58,7 +58,7 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 
 정리 작업: `docker compose exec api python -m game_cat_api.jobs`. 60일 지난 원본 리플레이와 옮기지 않은 게스트, 만료된 세션, 제한 시간이 끝난 호출 제한 행을 지우고 건수를 출력한다. 자동으로 매일 돌리는 연결은 8단계에서 한다.
 
-선택 환경 변수 `TRAINING_COPY_ENABLED`(기본 `false`, `true`와 `false`만 허용): 정리 작업이 원본을 지울 때 학습 사본을 만들지 정한다. **지금은 만들지 않는다.** 재식별 문제(F01, 높음)가 열려 있어, 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고 Security 재검수를 통과한 뒤에만 켠다. 자세한 조건은 [back-model.md 7절](docs/api/back-model.md#학습용-익명-사본)에 있다. `compose.yaml`은 이 값을 API에 넘기지 않으므로 `.env`에 적어도 켜지지 않는다.
+선택 환경 변수 `TRAINING_COPY_ENABLED`(기본 `false`, 소문자 `true`와 `false`만 허용하고 `TRUE`, `1`, 빈 값 등은 서버와 정리 작업이 시작할 때 거부): 정리 작업이 원본을 지울 때 학습 사본을 만들지 정한다. **지금은 만들지 않는다.** 재식별 문제(F01, 높음)가 열려 있어, 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고 Security 재검수를 통과한 뒤에만 켠다. 자세한 조건은 [back-model.md 7절](docs/api/back-model.md#학습용-익명-사본)에 있다. `compose.yaml`은 이 값을 API에 넘기지 않으므로 `.env`에 적어도 켜지지 않는다.
 
 끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터와 저장된 리플레이까지 삭제).
 
