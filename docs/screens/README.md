@@ -50,7 +50,7 @@ MVP 제외: 설정, AI 모델 상세, 유저 검색, 행동 복제 데이터 루
 - 비활성: 투명도 50%와 커서 금지(not-allowed).
 - 카드와 버튼: 모서리 12, 테두리 2px, 오른쪽 아래 4px 단색 그림자.
 - 글꼴: 제목 Bagel Fat One, 본문 Noto Sans KR.
-- 난이도 배지(바탕/글자): 쉬움 #bbf7d0/#14532d, 보통 #fed7aa/#7c2d12, 어려움 #be123c/#ffffff, 최강 #1f1a2e/#ffffff. 모두 AA(4.5:1) 이상.
+- 난이도 배지(바탕/글자): 초급 AI(`easy`) #bbf7d0/#14532d, 중급 AI(`normal`) #fed7aa/#7c2d12, 고급 AI(`hard`) #be123c/#ffffff, 최강 AI(`champion`) #1f1a2e/#ffffff. 모두 AA(4.5:1) 이상.
 - 고양이, 공, 코트 그림은 오리지널 에셋으로 따로 만든다. 다른 게임의 이름·캐릭터·그림 스타일을 쓰지 않는다.
 
 ## 공통 상태
