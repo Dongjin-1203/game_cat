@@ -69,8 +69,40 @@ def test_existing_env_without_project_name_warns(init_env, repo, capsys, content
     assert (repo / ".env").read_text(encoding="utf-8") == content  # 내용을 바꾸지 않는다
 
 
-def test_existing_env_with_project_name_is_kept(init_env, repo):
-    content = "COMPOSE_PROJECT_NAME=game-cat-x-1234\nPOSTGRES_PASSWORD=synthetic\n"
+def test_created_env_has_server_keys_and_prints_no_value(init_env, repo, capsys):
+    assert init_env.main(repo) == 0
+
+    text = (repo / ".env").read_text(encoding="utf-8")
+    values = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
+    printed = capsys.readouterr()
+    assert all(init_env.has_value(text, name) for name in init_env.SERVER_KEYS)
+    leaked = any(
+        values[name] in printed.out + printed.err
+        for name in ("POSTGRES_PASSWORD", "EMAIL_HMAC_KEY")
+    )
+    assert not leaked
+    assert init_env.main(repo) == 0  # 새로 만든 .env는 다시 실행해도 경고가 없다
+
+
+@pytest.mark.parametrize("missing", ["GOOGLE_CLIENT_ID", "EMAIL_HMAC_KEY"])
+def test_existing_env_without_server_key_names_only_that_key(init_env, repo, capsys, missing):
+    names = ("COMPOSE_PROJECT_NAME", "GOOGLE_CLIENT_ID", "EMAIL_HMAC_KEY")
+    content = "".join(f"{name}={'' if name == missing else 'synthetic'}\n" for name in names)
+    (repo / ".env").write_text(content, encoding="utf-8")
+
+    assert init_env.main(repo) == 1
+
+    err = capsys.readouterr().err
+    assert [name for name in names if name in err] == [missing]
+    assert "synthetic" not in err
+    assert (repo / ".env").read_text(encoding="utf-8") == content
+
+
+def test_existing_complete_env_is_kept(init_env, repo):
+    content = (
+        "COMPOSE_PROJECT_NAME=game-cat-x-1234\nPOSTGRES_PASSWORD=synthetic\n"
+        "GOOGLE_CLIENT_ID=synthetic\nEMAIL_HMAC_KEY=synthetic\n"
+    )
     (repo / ".env").write_text(content, encoding="utf-8")
 
     assert init_env.main(repo) == 0
