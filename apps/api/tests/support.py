@@ -39,9 +39,18 @@ from game_cat_api.replay_check import (
 API_DIR = Path(__file__).resolve().parents[1]
 ORIGIN = "http://localhost:3000"
 BASE = "/api/v1"
-SYNTHETIC_CLIENT_ID = "synthetic-client.apps.example.test"
-# 실행할 때마다 만드는 합성 키. 코드에 값을 적지 않는다(비밀값 검사 오탐 방지).
-SYNTHETIC_HMAC_KEY = secrets.token_hex(16)
+
+
+def synthetic_client_id() -> str:
+    """구글이 발급하는 형식의 합성 클라이언트 ID(실제로 없는 값)."""
+    number = secrets.randbelow(10**12)
+    return f"{number:012d}-{secrets.token_hex(16)}.apps.googleusercontent.com"
+
+
+# 실행할 때마다 만드는 합성 값. 코드에 값을 적지 않는다(비밀값 검사 오탐 방지).
+SYNTHETIC_CLIENT_ID = synthetic_client_id()
+SYNTHETIC_HMAC_KEY = secrets.token_hex(32)
+SYNTHETIC_DB_PASSWORD = secrets.token_hex(16)
 TABLES = ("rate_limits", "matches", "sessions", "user_game_ratings", "guests", "ai_models", "users")
 
 
@@ -130,7 +139,7 @@ def make_app_client(
     # 서버 시작 확인을 통과할 합성 값. DB는 위 `_db`로만 접속하므로 주소는 쓰이지 않는다.
     overrides = {
         "replay_dir": str(tmp_path / "replays"),
-        "database_url": "postgresql://unused.invalid/unused_test",
+        "database_url": f"postgresql://unused:{SYNTHETIC_DB_PASSWORD}@unused.invalid/unused_test",
         "google_client_id": SYNTHETIC_CLIENT_ID,
         "email_hmac_key": SYNTHETIC_HMAC_KEY,
     }

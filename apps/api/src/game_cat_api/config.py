@@ -1,6 +1,6 @@
 """환경 변수로 받는 서버 설정. 값은 `.env`(로컬)나 배포 환경의 비밀 저장소에서 들어온다.
 
-`REQUIRED_SETTINGS`는 비어 있으면 서버가 시작하지 않는 값이다(`check_required_settings`).
+`REQUIRED_SETTINGS`는 없거나 약하면 서버가 시작하지 않는 값이다(`settings_check.py`).
 호출 제한 값은 코드에 고정하지 않고 여기서 바꿀 수 있게 둔다(back-model.md 8절).
 """
 
@@ -13,10 +13,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 없거나 비면(공백만 있어도) 서버가 시작을 거부하는 설정. 기본값으로 넘어가지 않는다.
 REQUIRED_SETTINGS = ("database_url", "google_client_id", "email_hmac_key")
-
-
-class MissingSettingsError(RuntimeError):
-    """필수 설정이 없다. 메시지에는 환경 변수 이름만 담고 값은 담지 않는다."""
 
 
 class Settings(BaseSettings):
@@ -53,15 +49,6 @@ class Settings(BaseSettings):
     @property
     def origin_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
-
-
-def check_required_settings(settings: Settings) -> None:
-    """필수 설정이 하나라도 없거나 비면 빠진 이름을 모두 알리고 멈춘다."""
-    missing = [
-        name.upper() for name in REQUIRED_SETTINGS if not (getattr(settings, name) or "").strip()
-    ]
-    if missing:
-        raise MissingSettingsError(f"필수 환경 변수가 없거나 비어 있습니다: {', '.join(missing)}")
 
 
 @lru_cache
