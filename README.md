@@ -11,6 +11,7 @@
 ## 문서
 - [docs/design.md](docs/design.md) — 설계 문서
 - [docs/screens/README.md](docs/screens/README.md) — 0단계 화면 명세
+- [docs/api/opponents-import.md](docs/api/opponents-import.md) — AI 상대 등록 절차
 - [docs/devlog/](docs/devlog/) — 개발 일지 (초기화 전 기록)
 - [docs/ppo-integration-plan.md](docs/ppo-integration-plan.md) — PPO 도입 계획 (초기화 전 기록)
 
@@ -31,7 +32,7 @@
 python scripts/init_env.py        # 처음 한 번: .env를 만든다(DB 비밀번호와 EMAIL_HMAC_KEY는 무작위)
 docker compose up --build         # DB, API, 웹을 띄운다
 docker compose exec api alembic upgrade head   # 다른 터미널에서: DB 테이블을 만든다(처음 한 번, 마이그레이션이 추가됐을 때)
-docker compose exec -T api python -m game_cat_api.opponents_import /dev/stdin < apps/web/public/models/manifest.json   # AI 상대를 등록한다(처음 한 번, manifest가 바뀌었을 때. PowerShell이면 Git Bash에서)
+docker compose exec api python -m game_cat_api.opponents_import /srv/models/manifest.json   # AI 상대를 등록한다(처음 한 번, manifest나 가중치가 바뀌었을 때)
 ```
 
 - 웹: http://localhost:3000
@@ -39,6 +40,10 @@ docker compose exec -T api python -m game_cat_api.opponents_import /dev/stdin < 
 - 웹은 같은 주소의 `/api/v1`로 API를 부르고, Next 서버가 `API_ORIGIN`으로 넘긴다. 쿠키 때문에 `127.0.0.1`이 아니라 `localhost`로 연다.
 - API 없이 화면만 볼 때: `cd apps/web && NEXT_PUBLIC_API_MODE=mock npm run dev`(openapi.yaml 예시로 그리는 가데이터 모드)
 - DB: `127.0.0.1:5432`(이 PC에서만 접속)
+
+상대 등록은 위 명령처럼 api 이미지 안의 `/srv/models/manifest.json`으로 한다. 등록 명령은 manifest와 같은 폴더의 가중치(`.bin`)도 읽으므로, manifest만 다른 폴더에 두거나 표준 입력으로 넘기면 상대를 모두 건너뛴다. 끝나면 출력의 `skipped`가 0인지 본다. Windows의 Git Bash는 `/srv/...`를 Windows 경로로 바꾸므로 명령 앞에 `MSYS_NO_PATHCONV=1`을 붙인다(PowerShell은 그대로 쓴다).
+
+서버가 AI 입력을 대조하기 전(#41 이전)에 등록한 상대는 가중치 해시가 없어 결과 저장이 500으로 실패한다. 이미지를 다시 만들고 상대를 한 번 다시 등록한다. 자세한 절차는 [AI 상대 등록 절차](docs/api/opponents-import.md)를 본다.
 
 `init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣고, `compose.yaml`은 프로젝트 이름을 이 값에서만 가져온다(`name: ${COMPOSE_PROJECT_NAME:?...}`). 그래서 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고, 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. 값이 없거나 비면 compose가 폴더 이름으로 돌아가지 않고 멈춘다. 이전에 만든 `.env`라 값이 없으면 `python scripts/init_env.py`를 다시 실행한다. `.env`는 그대로 두고 넣을 한 줄을 알려 준다.
 
@@ -50,6 +55,8 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 - `EMAIL_HMAC_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(32))"`로 만든 값. 직접 정하면 32자 이상으로 하고 영문, 숫자, `-`, `_`만 쓴다(`$`가 있으면 compose가 변수로 풀어 값이 바뀐다).
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`를 바꾼다. `.env`는 저장소에 올리지 않는다.
+
+정리 작업: `docker compose exec api python -m game_cat_api.jobs`. 60일 지난 원본 리플레이와 옮기지 않은 게스트, 만료된 세션, 제한 시간이 끝난 호출 제한 행을 지우고 건수를 출력한다. 자동으로 매일 돌리는 연결은 8단계에서 한다.
 
 끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터와 저장된 리플레이까지 삭제).
 
