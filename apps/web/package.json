@@ -10,6 +10,7 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "api:types": "openapi-typescript ../../openapi.yaml --output src/lib/api/schema.d.ts",
     "api:mock": "node scripts/gen-mock.mjs",
     "api:mock:check": "node scripts/gen-mock.mjs --check"
@@ -25,6 +26,7 @@
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19",
