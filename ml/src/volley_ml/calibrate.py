@@ -26,7 +26,7 @@ the registry if any tier's verification is invalid.
 
     uv run volley-calibrate --model stage1=runs:/<id>/onnx --model stage2=models:/volley-agent/3
     uv run volley-calibrate ... --deploy   # also publish the 4 tiers to the web app
-    uv run volley-web-texts                # only rewrite the tiers' names and taglines (TIER_WEB, TIER_TAGLINE)
+    uv run volley-web-texts                # only rewrite the tiers' names, taglines and character keys
 """
 
 from __future__ import annotations
@@ -571,9 +571,9 @@ def tier_texts() -> dict[str, tuple[str, str]]:
 
 
 def texts_main(argv: list[str] | None = None) -> None:
-    """volley-web-texts: writes the tiers' names and taglines into a deployed web
+    """volley-web-texts: writes the tiers' names, taglines and character keys into a deployed web
     folder without measuring or converting anything (export.set_web_texts())."""
-    parser = argparse.ArgumentParser(description="Rewrite the names and taglines of the deployed tiers")
+    parser = argparse.ArgumentParser(description="Rewrite the names, taglines and character keys of the deployed tiers")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
     args = parser.parse_args(argv)
     try:
