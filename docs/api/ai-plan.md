@@ -233,7 +233,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 일치하지 않을 때 | 비트 일치를 맞추지 못하면 서버는 물리 재시뮬레이션만 하고 AI 입력 대조는 건너뛴다. AI 입력을 꾸며 AI를 멈추게 한 리플레이를 막지 못하는 위험으로 기록한다(#16 Q4와 같은 질문) |
 | 거르기 | manifest의 `obs_size`, `num_actions`, `rules_version`이 지금 코어와 다르면 목록에서 뺀다(`fetchManifest`) |
 
-manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
+manifest 항목 필드(백업 기준에 `tagline`·`character_key` 추가): `id`(API의 `opponent_id`), `name`, `tagline`(한 줄 소개), `character_key`(캐릭터 그림 키. 난이도로 정한다: easy→`kitten`, normal→`trainee`, hard→`veteran`, champion→`champion`), `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
 
 ## 6. 리플레이 형식 (확정, 비식별)
 
