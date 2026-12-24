@@ -149,7 +149,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 - 리플레이 파일 내용과 형식은 AI #17이 정한다. 보안 조건은 하나다: 이름·닉네임·`google_sub`·`user_id`·`guest_id`·게스트 토큰을 넣지 않는다. `game_id`와 `rules_version`은 사람을 가리키지 않으므로 넣어도 비식별에 영향이 없다.
 - 저장 키는 `replays/{game_id}/{yyyy}/{mm}/{match_id}.json.gz`다(결정 PM 2026-12-23). 연월은 서버 `started_at`(UTC) 기준이고 파일은 gzip으로 압축한 JSON이다. 안의 필드 형식은 AI #17이 정한다. 키에 회원·게스트 ID를 넣지 않고, 키는 화면에 주지 않는다.
 - 사람과의 연결은 DB `matches`(`user_id`·`guest_id` ↔ `replay_key`)에만 있다. 따라서 보관 중의 리플레이는 **익명이 아니라 가명 정보**다. 처리방침 문구 "이름 없이"와 맞지만 "익명"이라고 적지 않는 것을 권장한다(법무 확인 필요).
-- 학습용 내보내기에는 리플레이 내용과 `replay_key`, `game_id`, `rules_version`, 상대 배포만 넣고 `user_id`·`guest_id`·닉네임은 넣지 않는다(#16 7절과 같음). 데이터셋 목록(`replay_key` 목록)을 남겨 삭제 요청 때 다음 학습에서 뺄 수 있게 한다.
+- 원본 리플레이는 학습용으로 내보내지 않는다. AI 학습은 랠리 단위 익명 사본만 쓴다(오너 2026-12-24, [back-model.md 7절](../api/back-model.md#학습용-익명-사본)). 재식별 점검은 Security가 한다.
 - 리플레이 버킷은 비공개(균일 버킷 수준 접근, 공개 ACL 금지)로 두고 ONNX·manifest용 공개 버킷과 나눈다. V-01 재생은 API가 본인 확인 후 내용을 직접 준다(버킷 주소를 주지 않음).
 
 ### 1년 보관(결정 PM 2026-12-23, Q-5: 리플레이 파일만)

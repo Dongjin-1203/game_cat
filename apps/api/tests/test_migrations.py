@@ -62,3 +62,48 @@ def test_0002_upgrade_and_downgrade(engine):
         assert conn.execute(text("SELECT rules_version FROM games")).scalar_one() == RULES_VERSION
     with engine.begin() as conn:
         conn.execute(text("TRUNCATE ai_models CASCADE"))
+
+
+TRAINING_TABLES = {
+    "training_rallies",
+    "training_pending_rallies",
+    "training_pending_players",
+    "training_pending_salts",
+}
+
+
+def test_0003_upgrade_and_downgrade(engine):
+    """0003: 학습용 사본 테이블 넷과 비울 수 있는 matches.seed. 되돌리면 빈 시드를 0으로 채운다."""
+    config = alembic_config(TEST_DATABASE_URL)
+    command.downgrade(config, "base")
+    command.upgrade(config, "head")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO ai_models (deployment_id, game_id, opponent_id, name, tagline,"
+                " character_key, difficulty, algorithm, model, deployed_at)"
+                " VALUES (gen_random_uuid(), 'volleyball', 'volley-synthetic', '합성', '',"
+                " 'volley-synthetic', 'easy', 'dqn', '{}', now())"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO matches (match_id, game_id, deployment_id, status, seed,"
+                " rules_version, started_at, submit_deadline, user_side)"
+                " SELECT gen_random_uuid(), 'volleyball', deployment_id, 'completed', s.seed, 3,"
+                " now(), now(), 'left' FROM ai_models, (VALUES (NULL::bigint), (7)) AS s(seed)"
+            )
+        )
+    assert TRAINING_TABLES <= set(inspect(engine).get_table_names())
+
+    command.downgrade(config, "0002")
+    assert not TRAINING_TABLES & set(inspect(engine).get_table_names())
+    with engine.connect() as conn:
+        seeds = conn.execute(text("SELECT seed FROM matches ORDER BY seed")).scalars().all()
+    assert seeds == [0, 7]
+    columns = {c["name"]: c for c in inspect(engine).get_columns("matches")}
+    assert not columns["seed"]["nullable"]
+
+    command.upgrade(config, "head")
+    with engine.begin() as conn:
+        conn.execute(text("TRUNCATE ai_models CASCADE"))

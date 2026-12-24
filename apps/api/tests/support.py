@@ -51,7 +51,19 @@ def synthetic_client_id() -> str:
 SYNTHETIC_CLIENT_ID = synthetic_client_id()
 SYNTHETIC_HMAC_KEY = secrets.token_hex(32)
 SYNTHETIC_DB_PASSWORD = secrets.token_hex(16)
-TABLES = ("rate_limits", "matches", "sessions", "user_game_ratings", "guests", "ai_models", "users")
+TABLES = (
+    "rate_limits",
+    "matches",
+    "sessions",
+    "user_game_ratings",
+    "guests",
+    "ai_models",
+    "users",
+    "training_pending_rallies",
+    "training_pending_players",
+    "training_pending_salts",
+    "training_rallies",
+)
 
 
 def alembic_config(url: str) -> Config:
