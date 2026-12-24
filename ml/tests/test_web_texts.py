@@ -36,12 +36,12 @@ def entries(web):
 
 def test_every_tier_has_a_short_one_line_tagline():
     assert set(cal.TIER_TAGLINE) == set(cal.TIER_WEB) == set(TIERS)
-    # Shown by difficulty, not by model (owner 2026-12-24).
+    # Cat names; the difficulty name is shown separately as a badge or subtitle (owner 2026-12-24).
     assert {t: name for t, (_, name) in cal.TIER_WEB.items()} == {
-        "easy": "초급 AI",
-        "normal": "중급 AI",
-        "hard": "고급 AI",
-        "champion": "최강 AI",
+        "easy": "아기 고양이",
+        "normal": "훈련생 고양이",
+        "hard": "베테랑 고양이",
+        "champion": "챔피언 고양이",
     }
     for tier, tagline in cal.TIER_TAGLINE.items():
         assert tagline and "\n" not in tagline and tagline == tagline.strip(), tier
@@ -51,7 +51,7 @@ def test_every_tier_has_a_short_one_line_tagline():
 
 def test_prepare_web_model_writes_the_tagline_after_the_name(tmp_path):
     entry = prepare_web_model(
-        tiny_onnx(tmp_path), "volley-easy", "초급 AI", "easy", 900.0, "t", algo="dqn", tagline="한 줄 소개"
+        tiny_onnx(tmp_path), "volley-easy", "아기 고양이", "easy", 900.0, "t", algo="dqn", tagline="한 줄 소개"
     ).entry
     keys = list(entry)
     assert entry["tagline"] == "한 줄 소개"
