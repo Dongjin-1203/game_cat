@@ -23,6 +23,7 @@ import pytest
 
 from tests.db_guard import unsafe_reason
 from tests.support import (
+    FakeAiChecker,
     FakeGoogleVerifier,
     FakeSimulator,
     make_app_client,
@@ -98,23 +99,28 @@ def simulator() -> FakeSimulator:
 
 
 @pytest.fixture
+def ai_checker() -> FakeAiChecker:
+    return FakeAiChecker()
+
+
+@pytest.fixture
 def verifier() -> FakeGoogleVerifier:
     return FakeGoogleVerifier()
 
 
 @pytest.fixture
-def client(engine, db, simulator, verifier, tmp_path) -> Iterator:
-    with make_app_client(engine, simulator, verifier, tmp_path) as test_client:
+def client(engine, db, simulator, verifier, tmp_path, ai_checker) -> Iterator:
+    with make_app_client(engine, simulator, verifier, tmp_path, ai_checker) as test_client:
         yield test_client
 
 
 @pytest.fixture
-def make_client(engine, db, simulator, verifier, tmp_path):
+def make_client(engine, db, simulator, verifier, tmp_path, ai_checker):
     """브라우저 하나 더(쿠키를 따로 가진 클라이언트)."""
     opened = []
 
     def _make():
-        ctx = make_app_client(engine, simulator, verifier, tmp_path)
+        ctx = make_app_client(engine, simulator, verifier, tmp_path, ai_checker)
         opened.append(ctx)
         return ctx.__enter__()
 

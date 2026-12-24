@@ -7,7 +7,7 @@ import logging
 import secrets
 import uuid
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Request, Response
 from sqlalchemy import select
@@ -15,6 +15,13 @@ from sqlalchemy.orm import Session
 
 from game_cat_api import elo as elo_math
 from game_cat_api import ratelimit, storage
+from game_cat_api.ai_check import (
+    AiChecker,
+    AiCheckInput,
+    CheckBusy,
+    CheckUnavailable,
+    get_ai_checker,
+)
 from game_cat_api.config import get_settings
 from game_cat_api.db import DbSession
 from game_cat_api.docs import ANON, GUEST, SESSION, SET_GUEST_COOKIE, errors
@@ -44,6 +51,7 @@ from game_cat_api.security import (
     create_guest,
     load_guest,
     load_session,
+    rate_limited,
     require_origin,
     set_guest_cookie,
     utcnow,
@@ -223,6 +231,54 @@ def _already_recorded() -> ApiError:
     return ApiError(409, "MATCH_ALREADY_RECORDED", "match result is already recorded")
 
 
+def _lock_match(db: Session, match_id: uuid.UUID, game_id: str) -> Match:
+    """경기 행을 잠그고 DB의 지금 값으로 읽는다."""
+    match = db.scalar(
+        select(Match)
+        .where(Match.match_id == match_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if match is None or match.game_id != game_id:
+        raise not_found()
+    return match
+
+
+def _recorded_result(db: Session, match: Match, digest: str) -> dict[str, Any] | None:
+    """이미 끝난 경기면 처음 결과(같은 본문)를 주거나 409. 기한이 지났으면 포기로 끝내고 409."""
+    if match.status in FINISHED:
+        # 멱등: 바이트 단위로 같은 본문이면 처음 결과 그대로.
+        if match.request_sha256 == digest and match.result_response is not None:
+            return match.result_response
+        raise _already_recorded()
+    now = utcnow()
+    if match.submit_deadline <= now:
+        touched = expire_overdue(db, now=now, user_id=match.user_id, game_id=match.game_id)
+        if match.user_id is None:
+            expire_overdue(db, now=now, guest_id=match.guest_id)
+        for user_id, touched_game in touched:
+            recompute_rating(db, user_id, touched_game)
+        db.commit()
+        raise _already_recorded()
+    return None
+
+
+def _check_ai_inputs(checker: AiChecker, match_id: uuid.UUID, data: AiCheckInput) -> None:
+    """AI 입력이 다르면 422 MISMATCH, 차례가 안 오면 429, 서버가 대조하지 못하면 500."""
+    try:
+        checker.check(data)
+    except ReplayMismatch as exc:
+        # 몇 번째 틱에서 어긋났는지는 서버 로그에만 남긴다.
+        logger.info("replay rejected match_id=%s reason=ai_input detail=%s", match_id, exc)
+        raise replay_rejected() from None
+    except CheckBusy as exc:
+        logger.warning("ai check busy match_id=%s", match_id)
+        raise rate_limited(exc.retry_after) from None
+    except CheckUnavailable as exc:
+        logger.error("ai check unavailable match_id=%s reason=%s", match_id, exc)
+        raise ApiError(500, "INTERNAL_ERROR", "internal error") from None
+
+
 @router.post(
     "/games/{game_id}/matches/{match_id}/result",
     tags=["matches"],
@@ -243,13 +299,12 @@ def submit_match_result(
     raw: Annotated[bytes, Depends(_raw_body)],
     db: DbSession,
     simulator: Annotated[ReplaySimulator, Depends(get_simulator)],
+    ai_checker: Annotated[AiChecker, Depends(get_ai_checker)],
 ):
     require_origin(request)
     settings = get_settings()
     game = get_game(db, game_id)
-    match = db.scalar(select(Match).where(Match.match_id == match_id).with_for_update())
-    if match is None or match.game_id != game.game_id:
-        raise not_found()
+    match = _lock_match(db, match_id, game.game_id)
     subject = _owner_check(request, db, match)
     ratelimit.hit(db, f"result:{subject}", settings.rate_result_subject, settings.rate_hour_window)
     if match.user_id is None:
@@ -257,21 +312,11 @@ def submit_match_result(
             db, f"guest:ip:{client_ip(request)}", settings.rate_guest_ip, settings.rate_hour_window
         )
 
-    # 멱등: 바이트 단위로 같은 본문이면 처음 결과 그대로.
     digest = hashlib.sha256(raw).hexdigest()
-    if match.status in FINISHED:
-        if match.request_sha256 == digest and match.result_response is not None:
-            return match.result_response
-        raise _already_recorded()
+    recorded = _recorded_result(db, match, digest)
+    if recorded is not None:
+        return recorded
     now = utcnow()
-    if match.submit_deadline <= now:
-        touched = expire_overdue(db, now=now, user_id=match.user_id, game_id=match.game_id)
-        if match.user_id is None:
-            expire_overdue(db, now=now, guest_id=match.guest_id)
-        for user_id, touched_game in touched:
-            recompute_rating(db, user_id, touched_game)
-        db.commit()
-        raise _already_recorded()
 
     if body.rules_version != game.rules_version:
         raise ApiError(409, "RULES_OUTDATED", "rules_version does not match the server")
@@ -301,7 +346,6 @@ def submit_match_result(
                 rules_version=match.rules_version,
                 seed=match.seed,
                 inputs=inputs,
-                opponent_model=dict(model.model),
             )
         )
     except ReplayMismatch:
@@ -323,6 +367,23 @@ def submit_match_result(
     if elapsed < sim.total_ticks / 60 - CLOCK_SLACK_SECONDS:
         logger.info("replay rejected match_id=%s reason=clock", match.match_id)
         raise replay_rejected()
+
+    # AI 입력 대조는 오래 걸릴 수 있어 마지막에 한다. 그동안 행 잠금과 DB 연결을 돌려준다.
+    check_input = AiCheckInput(
+        game_id=match.game_id,
+        opponent_id=model.opponent_id,
+        seed=match.seed,
+        inputs=inputs,
+        model=dict(model.model),
+    )
+    db.commit()
+    _check_ai_inputs(ai_checker, match_id, check_input)
+    # 기다리는 사이 같은 경기가 저장됐거나 기한이 지났거나 주인이 바뀌었을 수 있어 다시 잠그고 확인한다.
+    match = _lock_match(db, match_id, game.game_id)
+    _owner_check(request, db, match)
+    recorded = _recorded_result(db, match, digest)
+    if recorded is not None:
+        return recorded
 
     match.status = status
     match.result = result

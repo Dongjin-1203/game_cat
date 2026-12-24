@@ -1,6 +1,7 @@
 """결과 저장을 실제 Python 게임 코어로(테스트 DB). 리플레이는 코어 봇끼리 둔 합성 경기다.
 
-AI 입력 대조는 Python MLP 이슈 뒤라 여기서는 물리 재시뮬레이션만 확인한다.
+P2가 배포 모델이 아니라 봇이므로 AI 입력 대조는 가짜로 통과시키고 물리 재시뮬레이션만 확인한다.
+실제 AI 입력 대조는 test_ai_check_api.py가 본다.
 """
 
 from __future__ import annotations

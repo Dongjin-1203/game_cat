@@ -4,8 +4,7 @@
 `CoreSimulator`가 코어의 결과(P1 = 유저)를 API가 쓰는 `SimulationResult`로 옮긴다.
 등록되지 않은 게임은 `SimulatorUnavailable`이고 결과 저장이 500 INTERNAL_ERROR로 끝난다(경기는 `started`로 남는다).
 
-AI 입력 대조는 Python MLP 이슈 뒤에 붙인다. 지금은 물리 재시뮬레이션만 한다
-(`opponent_model`은 받아 두기만 한다).
+여기서는 물리만 다시 돌린다. AI 입력 대조는 오래 걸려 `ai_check.py`가 따로, 마지막에 한다.
 
 API 테스트는 `app.dependency_overrides`로 합성 시뮬레이터를 넣고, 이 어댑터는 `tests/test_replay_check.py`가 실제 코어로 확인한다.
 """
@@ -13,7 +12,7 @@ API 테스트는 `app.dependency_overrides`로 합성 시뮬레이터를 넣고,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Protocol
 
 from volley_core import ReplayRejected
 from volley_core.replay import GAME_ID as VOLLEY_GAME_ID
@@ -26,8 +25,6 @@ class SimulationInput:
     rules_version: int
     seed: int
     inputs: bytes
-    # 상대 배포의 브라우저 실행값(AI 입력 대조용)
-    opponent_model: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -61,7 +58,6 @@ class CoreSimulator:
     """Python 게임 코어로 다시 돌린다. 유저는 늘 P1(왼쪽)이라 코어의 점수[0]이 유저 점수다."""
 
     def simulate(self, data: SimulationInput) -> SimulationResult:
-        # AI 입력 대조는 Python MLP 이슈 뒤에 붙인다(data.opponent_model로 같은 정책을 돌려 비교).
         if data.game_id != VOLLEY_GAME_ID:
             raise SimulatorUnavailable(data.game_id)
         try:
