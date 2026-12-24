@@ -7,10 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton as UiSkeleton } from "@/components/ui/skeleton";
 import type { Difficulty } from "@/lib/api/types";
-import { DIFFICULTY_LABEL, type OutcomeBadge } from "@/lib/format";
+import { DIFFICULTY_LABEL, OUTCOME_LABEL, type OutcomeBadge } from "@/lib/format";
 import { cn } from "@/lib/utils";
-
-const OUTCOME_LABEL: Record<OutcomeBadge, string> = { win: "승", loss: "패", forfeit: "포기" };
 
 export function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
   return <Badge variant={difficulty}>{DIFFICULTY_LABEL[difficulty]}</Badge>;

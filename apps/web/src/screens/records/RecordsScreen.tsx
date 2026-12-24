@@ -21,7 +21,7 @@ import {
 import { DataTable, type DataTableColumn } from "@/components/common/DataTable";
 import { Button } from "@/components/ui/button";
 import type { MatchResultFilter, MyMatchItem } from "@/lib/api/types";
-import { formatDateTime, formatDelta, isTimeLimitForfeit, outcomeBadge } from "@/lib/format";
+import { formatDateTime, formatDelta, isTimeLimitForfeit, outcomeBadge, TIME_LIMIT_NOTE } from "@/lib/format";
 import { useApiQuery, usePagedQuery } from "@/lib/use-api-query";
 
 import { ActionColumn, Caption, MoreRow, Page, PageHeader, Panel } from "../layout";
@@ -90,7 +90,7 @@ function MatchTable({ items, filter }: { items: MyMatchItem[]; filter: MatchResu
       render: (row) => (
         <span className="flex items-center gap-2">
           <OutcomeBadgeView outcome={outcomeBadge(row.result, row.status)} />
-          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <Caption>30분 종료</Caption>}
+          {isTimeLimitForfeit(row.status, row.record.survived_ms) && <Caption>{TIME_LIMIT_NOTE}</Caption>}
         </span>
       ),
     },

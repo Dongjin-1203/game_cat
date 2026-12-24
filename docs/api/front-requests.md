@@ -653,7 +653,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "user_side": "left",
   "frames": 10812,
   "point_frames": [640, 1322, 2050],
-  "replay": { "game_id": "volleyball", "version": 1, "rules_version": 2, "seed": 424242, "inputs": "AAECAwQFBgcICQ==" }
+  "replay": { "game_id": "volleyball", "version": 2, "rules_version": 3, "seed": 424242, "inputs": "AAECAwQFBgcICQ==" }
 }
 ```
 

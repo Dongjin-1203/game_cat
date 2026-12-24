@@ -43,7 +43,7 @@ export class ReplayTimeline {
     return step(state, this.inputs[index] & 0xf, this.inputs[index] >> 4);
   }
 
-  /** `frame`틱까지 진행했을 때의 점수(유저, AI). */
+  /** `frame`틱까지 진행했을 때의 점수(왼쪽 P1, 오른쪽 P2). */
   scoreAt(frame: number): [number, number] {
     return (this.scores.findLast((point) => point.frame <= frame) ?? this.scores[0]).score;
   }
