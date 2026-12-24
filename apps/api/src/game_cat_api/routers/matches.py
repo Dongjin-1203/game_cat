@@ -156,7 +156,9 @@ def start_match(
             db, f"match:user:{user.user_id}", settings.rate_match_subject, settings.rate_hour_window
         )
     else:
-        guest = load_guest(request, db)
+        # 호출 제한 행은 따로 바로 커밋되므로 게스트 행을 먼저 잠근다. 기록 이전과 겹치면 한쪽이 기다려
+        # 지워진 게스트의 ID가 든 호출 제한 행이 남지 않는다. 이전이 먼저면 새 게스트로 시작한다.
+        guest = load_guest(request, db, keep=True)
         ratelimit.hit(db, f"guest:ip:{ip}", settings.rate_guest_ip, settings.rate_hour_window)
         if guest is None or guest.linked_user_id is not None:
             ratelimit.hit(

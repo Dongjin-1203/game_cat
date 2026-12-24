@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 import uuid
+from collections.abc import Iterator
 from datetime import timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import Engine, event, select, text
 
 from game_cat_api import storage
 from game_cat_api.jobs import run_daily
@@ -139,6 +142,87 @@ def test_old_guest_cookie_cannot_reach_anything_after_claim(client, db, make_cli
     assert response.status_code == 201 and GUEST_COOKIE in response.headers["set-cookie"]
     db.expire_all()
     assert db.scalars(select(Guest.guest_id)).one() != old_id
+
+
+@contextlib.contextmanager
+def _paused(
+    engine: Engine, when: str, statement: str, bucket: str = ""
+) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """그 SQL을 처음 실행하기 직전(before)이나 직후(after)에 요청을 멈춰 둔다. (멈춤, 놓아주기)를 준다."""
+    reached, release = threading.Event(), threading.Event()
+
+    def pause(conn, cursor, sql, params, context, executemany):
+        if statement in sql and bucket in str(params) and not reached.is_set():
+            reached.set()
+            release.wait(timeout=10)
+
+    name = f"{when}_cursor_execute"
+    event.listen(engine, name, pause)
+    try:
+        yield reached, release
+    finally:
+        release.set()
+        event.remove(engine, name, pause)
+
+
+def _claim_and_start_requests(client, db, make_client):
+    """기록 이전과, 같은 게스트 쿠키로 다른 탭이 보낸 경기 시작. 게스트 ID와 스레드 둘, 응답을 준다."""
+    add_opponent(db)
+    submit(client, db, start(client))
+    guest_id = str(db.scalar(select(Guest.guest_id)))
+    header = {"Cookie": f"{GUEST_COOKIE}={client.cookies.get(GUEST_COOKIE)}"}
+    db.commit()
+    login(client)
+    tab = make_client()  # 로그인 전에 보낸 요청이라 세션 쿠키가 없다
+    url, body = f"{BASE}/games/volleyball/matches", {"opponent_id": "volley-hard"}
+    responses = {}
+
+    def claim():
+        responses["claim"] = client.post(f"{BASE}/me/guest-claims")
+
+    def begin():
+        responses["start"] = tab.post(url, json=body, headers=header)
+
+    return guest_id, threading.Thread(target=claim), threading.Thread(target=begin), responses
+
+
+def test_match_started_just_before_claim_commit_leaves_no_guest_id(client, db, engine, make_client):
+    """이전이 커밋되기 직전에 온 경기 시작은 기다렸다가 새 게스트로 시작한다(GC-PR66-F04)."""
+    guest_id, claim, begin, responses = _claim_and_start_requests(client, db, make_client)
+    with _paused(engine, "after", "DELETE FROM rate_limits") as (reached, release):
+        claim.start()
+        assert reached.wait(timeout=10)
+        begin.start()
+        begin.join(timeout=0.5)
+        assert begin.is_alive()
+        release.set()
+        claim.join(timeout=10)
+        begin.join(timeout=10)
+
+    left = guest_id in _everything(db)
+    assert not left
+    assert responses["claim"].json()["migrated_count"] == 1
+    assert responses["start"].status_code == 201
+    assert GUEST_COOKIE in responses["start"].headers["set-cookie"]
+
+
+def test_claim_waits_for_match_being_started(client, db, engine, make_client):
+    """경기 시작이 먼저 게스트를 확인했으면 이전이 기다렸다가 그 호출 제한 행까지 지운다(GC-PR66-F04)."""
+    guest_id, claim, begin, responses = _claim_and_start_requests(client, db, make_client)
+    bucket = f"match:guest:{guest_id}"
+    with _paused(engine, "before", "INSERT INTO rate_limits", bucket) as (reached, release):
+        begin.start()
+        assert reached.wait(timeout=10)
+        claim.start()
+        claim.join(timeout=0.5)
+        release.set()
+        begin.join(timeout=10)
+        claim.join(timeout=10)
+
+    left = guest_id in _everything(db)
+    assert not left
+    assert responses["start"].status_code == 201
+    assert responses["claim"].json()["migrated_count"] == 1
 
 
 def test_guest_claim_after_ten_minutes_keeps_cookie(client, db, simulator):
