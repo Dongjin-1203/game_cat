@@ -129,11 +129,15 @@ def require_user(request: Request, db: Session) -> tuple[LoginSession, User]:
     return auth.session, auth.user
 
 
-def load_guest(request: Request, db: Session) -> Guest | None:
+def load_guest(request: Request, db: Session, *, keep: bool = False) -> Guest | None:
+    """게스트 쿠키의 게스트. `keep`이면 커밋할 때까지 다른 요청이 이 행을 지우지 못하게 잠근다."""
     token = request.cookies.get(GUEST_COOKIE)
     if not token:
         return None
-    return db.scalar(select(Guest).where(Guest.token_hash == hash_token(token)))
+    query = select(Guest).where(Guest.token_hash == hash_token(token))
+    if keep:
+        query = query.with_for_update(read=True, key_share=True)
+    return db.scalar(query)
 
 
 def create_guest(db: Session) -> tuple[Guest, str]:
