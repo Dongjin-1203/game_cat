@@ -13,6 +13,8 @@
 지켜야 할 것:
 - 점수를 보는 AI의 입력은 점수를, 점수는 경기를 드러낸다. 등록 때 "점수를 보지 않음"을 확인한 배포
   (`SCORE_BLIND_KEY`)의 경기만 사본으로 만든다. 표시가 없으면 만들지 않는다.
+- 끝까지 한 경기(`completed`)만 묶음 기준으로 세고 사본으로 만든다. 포기와 30분 상한 경기는 랠리가
+  한두 개일 수 있어, 섞이면 묶음의 랠리 수가 적어지고 서브 속도만으로 시드를 되찾을 수 있다.
 - 원본과 사본을 잇는 값(경기 번호, 시드, 점수, 랠리 순서, 만든 시각)을 테이블에도 로그에도 남기지 않는다.
 - PostgreSQL은 행마다 쓴 트랜잭션 번호(xmin)와 저장 위치(ctid)를 숨은 칸에 둔다. 경기 행과 랠리를 한
   트랜잭션에서 쓰면 이어진다. 그래서 랠리는 `settle`만, 섞어서, 다른 트랜잭션으로 쓴다.
@@ -106,6 +108,8 @@ def split_rallies(seed: int, inputs: bytes) -> list[dict[str, Any]]:
 
 def _read_original(db: Session, match: Match) -> tuple[str, list[dict[str, Any]]] | None:
     """(상대, 랠리). 사본을 만들 수 없으면 None."""
+    if match.status != "completed":
+        return None
     # 지금 배포가 아니라 이 경기를 둔 배포를 본다.
     deployment = db.get(AiModel, match.deployment_id)
     if deployment is None or deployment.model.get(SCORE_BLIND_KEY) is not True:

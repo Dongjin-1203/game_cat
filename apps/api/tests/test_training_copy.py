@@ -315,6 +315,54 @@ def test_copy_problem_never_blocks_the_delete(db, opponent, problem, monkeypatch
     assert count(db, TrainingRally) == 0
 
 
+# --- 끝까지 가지 않은 경기 빼기 ------------------------------------------------------------------
+
+
+def after_first_rally(game: Game) -> bytes:
+    """첫 득점 뒤 조금 더 하다가 그만둔 입력. 랠리 하나는 득점으로 끝나 있다."""
+    return game.inputs[: game.summary.rallies[0].end_tick + 10]
+
+
+def test_bundle_of_mostly_forfeits_is_not_published(db, opponent):
+    """끝까지 5판과 포기 45판(10명, 한 사람 5판). 모두 세면 기준을 채우지만 끝까지 한 경기는 5판이다."""
+    guests = add_guests(db, 10)
+    for i in range(50):
+        game = play(i % 5 + 1)
+        inputs = None if i < 5 else after_first_rally(game)
+        add_match(db, opponent, game, owner={"guest_id": guests[i % 10].guest_id}, inputs=inputs)
+    statuses = Counter(db.scalars(select(Match.status)))
+    assert statuses == {"completed": 5, "forfeit": 45}
+    paths = [storage._path(key) for key in db.scalars(select(Match.replay_key))]
+    run_daily(db, now=OCTOBER + timedelta(days=60))
+    assert count(db, TrainingRally) == 0
+    assert not any(p.exists() for p in paths)
+
+
+def test_forfeited_match_is_neither_copied_nor_counted(db, opponent, monkeypatch):
+    """포기 경기의 랠리는 득점으로 끝났어도 넣지 않는다(30분 상한 경기도 상태가 forfeit다)."""
+    allow_any_bundle(monkeypatch)
+    first, second = add_guests(db, 2)
+    forfeit = add_match(
+        db,
+        opponent,
+        play(1),
+        owner={"guest_id": first.guest_id},
+        inputs=after_first_rally(play(1)),
+    )
+    assert forfeit.status == "forfeit"
+    assert len(training_copy.split_rallies(play(1).seed, after_first_rally(play(1)))) == 1
+    path = storage._path(forfeit.replay_key)
+    take(db, forfeit)
+    assert not path.exists() and forfeit.seed is None
+    take(db, add_match(db, opponent, play(2), owner={"guest_id": second.guest_id}))
+    taken = db.info[training_copy._TAKEN]
+    assert [(player, n) for (_, player), n in taken.matches.items()] == [(second.guest_id, 1)]
+    training_copy.settle(db)
+    copies = Counter(bytes(i) for i in db.scalars(select(TrainingRally.inputs)))
+    expected = training_copy.split_rallies(play(2).seed, play(2).inputs)
+    assert copies == Counter(r["inputs"] for r in expected)
+
+
 # --- 점수를 보는 AI의 경기 빼기 ----------------------------------------------------------------
 
 
