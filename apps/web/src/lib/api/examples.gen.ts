@@ -47,8 +47,13 @@ export const apiExamples = {
     "401": {
       "unauthorized": {"code":"UNAUTHORIZED","message":"login required"} satisfies S["Error"],
     },
+    "409": {
+      "account_mismatch": {"code":"ACCOUNT_MISMATCH","message":"user_id does not match the logged-in account"} satisfies S["Error"],
+    },
     "422": {
       "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+      "user_id_required": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"REQUIRED"}} satisfies S["Error"],
+      "user_id_invalid_format": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"INVALID_FORMAT"}} satisfies S["Error"],
     },
     "429": {
       "rate_limited": {"code":"RATE_LIMITED","message":"too many requests"} satisfies S["Error"],
@@ -227,8 +232,13 @@ export const apiExamples = {
     "404": {
       "not_found": {"code":"NOT_FOUND","message":"resource not found"} satisfies S["Error"],
     },
+    "409": {
+      "account_mismatch": {"code":"ACCOUNT_MISMATCH","message":"user_id does not match the logged-in account"} satisfies S["Error"],
+    },
     "422": {
       "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+      "user_id_required": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"REQUIRED"}} satisfies S["Error"],
+      "user_id_invalid_format": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"INVALID_FORMAT"}} satisfies S["Error"],
       "invalid_game_id": {"code":"VALIDATION_ERROR","message":"game_id has an invalid format","fields":{"game_id":"INVALID_FORMAT"}} satisfies S["Error"],
     },
     "429": {

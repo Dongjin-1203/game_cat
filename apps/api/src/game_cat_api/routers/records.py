@@ -208,7 +208,7 @@ def list_my_matches(
     response_class=Response,
     responses={
         204: {"description": "기록 삭제 완료(본문 없음)"},
-        **errors(401, 404, 422, 429, 500),
+        **errors(401, 404, 409, 422, 429, 500),
     },
     openapi_extra=required_body(sec(SESSION)),
 )
@@ -220,7 +220,7 @@ def delete_my_matches(
 ) -> Response:
     require_origin(request)
     _, user = require_user(request, db)
-    require_confirm(body)
+    require_confirm(body, user)
     game = get_game(db, game_id)
     settings = get_settings()
     ratelimit.hit(

@@ -398,7 +398,7 @@ paths:
 
 ### 오류 코드
 
-공통 오류 형식 `{ code, message, fields? }`. 코드는 #16 9절과 같고, `GUEST_MIGRATION_EXPIRED` 하나만 이 문서가 더한다(12절).
+공통 오류 형식 `{ code, message, fields? }`. 코드는 #16 9절과 같고, `GUEST_MIGRATION_EXPIRED` 하나만 이 문서가 더한다(12절). `ACCOUNT_MISMATCH`는 #50에서 더했다.
 
 | 코드 | 상태 | 쓰임 |
 |---|---|---|
@@ -416,6 +416,7 @@ paths:
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 보냄 |
 | `RULES_OUTDATED` | 409 | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름(경기 시작에는 없음). 화면은 새로 고침 안내 |
 | `REPLAY_REJECTED` | 422 | `fields.replay` 사유 둘: `MISMATCH`(리플레이 규칙 버전·시드·게임·재시뮬레이션·AI 입력·시간 하한 불일치를 하나로, 어느 쪽인지는 서버 로그에만), `UNSUPPORTED_VERSION`(리플레이 형식 버전 `version`만) |
+| `ACCOUNT_MISMATCH` | 409 | 기록 삭제·계정 삭제에서 화면이 확인한 계정(`user_id`)과 세션의 계정이 다름. 아무것도 지우지 않음(#50) |
 
 ## 10. PM 질문과 결정
 
@@ -498,6 +499,6 @@ paths:
 
 - S-1. 출시 후 리더보드 이상치 감시(짧은 시간에 큰 Elo 상승, 사람이 낼 수 없는 반응 속도). R-10·R-11 대응. 7단계 이후.
 - S-2. 처리방침 초안 작성(경기 리플레이 항목, 가명 정보 표현, 백업·소프트 삭제 보관 기간, 삭제 기한). 법무 확인이 필요하며 누가 쓸지 PM이 정한다.
-- S-3. 계정 삭제 기능. **반영됨(#50):** `DELETE /me`, `DELETE /games/{game_id}/me/matches`.
+- S-3. 계정 삭제 기능. **반영됨(#50):** `DELETE /me`, `DELETE /games/{game_id}/me/matches`. 화면이 확인한 계정 ID를 본문으로 받아 세션의 계정과 대조한다(다르면 409).
 - S-4. MLflow 서버를 외부에 둘 때의 접근 통제(설계 1절 IAP). 이 이슈 범위 밖이고 GCP 배포 승인 때 본다.
 - S-5. gitleaks를 재사용 코드 조각(설정 파일·실행 스크립트)으로 올릴지. PM 승인 후 별도 PR.

@@ -71,10 +71,14 @@ def get_me(request: Request, db: DbSession) -> User:
     return User(user_id=user.user_id, nickname=user.nickname)
 
 
-def require_confirm(body: DeleteConfirmRequest | None) -> None:
-    """본문이 아예 없으면 스키마 검사를 거치지 않으므로 여기서 같은 오류를 낸다."""
+def require_confirm(body: DeleteConfirmRequest | None, user: UserRow) -> None:
+    """화면이 확인한 계정이 지금 세션의 계정인지 본다. 다른 탭에서 계정이 바뀌었으면 지우지 않는다."""
     if body is None:
-        raise validation_error("confirm", "REQUIRED", "confirm is required")
+        # 본문이 아예 없으면 스키마 검사를 거치지 않으므로 여기서 같은 오류를 낸다.
+        fields = {"confirm": "REQUIRED", "user_id": "REQUIRED"}
+        raise ApiError(422, "VALIDATION_ERROR", "confirm is required", fields)
+    if body.user_id != user.user_id:
+        raise ApiError(409, "ACCOUNT_MISMATCH", "user_id does not match the logged-in account")
 
 
 @router.delete(
@@ -88,14 +92,14 @@ def require_confirm(body: DeleteConfirmRequest | None) -> None:
             "description": "계정 삭제 완료(본문 없음). 세션 쿠키를 지운다.",
             "headers": CLEAR_SESSION_COOKIE,
         },
-        **errors(401, 422, 429, 500),
+        **errors(401, 409, 422, 429, 500),
     },
     openapi_extra=required_body(sec(SESSION)),
 )
 def delete_me(request: Request, db: DbSession, body: DeleteConfirmRequest = None) -> Response:  # type: ignore[assignment]
     require_origin(request)
     _, user = require_user(request, db)
-    require_confirm(body)
+    require_confirm(body, user)
     settings = get_settings()
     ratelimit.hit(
         db, f"delete:user:{user.user_id}", settings.rate_delete_user, settings.rate_hour_window

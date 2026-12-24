@@ -66,6 +66,7 @@ export interface paths {
          * @description 모든 게임의 내 기록(`DELETE /games/{game_id}/me/matches`와 같은 범위)과 회원 정보, 이 회원의 모든 세션을 지우고
          *     세션 쿠키 삭제 `Set-Cookie`를 준다. 되돌릴 수 없다.
          *     AI 상대 Elo는 남는다. 학습 사본은 지금 만들지 않는다(켜면 익명 사본만 남는다). 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+         *     본문의 `user_id`가 지금 세션의 계정과 다르면 `409 ACCOUNT_MISMATCH`이고 아무것도 지우지 않는다(호출 제한으로도 세지 않는다).
          *     `Origin` 확인에 실패하면 `401 UNAUTHORIZED`. 호출 제한: 회원별 1시간 5회.
          */
         delete: operations["deleteMe"];
@@ -307,6 +308,7 @@ export interface paths {
          * @description 이 게임의 내 기록(원본 리플레이, 경기 기록, 계정으로 옮긴 게스트 기록, 전적, 리더보드 항목)을 지운다. 계정은 남는다.
          *     되돌릴 수 없다. 지울 것이 없어도 `204`다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
          *     AI 상대 Elo는 남는다. 학습 사본은 지금 만들지 않는다(켜면 익명 사본만 남는다). `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
+         *     본문의 `user_id`가 지금 세션의 계정과 다르면 `409 ACCOUNT_MISMATCH`이고 아무것도 지우지 않는다(호출 제한으로도 세지 않는다).
          *     호출 제한: 회원별 1시간 5회.
          */
         delete: operations["deleteMyMatches"];
@@ -433,12 +435,12 @@ export interface components {
         };
         /**
          * @description 공통 5개: `VALIDATION_ERROR` 422, `UNAUTHORIZED` 401, `NOT_FOUND` 404, `RATE_LIMITED` 429, `INTERNAL_ERROR` 500.
-         *     도메인 9개: `INVALID_CREDENTIALS` 401, `NICKNAME_TAKEN` 409, `NICKNAME_ALREADY_SET` 409, `GUEST_ALREADY_LINKED` 409,
+         *     도메인 10개: `INVALID_CREDENTIALS` 401, `NICKNAME_TAKEN` 409, `NICKNAME_ALREADY_SET` 409, `GUEST_ALREADY_LINKED` 409,
          *     `GUEST_MIGRATION_EXPIRED` 409, `MATCH_OWNER_MISMATCH` 409, `MATCH_ALREADY_RECORDED` 409, `RULES_OUTDATED` 409,
-         *     `REPLAY_REJECTED` 422.
+         *     `REPLAY_REJECTED` 422, `ACCOUNT_MISMATCH` 409.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION_ERROR" | "UNAUTHORIZED" | "NOT_FOUND" | "RATE_LIMITED" | "INTERNAL_ERROR" | "INVALID_CREDENTIALS" | "NICKNAME_TAKEN" | "NICKNAME_ALREADY_SET" | "GUEST_ALREADY_LINKED" | "GUEST_MIGRATION_EXPIRED" | "MATCH_OWNER_MISMATCH" | "MATCH_ALREADY_RECORDED" | "RULES_OUTDATED" | "REPLAY_REJECTED";
+        ErrorCode: "VALIDATION_ERROR" | "UNAUTHORIZED" | "NOT_FOUND" | "RATE_LIMITED" | "INTERNAL_ERROR" | "INVALID_CREDENTIALS" | "NICKNAME_TAKEN" | "NICKNAME_ALREADY_SET" | "GUEST_ALREADY_LINKED" | "GUEST_MIGRATION_EXPIRED" | "MATCH_OWNER_MISMATCH" | "MATCH_ALREADY_RECORDED" | "RULES_OUTDATED" | "REPLAY_REJECTED" | "ACCOUNT_MISMATCH";
         /**
          * @description `VALIDATION_ERROR` 사유: `REQUIRED`(비어 있음), `TOO_SHORT`(닉네임 2자 미만), `TOO_LONG`(닉네임 12자 초과 /
          *     `replay.inputs` 108,000프레임 초과), `INVALID_FORMAT`(허용 문자 밖, base64 아님, 형식 틀림, 코드 값 밖),
@@ -539,10 +541,19 @@ export interface components {
              */
             nickname: string;
         };
-        /** @description 기록 삭제와 계정 삭제의 확인. `true`가 아니면 `422`(`fields.confirm` = `REQUIRED`). */
+        /** @description 기록 삭제와 계정 삭제의 확인. */
         DeleteConfirmRequest: {
-            /** @constant */
+            /**
+             * @description `true`가 아니면 `422`(`fields.confirm` = `REQUIRED`).
+             * @constant
+             */
             confirm: true;
+            /**
+             * Format: uuid
+             * @description 화면이 확인 창에 보여 준 계정의 ID(`GET /me`의 `user_id`). 지금 세션의 계정과 다르면 `409 ACCOUNT_MISMATCH`.
+             *     지울 계정을 고르는 값이 아니다. 지우는 것은 언제나 세션의 계정이다.
+             */
+            user_id: string;
         };
         GuestSummary: {
             /** @description 아직 옮기지 않은, 결과가 정해진 게스트 경기 수(모든 게임 합계, 서버가 끝낸 forfeit 포함) */
@@ -859,6 +870,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description 화면이 확인한 계정과 지금 세션의 계정이 다름. 아무것도 지우지 않았다. 화면은 `GET /me`로 계정을 다시 확인한다. */
+        AccountMismatch: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description 호출 제한 초과 */
         RateLimited: {
             headers: {
@@ -1039,7 +1059,8 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            /** @description `confirm`이 `true`가 아님(본문 없음 포함) */
+            409: components["responses"]["AccountMismatch"];
+            /** @description `confirm`이 `true`가 아님, `user_id`가 없거나 UUID가 아님(본문 없음 포함) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1393,7 +1414,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            /** @description `confirm`이 `true`가 아님(본문 없음 포함), 경로 변수 형식 오류 */
+            409: components["responses"]["AccountMismatch"];
+            /** @description `confirm`이 `true`가 아님, `user_id`가 없거나 UUID가 아님(본문 없음 포함), 경로 변수 형식 오류 */
             422: {
                 headers: {
                     [name: string]: unknown;
