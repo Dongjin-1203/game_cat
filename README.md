@@ -48,7 +48,7 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
 
-끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터까지 삭제).
+끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터와 저장된 리플레이까지 삭제).
 
 ## 테스트와 검사
 CI(GitHub Actions)가 PR마다 같은 검사를 한다. 로컬에서 따로 돌릴 때:
