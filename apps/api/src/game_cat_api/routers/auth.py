@@ -76,9 +76,7 @@ def login_with_google(
         user = User(user_id=uuid.uuid4(), google_sub=identity.sub, terms_accepted_at=now)
         db.add(user)
     if identity.email and identity.email_verified:
-        hashed = email_hmac(identity.email)
-        if hashed is not None:
-            user.email_hmac, user.email_hmac_key_version = hashed
+        user.email_hmac, user.email_hmac_key_version = email_hmac(identity.email)
     user.updated_at = now
     db.flush()
 

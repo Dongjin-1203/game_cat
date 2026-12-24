@@ -1,28 +1,33 @@
-"""내 전적 지표·경기 목록·리플레이 (S-01, V-01). 규칙은 back-model.md 5·7절."""
+"""내 전적 지표·경기 목록·리플레이, 기록 삭제 (S-01, V-01, 계정 화면). 규칙은 back-model.md 5·7절."""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import json
+import logging
 import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import and_, or_, select
 
 from game_cat_api import elo as elo_math
-from game_cat_api import storage
+from game_cat_api import ratelimit, storage
+from game_cat_api.config import get_settings
 from game_cat_api.db import DbSession
-from game_cat_api.docs import SESSION, errors
+from game_cat_api.deletion import delete_game_records
+from game_cat_api.docs import SESSION, errors, required_body
 from game_cat_api.docs import security as sec
 from game_cat_api.errors import not_found, validation_error
 from game_cat_api.models import AiModel, Match, UserGameRating
 from game_cat_api.retention import replay_expired
+from game_cat_api.routers.me import require_confirm
 from game_cat_api.schemas import (
     GAME_ID_PATTERN,
+    DeleteConfirmRequest,
     MatchResultFilter,
     MyMatchItem,
     MyMatchList,
@@ -30,7 +35,7 @@ from game_cat_api.schemas import (
     Replay,
     ReplayView,
 )
-from game_cat_api.security import require_user, utcnow
+from game_cat_api.security import require_origin, require_user, utcnow
 from game_cat_api.services import (
     FINISHED,
     elo_delta,
@@ -39,6 +44,8 @@ from game_cat_api.services import (
     opponent_ref,
     ticks_to_ms,
 )
+
+logger = logging.getLogger("game_cat_api")
 
 router = APIRouter(tags=["records"])
 
@@ -191,6 +198,37 @@ def list_my_matches(
         last = page[-1]
         next_cursor = encode_cursor([last.started_at.isoformat(), str(last.match_id)])
     return MyMatchList(items=items, next_cursor=next_cursor)
+
+
+@router.delete(
+    "/games/{game_id}/me/matches",
+    operation_id="deleteMyMatches",
+    summary="이 게임의 내 기록 삭제 (계정 화면)",
+    status_code=204,
+    response_class=Response,
+    responses={
+        204: {"description": "기록 삭제 완료(본문 없음)"},
+        **errors(401, 404, 422, 429, 500),
+    },
+    openapi_extra=required_body(sec(SESSION)),
+)
+def delete_my_matches(
+    game_id: GameIdPath,
+    request: Request,
+    db: DbSession,
+    body: DeleteConfirmRequest = None,  # type: ignore[assignment]
+) -> Response:
+    require_origin(request)
+    _, user = require_user(request, db)
+    require_confirm(body)
+    game = get_game(db, game_id)
+    settings = get_settings()
+    ratelimit.hit(
+        db, f"delete:user:{user.user_id}", settings.rate_delete_user, settings.rate_hour_window
+    )
+    deleted = delete_game_records(db, user.user_id, game.game_id)
+    logger.info("records deleted matches=%d replays=%d", deleted.matches, deleted.replays)
+    return Response(status_code=204)
 
 
 @router.get(

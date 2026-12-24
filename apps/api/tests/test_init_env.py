@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from game_cat_api.config import Settings
+from game_cat_api.settings_check import check_required_settings
+
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "init_env.py"
 EXAMPLE = SCRIPT.parent.parent / ".env.example"
 
@@ -92,6 +95,25 @@ def test_generated_secrets_are_safe_for_compose(init_env, repo):
 
     unsafe = sum(len(pattern.findall(init_env.render(example, repo))) != 2 for _ in range(500))
     assert unsafe == 0
+
+
+def test_created_env_passes_the_server_check(init_env, repo):
+    """새로 만든 `.env`로는 서버가 뜬다. DB 주소와 웹 출처는 compose.yaml에 적힌 형식을 쓴다."""
+    compose = (SCRIPT.parent.parent / "compose.yaml").read_text(encoding="utf-8")
+    url = re.search(r"^ +DATABASE_URL: (\S+)$", compose, re.M).group(1)
+    origins = re.search(r"^ +CORS_ORIGINS: (\S+)$", compose, re.M).group(1)
+    example = (repo / ".env.example").read_text(encoding="utf-8")
+
+    for _ in range(200):
+        text = init_env.render(example, repo)
+        env = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
+        settings = Settings(
+            DATABASE_URL=url.replace("${POSTGRES_PASSWORD}", env["POSTGRES_PASSWORD"]),
+            CORS_ORIGINS=origins.replace("${WEB_PORT:-3000}", env["WEB_PORT"]),
+            GOOGLE_CLIENT_ID=env["GOOGLE_CLIENT_ID"],
+            EMAIL_HMAC_KEY=env["EMAIL_HMAC_KEY"],
+        )
+        check_required_settings(settings)
 
 
 @pytest.mark.parametrize("missing", ["GOOGLE_CLIENT_ID", "EMAIL_HMAC_KEY"])

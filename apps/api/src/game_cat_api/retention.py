@@ -53,9 +53,9 @@ class PurgeResult:
 
 
 def _delete_replay_file(match: Match) -> None:
-    # 폴더 설정이 틀리면 모든 파일이 "이미 없음"으로 보인다. 그 상태로 DB의 키를 비우지 않는다.
-    if match.replay_key is not None and not storage.root_exists():
-        raise storage.StorageError("replay root is missing")
+    if match.replay_key is None and not storage.root_exists():
+        # 리플레이를 한 번도 저장하지 않은 서버에는 폴더가 없다. 키가 있는데 폴더가 없으면 아래에서 실패한다.
+        return
     # 저장 뒤 커밋이 실패한 경기는 replay_key가 비어 있어도 파일이 남을 수 있어 같은 규칙의 키로 지운다.
     storage.delete(
         match.replay_key or storage.replay_key(match.game_id, match.started_at, match.match_id)

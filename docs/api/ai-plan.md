@@ -230,10 +230,10 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 크기 | 73,481개 × 4바이트 = **293,924바이트(약 287KB)**. gzip해도 274,223바이트라 거의 줄지 않는다. 지금 4단계는 파일 4개(내용은 같다)라 상대 하나는 약 287KB, 넷을 모두 받으면 약 1,148KB다(파일마다 캐시) |
 | 지연 | 순전파 1번 평균 **0.11~0.15ms**(로컬 Node v26, Intel Core Ultra 5 228V, 2만 번 평균). 4틱마다 한 번이라 한 틱(16.7ms)에 비해 무시할 만하다 |
 | 2단계 요구사항(서버 AI 입력 대조의 전제) | (가) 지금 4단계는 모두 온도 0이라 해당 단계가 없다. 온도가 0보다 큰 단계를 다시 두면 그 무작위 선택을 `Math.random` 대신 경기 시드에서 만든 난수로 바꾼다. (나) Python에서 TS와 같은 순서·정밀도로 MLP를 계산해 같은 관측에서 같은 행동이 나오는지 비트 단위 일치 테스트를 둔다. 백업 `calibrate.py`의 재현은 numpy float32 행렬곱이라 통계적으로 같은 상대일 뿐 비트 단위 일치는 확인되지 않았다 |
-| 일치하지 않을 때 | 비트 일치를 맞추지 못하면 서버는 물리 재시뮬레이션만 하고 AI 입력 대조는 건너뛴다. AI 입력을 꾸며 AI를 멈추게 한 리플레이를 막지 못하는 위험으로 기록한다(#16 Q4와 같은 질문) |
+| 대조할 수 없을 때 | 가중치 파일이 없거나, SHA-256이 등록 값과 다르거나, 모델을 읽을 수 없으면(`ModelError`) 서버는 AI 입력 대조를 건너뛰지 않고 `INTERNAL_ERROR` 500으로 저장을 거부한다. 경기는 `started`로 남아 다시 보낼 수 있다. 건너뛰면 AI를 멈추게 꾸민 리플레이가 저장되기 때문이다. `MISMATCH`는 AI 입력이 실제로 다를 때만 쓴다. 온도가 0보다 큰 상대는 서버가 재현할 수 없어 등록(`opponents_import`)에서 막는다(PM 결정 2026-12-24, #41) |
 | 거르기 | manifest의 `obs_size`, `num_actions`, `rules_version`이 지금 코어와 다르면 목록에서 뺀다(`fetchManifest`) |
 
-manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
+manifest 항목 필드(백업 기준에 `tagline`·`character_key` 추가): `id`(API의 `opponent_id`), `name`, `tagline`(한 줄 소개), `character_key`(캐릭터 그림 키. 난이도로 정한다: easy→`kitten`, normal→`trainee`, hard→`veteran`, champion→`champion`), `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
 
 ## 6. 리플레이 형식 (확정, 비식별)
 

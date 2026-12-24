@@ -65,6 +65,9 @@ CHAMPION_ID = "volley-champion"  # the id volley-calibrate gives it
 WEB_FILE_PREFIX = "/models/"  # manifest "file" values are URLs under apps/web/public
 # A model id is the stem of one file in the web folder: no separators, dots or upper case.
 MODEL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# Which character picture the web app shows for each difficulty (the API's
+# character_key). The only place that maps them.
+CHARACTER_KEYS = {"easy": "kitten", "normal": "trainee", "hard": "veteran", CHAMPION: "champion"}
 CHAMPION_MODES = ("none", "first", "replace", "keep")
 # Longest name or tagline in the manifest (ai_models.name / tagline are String(255)).
 DISPLAY_TEXT_MAX = 255
@@ -155,6 +158,13 @@ def check_model_id(model_id: str) -> str:
     return model_id
 
 
+def character_key(difficulty: str) -> str:
+    """The manifest's character_key for `difficulty` (CHARACTER_KEYS), else ValueError."""
+    if not isinstance(difficulty, str) or difficulty not in CHARACTER_KEYS:
+        raise ValueError(f"unknown difficulty {difficulty!r}: expected one of {', '.join(CHARACTER_KEYS)}")
+    return CHARACTER_KEYS[difficulty]
+
+
 def check_display_text(text: str, what: str, *, allow_empty: bool = False) -> str:
     """`text` if it can be shown as one line on an opponent card: a string of at
     most DISPLAY_TEXT_MAX characters (the API stores name and tagline in 255),
@@ -199,7 +209,8 @@ def prepare_web_model(
 
     `algo` (dqn) says what the scores are (Q-values); the web app treats an
     entry without it as dqn. `tagline` is the one-line introduction the home
-    screen shows under the name (check_display_text()).
+    screen shows under the name (check_display_text()). The entry's
+    character_key follows from `difficulty` (character_key()).
 
     `source` (the MLflow model URI) is not published: the public manifest holds
     no run IDs or registry URIs. Which run a deployed model came from stays in
@@ -212,6 +223,7 @@ def prepare_web_model(
     import onnxruntime as ort
 
     check_model_id(model_id)
+    character = character_key(difficulty)
     check_algo(algo)
     name, tagline = check_display_text(name, "name"), check_display_text(tagline, "tagline", allow_empty=True)
     temperature = check_temperature(temperature)  # also keeps Infinity/NaN out of the JSON
@@ -238,6 +250,7 @@ def prepare_web_model(
         "id": model_id,
         "name": name,
         "tagline": tagline,
+        "character_key": character,
         "difficulty": difficulty,
         "algo": algo,
         "file": f"{WEB_FILE_PREFIX}{model_id}.bin",
@@ -299,8 +312,9 @@ def _write_bin(path: Path, layers: list[tuple[np.ndarray, np.ndarray]]) -> None:
 
 
 def _write_manifest(web_dir: Path, manifest: dict) -> None:
+    # LF on every OS, as committed, so a rewrite on Windows changes only what it means to.
     (web_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-                                           encoding="utf-8")
+                                           encoding="utf-8", newline="\n")
 
 
 def _judge_champion(web_dir: Path, models: list[WebModel], champion: str, incumbent_id: str | None,
@@ -531,11 +545,13 @@ def publish_web_models(web_dir: Path, models: list[WebModel], *, champion: str =
 
 
 def set_web_texts(web_dir: Path, texts: dict[str, tuple[str, str]], *, lock: WebLock | None = None) -> list[str]:
-    """Rewrites only the display texts (`name`, `tagline`) of the manifest
-    entries in `texts` ({model id: (name, tagline)}), in `web_dir`, under its
-    deploy lock. Weights, Elo and knobs stay as they are: no .bin file is
-    written and every other key of every entry is kept, so a deployed set gets
-    its texts without being measured again. Each id must be listed exactly once.
+    """Rewrites only the display fields of the manifest entries in `texts`
+    ({model id: (name, tagline)}), in `web_dir`, under its deploy lock: `name`,
+    `tagline`, and `character_key`, which follows from the entry's own
+    difficulty (ValueError for an unknown one, before anything is written).
+    Weights, Elo and knobs stay as they are: no .bin file is written and every
+    other key of every entry is kept, so a deployed set gets its texts without
+    being measured again. Each id must be listed exactly once.
     Fail-closed like the deploys: a champion that cannot be verified refuses
     the write, and its champion_identity() must be the same afterwards.
     Returns the ids whose entry changed."""
@@ -555,14 +571,16 @@ def set_web_texts(web_dir: Path, texts: dict[str, tuple[str, str]], *, lock: Web
         if len(hits) != 1:
             raise ValueError(f"{model_id}: {len(hits)} entries in {web_dir / 'manifest.json'}, expected 1")
         old = manifest["models"][hits[0]]
-        # Same key order as prepare_web_model(): tagline right after name.
+        character = character_key(old.get("difficulty"))
+        # Same key order as prepare_web_model(): tagline and character_key right after name.
         new = {}
         for key, value in old.items():
-            if key == "tagline":
+            if key in ("tagline", "character_key"):
                 continue
             new[key] = name if key == "name" else value
             if key == "name":
                 new["tagline"] = tagline
+                new["character_key"] = character
         if new != old or list(new) != list(old):
             manifest["models"][hits[0]] = new
             changed.append(model_id)
@@ -865,7 +883,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--id", required=True, help="model id used in the web app, e.g. dqn-v1")
     parser.add_argument("--name", required=True, help="display name, e.g. '훈련생 고양이'")
     parser.add_argument("--tagline", default="", help="one-line introduction shown under the name")
-    parser.add_argument("--difficulty", default="normal", choices=["easy", "normal", "hard", "champion"])
+    parser.add_argument("--difficulty", default="normal", choices=list(CHARACTER_KEYS))
     parser.add_argument(
         "--temperature", type=float, help="softmax temperature used in the browser. Default: 0 (argmax)"
     )

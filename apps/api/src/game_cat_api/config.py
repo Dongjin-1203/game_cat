@@ -1,6 +1,6 @@
 """환경 변수로 받는 서버 설정. 값은 `.env`(로컬)나 배포 환경의 비밀 저장소에서 들어온다.
 
-`REQUIRED_SETTINGS`는 비어 있으면 서버가 시작하지 않는 값이다(`check_required_settings`).
+`REQUIRED_SETTINGS`는 없거나 약하면 서버가 시작하지 않는 값이다(`settings_check.py`).
 호출 제한 값은 코드에 고정하지 않고 여기서 바꿀 수 있게 둔다(back-model.md 8절).
 """
 
@@ -15,16 +15,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REQUIRED_SETTINGS = ("database_url", "google_client_id", "email_hmac_key")
 
 
-class MissingSettingsError(RuntimeError):
-    """필수 설정이 없다. 메시지에는 환경 변수 이름만 담고 값은 담지 않는다."""
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
 
     # 필수. 예: postgresql://game_cat:비밀번호@db:5432/game_cat
     database_url: str | None = None
-    # 상태를 바꾸는 요청(POST·PUT)의 `Origin` 허용 목록(쉼표로 여러 개).
+    # 상태를 바꾸는 요청(POST·PUT·DELETE)의 `Origin` 허용 목록(쉼표로 여러 개).
     # 예전 이름 CORS_ORIGINS도 받는다(compose.yaml이 아직 이 이름을 쓴다).
     allowed_origins: str = Field(
         default="http://localhost:3000",
@@ -39,6 +35,8 @@ class Settings(BaseSettings):
     trusted_proxy_hops: int = 0
     # 리플레이 파일을 두는 로컬 폴더(클라우드 저장소는 8단계).
     replay_dir: str = "var/replays"
+    # AI 가중치(.bin) 폴더. api 이미지는 /srv/models다. 기본값은 저장소에서 apps/api를 기준으로 본 위치.
+    model_weights_dir: str = "../web/public/models"
 
     # 호출 제한(횟수/창 길이 초)
     rate_login_ip: int = 30
@@ -46,6 +44,9 @@ class Settings(BaseSettings):
     rate_match_subject: int = 60
     rate_result_subject: int = 60
     rate_nickname_user: int = 20
+    # 기록 삭제와 계정 삭제를 합쳐서 센다.
+    # 0 이하면 아무도 지울 수 없으므로 서버를 시작하지 않는다.
+    rate_delete_user: int = Field(default=5, ge=1)
     rate_new_guest_ip: int = 30
     rate_guest_ip: int = 120
     rate_hour_window: int = 60 * 60
@@ -53,15 +54,6 @@ class Settings(BaseSettings):
     @property
     def origin_list(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
-
-
-def check_required_settings(settings: Settings) -> None:
-    """필수 설정이 하나라도 없거나 비면 빠진 이름을 모두 알리고 멈춘다."""
-    missing = [
-        name.upper() for name in REQUIRED_SETTINGS if not (getattr(settings, name) or "").strip()
-    ]
-    if missing:
-        raise MissingSettingsError(f"필수 환경 변수가 없거나 비어 있습니다: {', '.join(missing)}")
 
 
 @lru_cache
