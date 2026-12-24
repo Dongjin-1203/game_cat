@@ -71,6 +71,28 @@ added=4 replaced=0 unchanged=0 skipped=0
 - manifest에서 빠진 상대는 자동으로 내려가지 않는다.
 - 두 곳에서 동시에 실행하지 않는다. 겹치면 한쪽이 유일 제약 오류로 실패할 수 있다. 그때는 한 번 더 실행한다.
 
+## `character_key`가 들어온 뒤 한 번 다시 등록하기
+
+manifest에 `character_key`를 넣는 변경(#63, PR #70)을 받기 전에 상대를 등록한 DB에는 `volley-easy` 같은 `opponent_id`가 대신 들어 있다. 변경을 받은 뒤 한 번 다시 등록한다.
+
+1. 이미지를 다시 만들어 띄운다: `docker compose up --build`
+2. 다른 터미널에서 위 "실행"의 두 명령을 차례로 실행한다.
+3. 결과가 `added=0 replaced=4 unchanged=0 skipped=0`인지 본다. 네 상대가 모두 새 배포로 바뀌었다는 뜻이다. `unchanged=4`이면 이미지가 예전 manifest를 담고 있거나 이미 다시 등록한 것이니 4번으로 확인한다.
+4. API가 새 값을 내보내는지 본다(`API_PORT`를 바꿨으면 그 포트로).
+
+```bash
+curl -s http://localhost:8000/api/v1/games/volleyball/opponents
+```
+
+| `opponent_id` | `character_key` |
+|---|---|
+| `volley-easy` | `kitten` |
+| `volley-normal` | `trainee` |
+| `volley-hard` | `veteran` |
+| `volley-champion` | `champion` |
+
+`character_key`에 `volley-`로 시작하는 값이 남아 있으면 1번부터 다시 한다. 새 배포가 되므로 리더보드의 AI 상대 전적은 0부터 다시 시작한다.
+
 ## 되돌리기
 
 이전 manifest와 가중치가 든 이미지로 같은 명령을 다시 실행한다. 이전 내용이 새 배포로 등록되고, 리더보드의 AI 전적은 이때도 0부터 시작한다.
