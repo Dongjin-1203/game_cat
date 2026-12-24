@@ -248,7 +248,7 @@ def test_manifest_entry_uses_api_field_names(tmp_path):
     deploy_to_web(export_onnx(net, tmp_path / "m.onnx"), "m", "m", "hard", 1200.0, "test", tmp_path / "web",
                   0.1, 4, algo="dqn")
     (entry,) = json.loads((tmp_path / "web" / "manifest.json").read_text(encoding="utf-8"))["models"]
-    assert set(entry) == {"game_id", "id", "name", "difficulty", "algo", "file", "layers", "elo", "rules_version",
+    assert set(entry) == {"game_id", "id", "name", "tagline", "difficulty", "algo", "file", "layers", "elo", "rules_version",
                           "obs_size", "num_actions", "frame_skip", "temperature", "reaction_delay"}
     assert (entry["game_id"], entry["rules_version"], entry["obs_size"], entry["num_actions"]) == (
         GAME_ID, RULES_VERSION, OBS_SIZE, NUM_ACTIONS)
