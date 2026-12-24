@@ -128,8 +128,8 @@
 | `opponent_id` | 문자열 | manifest `id`(예: `volley-easy`). API의 상대 ID. 한 게임 안에서 현재 배포(`retired_at` null)는 `opponent_id`마다 하나 | 확정(PM, #25) |
 | `name`, `tagline` | 문자열 | 이름(아기 고양이 등), 한 줄 소개 | 확정(H-01 상대 카드), 칸 이름은 #25 |
 | `character_key` | 문자열 | 화면이 캐릭터 그림을 고르는 키 | 확정(#25 응답 모양) |
-| `difficulty` | 코드 | `easy` / `normal` / `hard` / `champion`(쉬움·보통·어려움·최강) | 확정(H-01, design.md 4-2) |
-| `algorithm` | 코드 | `dqn`. 다른 알고리즘은 그때 오너가 정한다 | 확정(H-01, #25) |
+| `difficulty` | 코드 | `easy` / `normal` / `hard` / `champion`(화면 배지 초급 AI·중급 AI·고급 AI·최강 AI) | 확정(H-01, design.md 4-2) |
+| `algorithm` | 코드 | `dqn`. 응답에는 남기고 화면에는 표시하지 않는다(오너 결정 2026-12-24). 다른 알고리즘은 그때 오너가 정한다 | 확정(H-01, #25) |
 | `elo` | 숫자 또는 null | 배포 때 잰 고정 Elo(AI #17). 없으면 null("Elo 배포 때 측정"). API는 정수 | 확정(H-01, LB-01) |
 | `model` | JSON | 브라우저 실행값: 가중치 파일 URL, `layers`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`(서버의 AI 입력 대조에도 쓴다) | 기본값(옛 manifest), 모양은 #25 |
 | `source` | 문자열 | MLflow 모델 버전(예: `models:/volley-agent/3`). 응답에 내보내지 않는다 | 기본값(옛 manifest) |
@@ -518,7 +518,7 @@
 | 11 | 삭제 요청은 처리방침의 문의 메일 | H-01, design.md 4절 | 7절 삭제 요청 받기·범위, 2절 users `email_hmac` |
 | 12 | 계정 삭제 기능 MVP 밖 | H-01 | 3절 계정 삭제, 7절 삭제 범위(수동) |
 | 13 | 회원 동의는 안내 문구로, 체크박스 없음 | H-01, L-01 | 2절 users `terms_accepted_at` |
-| 14 | 상대 카드: 이름, 난이도, 한 줄 소개, Elo, 알고리즘 배지 | H-01 | 2절 ai_models, 9절 `GET /games/{game_id}/opponents` |
+| 14 | 상대 카드: 이름, 난이도 배지, 한 줄 소개, Elo. 학습 방식은 표시하지 않는다(오너 결정 2026-12-24) | H-01 | 2절 ai_models, 9절 `GET /games/{game_id}/opponents` |
 | 15 | AI Elo는 배포 때 잰 값, 없으면 "배포 때 측정" | H-01, LB-01 | 2절 ai_models `elo` null, Q5 |
 | 16 | 인사말 닉네임, 회원 영역에 S-01 지표 | H-01 | 9절 `GET /me`, `GET /games/{game_id}/me/stats` |
 | 17 | 진영은 왼쪽 고정 | G-01, design.md 5절 | 2절 matches `user_side`(항상 `left`), 4절 검증 5번·응답 |
