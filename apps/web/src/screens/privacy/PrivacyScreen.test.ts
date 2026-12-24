@@ -103,6 +103,7 @@ describe("P-01 개인정보 처리방침", () => {
   it("삭제해도 남는 것은 확인 창과 같고, AI 학습용 사본은 만들지 않는다고 알린다", () => {
     const rights = text(html.split(/<h2[^>]*id="rights"/)[1].split("<h2")[0]).replace(/\s+/g, " ");
     expect(rights).toContain("서버 접속 기록(IP 주소, 경기 번호): 【빈칸: 접속 기록 보유 기간】");
+    expect(rights).toContain("요청 제한용 IP 주소와 요청 횟수: 【빈칸: 요청 제한 기록 보유 기간】");
     expect(rights).toContain("백업에 들어 있는 기록: 【빈칸: 백업 보유 기간】");
     expect(rights).toContain("문의 메일과 처리 기록: 처리를 마친 뒤 1년");
     expect(rights).toContain("AI 상대의 Elo도 그대로 남습니다");

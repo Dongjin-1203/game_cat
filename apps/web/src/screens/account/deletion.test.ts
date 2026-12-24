@@ -22,7 +22,7 @@ describe("확인 창 내용", () => {
     for (const item of ["원본 리플레이", "경기 기록", "옮긴 게스트 기록", "전적", "리더보드 항목"]) {
       expect(removedOf(kind)).toContain(item);
     }
-    for (const item of ["서버 접속 기록", "백업", "문의 메일과 처리 기록(처리를 마친 뒤 1년)", "AI 상대의 Elo"]) {
+    for (const item of ["서버 접속 기록", "요청 제한용 IP 주소와 요청 횟수", "백업", "문의 메일과 처리 기록(처리를 마친 뒤 1년)", "AI 상대의 Elo"]) {
       expect(keptOf(kind)).toContain(item);
     }
     expect(keptOf(kind)).toContain("AI 학습용 사본은 지금 만들지 않습니다");

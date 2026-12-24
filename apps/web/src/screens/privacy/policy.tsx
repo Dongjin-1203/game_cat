@@ -305,6 +305,9 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
               서버 접속 기록(IP 주소, 경기 번호): <Blank name="접속 기록 보유 기간" />
             </li>
             <li>
+              요청 제한용 IP 주소와 요청 횟수: <Blank name="요청 제한 기록 보유 기간" />
+            </li>
+            <li>
               백업에 들어 있는 기록: <Blank name="백업 보유 기간" />
             </li>
             <li>문의 메일과 처리 기록: 처리를 마친 뒤 1년</li>
