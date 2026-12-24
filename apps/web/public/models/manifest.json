@@ -3,7 +3,7 @@
     {
       "game_id": "volleyball",
       "id": "volley-easy",
-      "name": "아기 고양이",
+      "name": "초급 AI",
       "tagline": "공만 보면 일단 달려들고 보는 새내기",
       "difficulty": "easy",
       "algo": "dqn",
@@ -33,7 +33,7 @@
     {
       "game_id": "volleyball",
       "id": "volley-normal",
-      "name": "훈련생 고양이",
+      "name": "중급 AI",
       "tagline": "기본기를 하나씩 몸에 익히는 중",
       "difficulty": "normal",
       "algo": "dqn",
@@ -63,7 +63,7 @@
     {
       "game_id": "volleyball",
       "id": "volley-hard",
-      "name": "베테랑 고양이",
+      "name": "고급 AI",
       "tagline": "빈틈을 놓치지 않고 스파이크를 꽂는다",
       "difficulty": "hard",
       "algo": "dqn",
@@ -93,7 +93,7 @@
     {
       "game_id": "volleyball",
       "id": "volley-champion",
-      "name": "챔피언 고양이",
+      "name": "최강 AI",
       "tagline": "코트를 좀처럼 내주지 않는 최강자",
       "difficulty": "champion",
       "algo": "dqn",

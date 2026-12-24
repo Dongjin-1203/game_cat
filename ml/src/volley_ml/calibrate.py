@@ -83,10 +83,10 @@ from .policies import choose_action
 # human results once matches are recorded (M3).
 TARGET_ELO = {"easy": 950.0, "normal": 1100.0, "hard": 1250.0}
 TIER_WEB = {
-    "easy": ("volley-easy", "아기 고양이"),
-    "normal": ("volley-normal", "훈련생 고양이"),
-    "hard": ("volley-hard", "베테랑 고양이"),
-    "champion": ("volley-champion", "챔피언 고양이"),
+    "easy": ("volley-easy", "초급 AI"),
+    "normal": ("volley-normal", "중급 AI"),
+    "hard": ("volley-hard", "고급 AI"),
+    "champion": ("volley-champion", "최강 AI"),
 }
 # One-line introduction under each tier's name on the home screen's opponent card.
 TIER_TAGLINE = {

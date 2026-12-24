@@ -863,7 +863,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Publish an ONNX model from MLflow to the web app")
     parser.add_argument("model_uri", help="e.g. models:/volley-agent@champion or runs:/<run_id>/onnx")
     parser.add_argument("--id", required=True, help="model id used in the web app, e.g. dqn-v1")
-    parser.add_argument("--name", required=True, help="display name, e.g. '훈련생 고양이'")
+    parser.add_argument("--name", required=True, help="display name, e.g. '중급 AI'")
     parser.add_argument("--tagline", default="", help="one-line introduction shown under the name")
     parser.add_argument("--difficulty", default="normal", choices=["easy", "normal", "hard", "champion"])
     parser.add_argument(
