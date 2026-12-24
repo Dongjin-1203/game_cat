@@ -1,5 +1,7 @@
-"""Opponent names and taglines in the web manifest (issue #40): written by the
-deploys, and rewritten alone by volley-web-texts without touching the models."""
+"""Opponent names, taglines (issue #40) and character keys (issue #63) in the
+web manifest: written by the deploys, and rewritten alone by volley-web-texts without touching the models."""
+
+import json
 
 import pytest
 import torch
@@ -13,6 +15,7 @@ from volley_ml.export import (
     ChampionGuardError,
     WebLockError,
     champion_identity,
+    character_key,
     export_onnx,
     prepare_web_model,
     read_champion,
@@ -22,6 +25,7 @@ from volley_ml.export import (
 )
 
 TIERS = ("easy", "normal", "hard", "champion")
+CHARACTERS = {"easy": "kitten", "normal": "trainee", "hard": "veteran", "champion": "champion"}
 
 
 def tiny_onnx(tmp_path):
@@ -72,6 +76,54 @@ def test_tier_models_take_the_tier_taglines(tmp_path):
     chosen = {tier: cal.Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
     models, _ = cal.tier_models(chosen, {"m": "runs:/x/onnx"}, {"m": tiny_onnx(tmp_path)}, first_champion=True)
     assert {m.model_id: (m.entry["name"], m.entry["tagline"]) for m in models} == cal.tier_texts()
+
+
+def test_tier_models_take_the_character_key_of_their_difficulty(tmp_path):
+    chosen = {tier: cal.Trial("m", 0, 0.0, 0.5, 0.5, 1000.0) for tier in TIERS}
+    models, _ = cal.tier_models(chosen, {"m": "runs:/x/onnx"}, {"m": tiny_onnx(tmp_path)}, first_champion=True)
+    assert {m.entry["difficulty"]: m.entry["character_key"] for m in models} == CHARACTERS
+    for m in models:
+        keys = list(m.entry)
+        assert keys.index("character_key") == keys.index("tagline") + 1
+
+
+@pytest.mark.parametrize("difficulty", ["expert", "Easy", "", None])
+def test_an_unknown_difficulty_is_refused(tmp_path, difficulty):
+    with pytest.raises(ValueError, match="unknown difficulty"):
+        character_key(difficulty)
+    with pytest.raises(ValueError, match="unknown difficulty"):
+        prepare_web_model(tiny_onnx(tmp_path), "volley-easy", "n", difficulty, None, "t", algo="dqn")
+
+
+def edit_manifest(web, change):
+    """Rewrites each entry of a synthetic folder's manifest with `change`, in the tool's format."""
+    manifest = {"models": [change(e) for e in read_manifest(web)["models"]]}
+    text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    (web / "manifest.json").write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_web_texts_add_the_character_keys_to_an_older_manifest(tmp_path):
+    web = web_with_champion(tmp_path)
+    set_web_texts(web, cal.tier_texts())
+    full = snapshot(web)
+    edit_manifest(web, lambda e: {k: v for k, v in e.items() if k != "character_key"})
+    assert all("character_key" not in e for e in entries(web).values())
+
+    assert set(set_web_texts(web, cal.tier_texts())) == set(cal.tier_texts())
+
+    assert {e["difficulty"]: e["character_key"] for e in entries(web).values()} == CHARACTERS
+    # Byte for byte the folder the deploys wrote: key order, LF line ends and weights included.
+    assert snapshot(web) == full
+    assert b"\r" not in full["manifest.json"]
+
+
+def test_web_texts_refuse_an_entry_of_unknown_difficulty(tmp_path):
+    web = web_with_champion(tmp_path)
+    edit_manifest(web, lambda e: {**e, "difficulty": "expert"} if e["id"] == "volley-hard" else e)
+    before = snapshot(web)
+    with pytest.raises(ValueError, match="unknown difficulty 'expert'"):
+        set_web_texts(web, cal.tier_texts())
+    assert snapshot(web) == before
 
 
 def test_web_texts_change_only_names_and_taglines(tmp_path):
@@ -127,6 +179,8 @@ def test_web_texts_wait_for_no_one_holding_the_lock(tmp_path):
 
 
 def test_the_published_manifest_has_the_tier_texts():
-    """apps/web/public/models is written by code: its names and taglines are TIER_WEB / TIER_TAGLINE."""
+    """apps/web/public/models is written by code: its names, taglines and
+    character keys are TIER_WEB / TIER_TAGLINE / CHARACTER_KEYS."""
     published = entries(WEB_MODELS_DIR)
     assert {i: (published[i]["name"], published[i].get("tagline")) for i in cal.tier_texts()} == cal.tier_texts()
+    assert {e["difficulty"]: e["character_key"] for e in published.values()} == CHARACTERS
