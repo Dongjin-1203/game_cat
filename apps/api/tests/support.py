@@ -11,7 +11,7 @@ import base64
 import contextlib
 import secrets
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from volley_core.constants import RULES_VERSION
 
 from game_cat_api import db as db_module
+from game_cat_api.ai_check import AiChecker, AiCheckInput, get_ai_checker
 from game_cat_api.config import get_settings
 from game_cat_api.db import get_db, sqlalchemy_url
 from game_cat_api.google_auth import GoogleIdentity, InvalidGoogleToken, get_google_verifier
@@ -89,6 +90,19 @@ class FakeSimulator:
         return self.result
 
 
+class FakeAiChecker:
+    """AI 입력 대조를 통과시킨다. 실제 대조는 test_ai_check.py와 test_ai_check_api.py가 본다."""
+
+    def __init__(self) -> None:
+        self.calls: list[AiCheckInput] = []
+        # 대조하는 동안 일어날 일(예외나 다른 요청)을 테스트가 넣는다.
+        self.during: Callable[[], None] = lambda: None
+
+    def check(self, data: AiCheckInput) -> None:
+        self.calls.append(data)
+        self.during()
+
+
 def finished(user: int, ai: int, ticks: int) -> SimulationResult:
     winners = [True] * user + [False] * ai
     return SimulationResult(
@@ -112,7 +126,11 @@ MISMATCH = ReplayMismatch("synthetic")
 
 @contextlib.contextmanager
 def make_app_client(
-    engine: Engine, simulator: FakeSimulator, verifier: FakeGoogleVerifier, tmp_path: Path
+    engine: Engine,
+    simulator: FakeSimulator,
+    verifier: FakeGoogleVerifier,
+    tmp_path: Path,
+    ai_checker: AiChecker | None = None,
 ) -> Iterator[TestClient]:
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
@@ -139,6 +157,8 @@ def make_app_client(
         setattr(settings, name, value)
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_simulator] = lambda: simulator
+    checker = ai_checker or FakeAiChecker()
+    app.dependency_overrides[get_ai_checker] = lambda: checker
     app.dependency_overrides[get_google_verifier] = lambda: verifier
     db_module.get_sessionmaker.cache_clear()
     try:

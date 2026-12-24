@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     trusted_proxy_hops: int = 0
     # 리플레이 파일을 두는 로컬 폴더(클라우드 저장소는 8단계).
     replay_dir: str = "var/replays"
+    # AI 가중치(.bin) 폴더. api 이미지는 /srv/models다. 기본값은 저장소에서 apps/api를 기준으로 본 위치.
+    model_weights_dir: str = "../web/public/models"
 
     # 호출 제한(횟수/창 길이 초)
     rate_login_ip: int = 30

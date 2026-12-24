@@ -56,7 +56,6 @@ def run(seed: int, frames: bytes, game_id: str = "volleyball"):
             rules_version=RULES_VERSION,
             seed=seed,
             inputs=frames,
-            opponent_model={},
         )
     )
 

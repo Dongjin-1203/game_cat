@@ -93,7 +93,7 @@ def test_start_validation(client, db):
     assert invalid.json()["fields"] == {"opponent_id": "INVALID_FORMAT"}
 
 
-def test_member_completed_win_updates_elo_and_best(client, db, simulator):
+def test_member_completed_win_updates_elo_and_best(client, db, simulator, ai_checker):
     add_opponent(db)
     login(client)
     started = start(client)
@@ -113,9 +113,11 @@ def test_member_completed_win_updates_elo_and_best(client, db, simulator):
         UserGameRating, (db.get(Match, uuid.UUID(started["match_id"])).user_id, "volleyball")
     )
     assert rating.rated_match_count == 1 and rating.best_survived_ticks == 10_812
-    # 시뮬레이터는 서버가 기록한 시드와 상대 실행값을 받는다
-    call = simulator.calls[-1]
-    assert call.seed == started["seed"] and call.opponent_model["reaction_delay"] == 4
+    # 시뮬레이터와 AI 대조는 서버가 기록한 시드와 상대 실행값을 받는다
+    assert simulator.calls[-1].seed == started["seed"]
+    [check] = ai_checker.calls
+    assert (check.game_id, check.opponent_id) == ("volleyball", "volley-hard")
+    assert check.seed == started["seed"] and check.model["reaction_delay"] == 4
 
 
 def test_same_body_is_idempotent_and_other_body_conflicts(client, db, simulator):
