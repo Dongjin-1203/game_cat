@@ -48,6 +48,8 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
 
+정리 작업: `docker compose exec api python -m game_cat_api.jobs`. 60일 지난 원본 리플레이와 옮기지 않은 게스트, 만료된 세션, 제한 시간이 끝난 호출 제한 행을 지우고 건수를 출력한다. 자동으로 매일 돌리는 연결은 8단계에서 한다.
+
 끄기: `docker compose down`(DB 데이터 유지), `docker compose down -v`(이 폴더의 DB 데이터와 저장된 리플레이까지 삭제).
 
 ## 테스트와 검사
