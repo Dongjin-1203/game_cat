@@ -109,7 +109,7 @@ export const apiExamples = {
   },
   listOpponents: {
     "200": {
-      "deployed": {"items":[{"opponent_id":"volley-easy","name":"아기 고양이","difficulty":"easy","algorithm":"dqn","tagline":"공만 보면 일단 달려들고 보는 새내기","character_key":"kitten","elo":null,"deployed_at":"2026-12-17T01:00:00Z","model":{"url":"/models/volley-easy.bin","layers":[[20,256],[256,256],[256,9]],"rules_version":2,"obs_size":20,"num_actions":9,"frame_skip":4,"temperature":0.3,"reaction_delay":8}},{"opponent_id":"volley-hard","name":"베테랑 고양이","difficulty":"hard","algorithm":"dqn","tagline":"빈틈을 놓치지 않고 스파이크를 꽂는다","character_key":"veteran","elo":1258,"deployed_at":"2026-12-17T01:00:00Z","model":{"url":"/models/volley-hard.bin","layers":[[20,256],[256,256],[256,9]],"rules_version":2,"obs_size":20,"num_actions":9,"frame_skip":4,"temperature":0,"reaction_delay":4}}]} satisfies S["OpponentList"],
+      "deployed": {"items":[{"opponent_id":"volley-easy","name":"아기 고양이","difficulty":"easy","algorithm":"dqn","tagline":"공만 보면 일단 달려들고 보는 새내기","character_key":"kitten","elo":null,"deployed_at":"2026-12-17T01:00:00Z","model":{"url":"/models/volley-easy.bin","layers":[[20,256],[256,256],[256,9]],"rules_version":3,"obs_size":20,"num_actions":9,"frame_skip":4,"temperature":0.3,"reaction_delay":8}},{"opponent_id":"volley-hard","name":"베테랑 고양이","difficulty":"hard","algorithm":"dqn","tagline":"빈틈을 놓치지 않고 스파이크를 꽂는다","character_key":"veteran","elo":1258,"deployed_at":"2026-12-17T01:00:00Z","model":{"url":"/models/volley-hard.bin","layers":[[20,256],[256,256],[256,9]],"rules_version":3,"obs_size":20,"num_actions":9,"frame_skip":4,"temperature":0,"reaction_delay":4}}]} satisfies S["OpponentList"],
       "empty": {"items":[]} satisfies S["OpponentList"],
     },
     "404": {

@@ -453,7 +453,7 @@ paths:
                         model:
                           url: /models/volley-easy.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
-                          rules_version: 2
+                          rules_version: 3
                           obs_size: 20
                           num_actions: 9
                           frame_skip: 4
@@ -470,7 +470,7 @@ paths:
                         model:
                           url: /models/volley-hard.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
-                          rules_version: 2
+                          rules_version: 3
                           obs_size: 20
                           num_actions: 9
                           frame_skip: 4
@@ -610,33 +610,33 @@ paths:
                 summary: 15점으로 끝난 경기
                 value:
                   end_reason: completed
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
               forfeit:
                 summary: 회원 포기(G-02)
                 value:
                   end_reason: forfeit
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
               time_limit:
                 summary: 30분(108,000틱)에서 멈춘 경기. 화면은 end_reason을 completed로 보낸다.
                 value:
                   end_reason: completed
-                  rules_version: 2
+                  rules_version: 3
                   replay:
                     game_id: volleyball
                     version: 2
-                    rules_version: 2
+                    rules_version: 3
                     seed: 424242
                     inputs: AAECAwQFBgcICQ==
       responses:
