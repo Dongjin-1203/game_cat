@@ -1,5 +1,9 @@
 """학습용 익명 사본(back-model.md 7절). 경기 전체가 아니라 랠리 단위로, 원본을 지울 때만 만든다.
 
+**지금은 꺼져 있다**(`TRAINING_COPY_ENABLED`, 기본 false). 끝까지 한 50판 묶음에서도 서브 속도로 시드를
+되찾을 수 있기 때문이다(#73 F01, 높음, 열림). 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고
+Security 재검수를 통과한 뒤에만 켠다. 꺼져 있으면 랠리를 꺼내지도 쓰지도 않는다. 원본 삭제와 경기 행의 값 비우기는 그대로 한다.
+
 매일 정리 작업이 두 함수를 부른다.
 1. `take(match, delete_original)`: 원본에서 랠리를 꺼내 메모리에 두고 원본을 지운다. 경기 행에 남은 값
    가운데 랠리와 맞춰 볼 수 있는 것을 비우거나 뭉갠다.
@@ -42,6 +46,7 @@ from volley_core.replay import GAME_ID as VOLLEY_GAME_ID
 
 from game_cat_api import storage
 from game_cat_api.ai_check import SCORE_BLIND_KEY
+from game_cat_api.config import get_settings
 from game_cat_api.models import AiModel, Match, TrainingRally
 
 logger = logging.getLogger("game_cat_api")
@@ -108,6 +113,8 @@ def split_rallies(seed: int, inputs: bytes) -> list[dict[str, Any]]:
 
 def _read_original(db: Session, match: Match) -> tuple[str, list[dict[str, Any]]] | None:
     """(상대, 랠리). 사본을 만들 수 없으면 None."""
+    if not get_settings().training_copy_enabled:
+        return None
     if match.status != "completed":
         return None
     # 지금 배포가 아니라 이 경기를 둔 배포를 본다.
@@ -194,6 +201,8 @@ def settle(db: Session) -> SettleResult:
     # 경기 행을 바꾼 트랜잭션과 나눈다.
     db.commit()
     taken: _Taken = db.info.pop(_TAKEN, None) or _Taken()
+    if not get_settings().training_copy_enabled:
+        return SettleResult(discarded=len(taken.rallies))
     players: dict[Group, Counter[uuid.UUID]] = defaultdict(Counter)
     for (group, player), count in taken.matches.items():
         players[group][player] += count

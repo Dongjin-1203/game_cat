@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Any
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 없거나 비면(공백만 있어도) 서버가 시작을 거부하는 설정. 기본값으로 넘어가지 않는다.
@@ -38,6 +39,10 @@ class Settings(BaseSettings):
     # AI 가중치(.bin) 폴더. api 이미지는 /srv/models다. 기본값은 저장소에서 apps/api를 기준으로 본 위치.
     model_weights_dir: str = "../web/public/models"
 
+    # 학습 사본 만들기(training_copy.py). 재식별 문제(#73 F01, 높음)가 열려 있어 꺼 둔다.
+    # 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고 Security 재검수를 통과한 뒤에만 켠다(오너 2026-12-24).
+    training_copy_enabled: bool = False
+
     # 호출 제한(횟수/창 길이 초)
     rate_login_ip: int = 30
     rate_login_window: int = 15 * 60
@@ -50,6 +55,16 @@ class Settings(BaseSettings):
     rate_new_guest_ip: int = 30
     rate_guest_ip: int = 120
     rate_hour_window: int = 60 * 60
+
+    @field_validator("training_copy_enabled", mode="before")
+    @classmethod
+    def _only_true_or_false(cls, value: Any) -> Any:
+        """1, yes, on 같은 값이나 빈 값으로 뜻하지 않게 켜지지 않게 true와 false만 받는다."""
+        if isinstance(value, bool) or (
+            isinstance(value, str) and value.lower() in ("true", "false")
+        ):
+            return value
+        raise ValueError("true 또는 false만 쓸 수 있습니다")
 
     @property
     def origin_list(self) -> list[str]:

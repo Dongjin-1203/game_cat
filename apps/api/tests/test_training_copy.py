@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 from volley_core import bot
@@ -20,15 +21,18 @@ from volley_core.replay import make_replay
 from volley_core.verify import ReplaySummary, simulate
 
 from game_cat_api import storage, training_copy
-from game_cat_api.config import get_settings
+from game_cat_api.config import Settings, get_settings
 from game_cat_api.jobs import run_daily
 from game_cat_api.models import (
+    AiModel,
     Guest,
     Match,
     TrainingRally,
     User,
 )
+from game_cat_api.opponents_import import register
 from tests.support import add_opponent
+from tests.test_opponents_import import WEIGHTS, entry
 
 OCTOBER = datetime(2026, 10, 5, 3, tzinfo=UTC)
 RALLY_COLUMNS = {
@@ -78,6 +82,12 @@ def opponent(db):
 def replay_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "replay_dir", str(tmp_path / "replays"))
     return tmp_path / "replays"
+
+
+@pytest.fixture(autouse=True)
+def copy_enabled(monkeypatch):
+    """기본값은 끔이다. 켰을 때의 보호 장치를 보려고 이 파일에서는 켠다."""
+    monkeypatch.setattr(get_settings(), "training_copy_enabled", True)
 
 
 def add_guests(db, count: int) -> list[Guest]:
@@ -313,6 +323,81 @@ def test_copy_problem_never_blocks_the_delete(db, opponent, problem, monkeypatch
     assert deleted == [True]
     assert match.seed is None
     assert count(db, TrainingRally) == 0
+
+
+# --- 끄고 켜기 --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_disabled_copy_writes_nothing_even_for_a_full_bundle(
+    db, engine, tmp_path, monkeypatch, enabled
+):
+    """점수를 보지 않는 가중치를 실제 등록 명령으로 넣고, 기준을 채운 50판의 60일 정리를 돌린다.
+
+    켜면 나가는 묶음이 끄면 사본도 조각도 0건이다. 원본과 시드는 어느 쪽이든 지워진다.
+    """
+    (tmp_path / "volley-synthetic.bin").write_bytes(WEIGHTS)
+    register(db, {"models": [entry()]}, tmp_path)
+    db.commit()
+    model = db.scalars(select(AiModel)).one()
+    assert model.model["score_blind"] is True
+    guests = add_guests(db, 10)
+    for i in range(50):
+        add_match(db, model, play(i % 5 + 1), owner={"guest_id": guests[i % 10].guest_id})
+    paths = [storage._path(key) for key in db.scalars(select(Match.replay_key))]
+    monkeypatch.setattr(get_settings(), "training_copy_enabled", enabled)
+    split = []
+    real = training_copy.split_rallies
+    monkeypatch.setattr(
+        training_copy, "split_rallies", lambda *args: split.append(1) or real(*args)
+    )
+
+    run_daily(db, now=OCTOBER + timedelta(days=60))
+
+    assert len(split) == (50 if enabled else 0)
+    assert training_copy._TAKEN not in db.info
+    with Session(engine) as other:
+        assert (count(other, TrainingRally) > 0) is enabled
+    assert not any(p.exists() for p in paths)
+
+
+def test_disabled_take_and_settle_keep_no_pieces(db, opponent, monkeypatch):
+    """끈 채로 부르면 메모리에도 모으지 않는다. 켜고 모은 뒤에 꺼도 쓰지 않는다."""
+    allow_any_bundle(monkeypatch)
+    first, second = add_guests(db, 2)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "training_copy_enabled", False)
+    match = add_match(db, opponent, play(1), owner={"guest_id": first.guest_id})
+    take(db, match)
+    assert training_copy._TAKEN not in db.info
+    assert match.seed is match.point_frames is match.rally_results is None
+
+    monkeypatch.setattr(settings, "training_copy_enabled", True)
+    take(db, add_match(db, opponent, play(2), owner={"guest_id": second.guest_id}))
+    monkeypatch.setattr(settings, "training_copy_enabled", False)
+    assert training_copy.settle(db).published == 0
+    assert training_copy._TAKEN not in db.info
+    assert count(db, TrainingRally) == 0
+
+
+def test_copy_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("TRAINING_COPY_ENABLED", raising=False)
+    assert Settings().training_copy_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("true", True), ("True", True), ("false", False), ("FALSE", False)]
+)
+def test_copy_setting_accepts_true_and_false(monkeypatch, value, expected):
+    monkeypatch.setenv("TRAINING_COPY_ENABLED", value)
+    assert Settings().training_copy_enabled is expected
+
+
+@pytest.mark.parametrize("value", ["", "1", "0", "yes", "on", "t", "enabled", " true"])
+def test_copy_setting_rejects_other_values(monkeypatch, value):
+    monkeypatch.setenv("TRAINING_COPY_ENABLED", value)
+    with pytest.raises(ValidationError):
+        Settings()
 
 
 # --- 끝까지 가지 않은 경기 빼기 ------------------------------------------------------------------
@@ -583,8 +668,8 @@ def test_relinking_attack_is_at_chance_level(db, opponent, record_property):
     - 시험: 사본을 만든 뒤 경기 행에 남은 값(점수, 정확한 버틴 시간)으로 하는 공격.
 
     이 시험만으로 익명이라고 볼 수 없다. AI 쪽이 점수를 보지 않는 규칙 봇이고, 실제 모델의 입력과
-    서브 속도로 시드를 되찾는 공격(#73 검수 F01)은 넣지 않았다. AI가 가중치를 바꾼 뒤 Security가
-    실제 모델로 다시 시험한다.
+    서브 속도로 시드를 되찾는 공격(#73 검수 F01)은 넣지 않았다. Security가 실제 모델로 한
+    공격에서는 일부 경기가 이어졌다. 그래서 사본 만들기는 기본으로 꺼 둔다.
     """
     owners = itertools.cycle(add_guests(db, training_copy.MIN_PLAYERS))
     games = [play(n) for n in range(1, training_copy.MIN_MATCHES + 1)]
