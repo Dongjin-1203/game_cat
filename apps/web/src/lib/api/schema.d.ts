@@ -450,7 +450,7 @@ export interface components {
          */
         Difficulty: "easy" | "normal" | "hard" | "champion";
         /**
-         * @description 알고리즘 배지. 다른 알고리즘은 추가할 때 오너가 정한다.
+         * @description 학습 방식. API에만 두고 화면에는 표시하지 않는다. 다른 알고리즘은 추가할 때 오너가 정한다.
          * @enum {string}
          */
         Algorithm: "dqn";
