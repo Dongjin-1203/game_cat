@@ -233,7 +233,7 @@ K를 고른 근거(기대 득점률 0.5 근처, 랠리 결과가 독립이라고
 | 대조할 수 없을 때 | 가중치 파일이 없거나, SHA-256이 등록 값과 다르거나, 모델을 읽을 수 없으면(`ModelError`) 서버는 AI 입력 대조를 건너뛰지 않고 `INTERNAL_ERROR` 500으로 저장을 거부한다. 경기는 `started`로 남아 다시 보낼 수 있다. 건너뛰면 AI를 멈추게 꾸민 리플레이가 저장되기 때문이다. `MISMATCH`는 AI 입력이 실제로 다를 때만 쓴다. 온도가 0보다 큰 상대는 서버가 재현할 수 없어 등록(`opponents_import`)에서 막는다(PM 결정 2026-12-24, #41) |
 | 거르기 | manifest의 `obs_size`, `num_actions`, `rules_version`이 지금 코어와 다르면 목록에서 뺀다(`fetchManifest`) |
 
-manifest 항목 필드(백업 기준): `id`(API의 `opponent_id`), `name`, `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
+manifest 항목 필드(백업 기준에 `tagline`·`character_key` 추가): `id`(API의 `opponent_id`), `name`, `tagline`(한 줄 소개), `character_key`(캐릭터 그림 키. 난이도로 정한다: easy→`kitten`, normal→`trainee`, hard→`veteran`, champion→`champion`), `difficulty`, `algo`(API의 `algorithm`, 선택), `file`, `layers`, `elo`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`, `reaction_delay`. MLflow 출처(`source`)는 공개 manifest에 두지 않고 로컬 MLflow 기록에만 남긴다. 필드 이름은 API 규칙(snake_case)으로 적었고, 백업 코드의 manifest는 같은 필드를 camelCase로 쓴다(2단계에서 맞춘다). 게임별로 나누기 위해 `game_id`를 더한다(4-4).
 
 ## 6. 리플레이 형식 (확정, 비식별)
 
