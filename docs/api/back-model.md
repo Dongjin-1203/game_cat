@@ -399,7 +399,7 @@
 | 문의 기록 | 문의 메일(답장, 첨부 포함)과 처리 기록은 처리를 마친 날부터 1년. DB에 저장하지 않아 정리 작업의 대상이 아니다. 지우는 절차는 `docs/security/auth-review.md` 5절 "문의 기록 보관과 삭제" | 확정(오너 2026-12-24) |
 | 게스트 리플레이 | 사람과 연결할 정보가 없어 개별 삭제가 어렵다. 60일 뒤 지워진다. 처리방침에 그렇게 적는다 | 확정(PM 지시, #23 Q-5) |
 | 리플레이 조회 | `GET /games/{game_id}/me/matches/{match_id}/replay`. 본인 경기만. 남의 경기나 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이는 모두 `NOT_FOUND` 404(V-01 "볼 수 없는 리플레이예요" 하나로 보임). 버킷 주소는 공개하지 않는다(API가 내용을 직접 준다) | 확정(V-01, #23 C-10, 경로는 #25) |
-| 조회 응답 | `{ game_id, match_id, started_at, opponent, result, record, frames, point_frames, replay }`(`replay`는 리플레이 파일 내용). `point_frames`는 이전·다음 득점 이동용 | 확정(#25 모양) |
+| 조회 응답 | `{ game_id, match_id, started_at, opponent, status, result, user_side, record, frames, point_frames, replay }`(`replay`는 리플레이 파일 내용). `point_frames`는 이전·다음 득점 이동용 | 확정(#25 모양) |
 
 ## 8. 권한과 호출 제한
 
