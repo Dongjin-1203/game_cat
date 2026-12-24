@@ -40,8 +40,6 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID가 없습니다. python scripts/init_env.py 를 실행해 안내를 따르세요}
       EMAIL_HMAC_KEY: ${EMAIL_HMAC_KEY:?EMAIL_HMAC_KEY가 없습니다. python scripts/init_env.py 를 실행해 안내를 따르세요}
       CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
-      # 기본값(var/replays)은 실행 계정(appuser)이 쓸 수 없는 폴더라 결과 저장이 500이 된다.
-      REPLAY_DIR: /var/tmp/replays
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
@@ -49,8 +47,6 @@ services:
       - ./apps/api/src:/srv/api/src
       - ./apps/api/scripts:/srv/api/scripts
       - ./apps/api/tests:/srv/api/tests
-      # 이미지의 /var/tmp는 누구나 쓸 수 있고, 새 볼륨은 그 권한을 물려받는다.
-      - replay-data:/var/tmp
     depends_on:
       db:
         condition: service_healthy
@@ -138,4 +134,3 @@ networks:
 
 volumes:
   db-data:
-  replay-data:
