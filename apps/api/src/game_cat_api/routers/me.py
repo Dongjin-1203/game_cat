@@ -1,11 +1,12 @@
-"""회원 본인 정보와 닉네임 (H-01, L-02)."""
+"""회원 본인 정보, 닉네임, 계정 삭제 (H-01, L-02, 계정 화면)."""
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,13 +14,16 @@ from sqlalchemy.orm import Session
 from game_cat_api import ratelimit
 from game_cat_api.config import get_settings
 from game_cat_api.db import DbSession
-from game_cat_api.docs import SESSION, errors
+from game_cat_api.deletion import delete_account
+from game_cat_api.docs import CLEAR_SESSION_COOKIE, SESSION, errors, required_body
 from game_cat_api.docs import security as sec
 from game_cat_api.errors import ApiError, validation_error
 from game_cat_api.models import AiModel
 from game_cat_api.models import User as UserRow
-from game_cat_api.schemas import NicknameRequest, User
-from game_cat_api.security import require_origin, require_user, utcnow
+from game_cat_api.schemas import DeleteConfirmRequest, NicknameRequest, User
+from game_cat_api.security import clear_session_cookie, require_origin, require_user, utcnow
+
+logger = logging.getLogger("game_cat_api")
 
 router = APIRouter(tags=["me"])
 
@@ -65,6 +69,42 @@ def reserved_words(db: Session) -> list[str]:
 def get_me(request: Request, db: DbSession) -> User:
     _, user = require_user(request, db)
     return User(user_id=user.user_id, nickname=user.nickname)
+
+
+def require_confirm(body: DeleteConfirmRequest | None) -> None:
+    """본문이 아예 없으면 스키마 검사를 거치지 않으므로 여기서 같은 오류를 낸다."""
+    if body is None:
+        raise validation_error("confirm", "REQUIRED", "confirm is required")
+
+
+@router.delete(
+    "/me",
+    operation_id="deleteMe",
+    summary="계정 삭제 (계정 화면)",
+    status_code=204,
+    response_class=Response,
+    responses={
+        204: {
+            "description": "계정 삭제 완료(본문 없음). 세션 쿠키를 지운다.",
+            "headers": CLEAR_SESSION_COOKIE,
+        },
+        **errors(401, 422, 429, 500),
+    },
+    openapi_extra=required_body(sec(SESSION)),
+)
+def delete_me(request: Request, db: DbSession, body: DeleteConfirmRequest = None) -> Response:  # type: ignore[assignment]
+    require_origin(request)
+    _, user = require_user(request, db)
+    require_confirm(body)
+    settings = get_settings()
+    ratelimit.hit(
+        db, f"delete:user:{user.user_id}", settings.rate_delete_user, settings.rate_hour_window
+    )
+    deleted = delete_account(db, user.user_id)
+    logger.info("account deleted matches=%d replays=%d", deleted.matches, deleted.replays)
+    response = Response(status_code=204)
+    clear_session_cookie(response)
+    return response
 
 
 @router.put(

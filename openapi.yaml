@@ -181,6 +181,52 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [me]
+      operationId: deleteMe
+      summary: 계정 삭제 (계정 화면)
+      description: |
+        모든 게임의 내 기록(`DELETE /games/{game_id}/me/matches`와 같은 범위)과 회원 정보, 이 회원의 모든 세션을 지우고
+        세션 쿠키 삭제 `Set-Cookie`를 준다. 되돌릴 수 없다.
+        익명 학습 사본과 AI 상대 Elo는 남는다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+        `Origin` 확인에 실패하면 `401 UNAUTHORIZED`. 호출 제한: 회원별 1시간 5회.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteConfirmRequest'
+            examples:
+              confirm:
+                value:
+                  confirm: true
+      responses:
+        '204':
+          description: 계정 삭제 완료(본문 없음). 세션 쿠키를 지운다.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearSessionCookie'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          description: '`confirm`이 `true`가 아님(본문 없음 포함)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                confirm_required:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: confirm is required
+                    fields:
+                      confirm: REQUIRED
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /me/nickname:
     put:
@@ -967,6 +1013,57 @@ paths:
           $ref: '#/components/responses/ListValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [records]
+      operationId: deleteMyMatches
+      summary: 이 게임의 내 기록 삭제 (계정 화면)
+      description: |
+        이 게임의 내 기록(원본 리플레이, 경기 기록, 계정으로 옮긴 게스트 기록, 전적, 리더보드 항목)을 지운다. 계정은 남는다.
+        되돌릴 수 없다. 지울 것이 없어도 `204`다. 결과를 안 보낸 경기도 지우며, 뒤에 결과를 보내면 `404`다.
+        익명 학습 사본과 AI 상대 Elo는 남는다. `Origin` 확인에 실패하면 `401 UNAUTHORIZED`.
+        호출 제한: 회원별 1시간 5회.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteConfirmRequest'
+            examples:
+              confirm:
+                value:
+                  confirm: true
+      responses:
+        '204':
+          description: 기록 삭제 완료(본문 없음)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: '`confirm`이 `true`가 아님(본문 없음 포함), 경로 변수 형식 오류'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                confirm_required:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: confirm is required
+                    fields:
+                      confirm: REQUIRED
+                invalid_game_id:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: game_id has an invalid format
+                    fields:
+                      game_id: INVALID_FORMAT
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /games/{game_id}/me/matches/{match_id}/replay:
     parameters:
@@ -1717,6 +1814,16 @@ components:
             정규화 전 입력. 스키마는 입력 상한(64자)만 둔다. 길이·문자·예약어(`TOO_SHORT`·`TOO_LONG`·`INVALID_FORMAT`·`RESERVED`)는
             서버가 앞뒤 공백을 지우고 NFC 정규화한 뒤 `^[가-힣A-Za-z0-9]{2,12}$`와 예약어 목록으로 판정한다.
             64자를 넘는 입력도 `TOO_LONG`이다.
+      additionalProperties: false
+
+    DeleteConfirmRequest:
+      type: object
+      description: 기록 삭제와 계정 삭제의 확인. `true`가 아니면 `422`(`fields.confirm` = `REQUIRED`).
+      required: [confirm]
+      properties:
+        confirm:
+          type: boolean
+          const: true
       additionalProperties: false
 
     GuestSummary:

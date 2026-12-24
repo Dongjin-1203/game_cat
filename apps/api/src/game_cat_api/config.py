@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     # 필수. 예: postgresql://game_cat:비밀번호@db:5432/game_cat
     database_url: str | None = None
-    # 상태를 바꾸는 요청(POST·PUT)의 `Origin` 허용 목록(쉼표로 여러 개).
+    # 상태를 바꾸는 요청(POST·PUT·DELETE)의 `Origin` 허용 목록(쉼표로 여러 개).
     # 예전 이름 CORS_ORIGINS도 받는다(compose.yaml이 아직 이 이름을 쓴다).
     allowed_origins: str = Field(
         default="http://localhost:3000",
@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     rate_match_subject: int = 60
     rate_result_subject: int = 60
     rate_nickname_user: int = 20
+    # 기록 삭제와 계정 삭제를 합쳐서 센다.
+    # 0 이하면 아무도 지울 수 없으므로 서버를 시작하지 않는다.
+    rate_delete_user: int = Field(default=5, ge=1)
     rate_new_guest_ip: int = 30
     rate_guest_ip: int = 120
     rate_hour_window: int = 60 * 60

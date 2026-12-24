@@ -97,7 +97,7 @@ def origin_allowed(request: Request) -> bool:
 
 
 def require_origin(request: Request) -> None:
-    """상태를 바꾸는 요청(POST·PUT)의 Origin 확인. 로그인은 따로 INVALID_CREDENTIALS로 답한다."""
+    """상태를 바꾸는 요청(POST·PUT·DELETE)의 Origin 확인. 로그인은 따로 INVALID_CREDENTIALS로 답한다."""
     if not origin_allowed(request):
         raise unauthorized("origin is not allowed")
 
