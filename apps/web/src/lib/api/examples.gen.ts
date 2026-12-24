@@ -52,6 +52,7 @@ export const apiExamples = {
     },
     "422": {
       "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+      "confirm_and_user_id_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED","user_id":"REQUIRED"}} satisfies S["Error"],
       "user_id_required": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"REQUIRED"}} satisfies S["Error"],
       "user_id_invalid_format": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"INVALID_FORMAT"}} satisfies S["Error"],
     },
@@ -237,6 +238,7 @@ export const apiExamples = {
     },
     "422": {
       "confirm_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED"}} satisfies S["Error"],
+      "confirm_and_user_id_required": {"code":"VALIDATION_ERROR","message":"confirm is required","fields":{"confirm":"REQUIRED","user_id":"REQUIRED"}} satisfies S["Error"],
       "user_id_required": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"REQUIRED"}} satisfies S["Error"],
       "user_id_invalid_format": {"code":"VALIDATION_ERROR","message":"user_id is invalid","fields":{"user_id":"INVALID_FORMAT"}} satisfies S["Error"],
       "invalid_game_id": {"code":"VALIDATION_ERROR","message":"game_id has an invalid format","fields":{"game_id":"INVALID_FORMAT"}} satisfies S["Error"],

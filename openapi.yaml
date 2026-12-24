@@ -227,6 +227,14 @@ paths:
                     message: confirm is required
                     fields:
                       confirm: REQUIRED
+                confirm_and_user_id_required:
+                  summary: 본문이 비어 두 칸이 함께 빠짐
+                  value:
+                    code: VALIDATION_ERROR
+                    message: confirm is required
+                    fields:
+                      confirm: REQUIRED
+                      user_id: REQUIRED
                 user_id_required:
                   value:
                     code: VALIDATION_ERROR
@@ -1074,6 +1082,14 @@ paths:
                     message: confirm is required
                     fields:
                       confirm: REQUIRED
+                confirm_and_user_id_required:
+                  summary: 본문이 비어 두 칸이 함께 빠짐
+                  value:
+                    code: VALIDATION_ERROR
+                    message: confirm is required
+                    fields:
+                      confirm: REQUIRED
+                      user_id: REQUIRED
                 user_id_required:
                   value:
                     code: VALIDATION_ERROR
@@ -1661,7 +1677,7 @@ components:
                 fields:
                   cursor: INVALID_FORMAT
     AccountMismatch:
-      description: 화면이 확인한 계정과 지금 세션의 계정이 다름. 아무것도 지우지 않았다. 화면은 `GET /me`로 계정을 다시 확인한다.
+      description: 화면이 확인한 계정과 지금 세션의 계정이 다름. 아무것도 지우지 않았다. 화면은 `GET /me`로 계정을 다시 확인한다. 화면은 보관 결과를 지우지 않는다.
       content:
         application/json:
           schema:

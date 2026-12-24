@@ -870,7 +870,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 화면이 확인한 계정과 지금 세션의 계정이 다름. 아무것도 지우지 않았다. 화면은 `GET /me`로 계정을 다시 확인한다. */
+        /** @description 화면이 확인한 계정과 지금 세션의 계정이 다름. 아무것도 지우지 않았다. 화면은 `GET /me`로 계정을 다시 확인한다. 화면은 보관 결과를 지우지 않는다. */
         AccountMismatch: {
             headers: {
                 [name: string]: unknown;
