@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useApp } from "@/components/app/AppProvider";
 import { DifficultyBadge, Skeleton } from "@/components/common";
 import { Modal } from "@/components/common/Modal";
+import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { Button } from "@/components/ui/button";
 import { isApiError, type Opponent } from "@/lib/api/types";
 import { formatDelta, formatDuration, isTimeLimitForfeit } from "@/lib/format";
@@ -104,6 +105,7 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
             </Button>
           </div>
         )}
+        <PrivacyLink className="self-center" />
       </div>
     </Modal>
   );

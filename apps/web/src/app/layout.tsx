@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { AppProvider } from "@/components/app/AppProvider";
 import { AuthDialogs } from "@/components/auth/AuthDialogs";
+import { SiteFooter } from "@/components/common/PrivacyLink";
 
 import "./globals.css";
 
@@ -24,11 +25,13 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className={`${bagel.variable} ${noto.variable}`}>
-      <body>
+      <body className="flex flex-col">
         {/* 가데이터 시나리오를 주소 쿼리에서 읽는다(useSearchParams). */}
         <Suspense>
           <AppProvider>
-            {children}
+            {/* 화면은 남는 높이를 채우고(flex-1), 공통 하단은 항상 그 아래에 온다. */}
+            <div className="flex flex-1 flex-col">{children}</div>
+            <SiteFooter />
             <AuthDialogs />
           </AppProvider>
         </Suspense>

@@ -19,7 +19,7 @@ export function CourtPlaceholder({ note }: { note: string }) {
 }
 
 /** 게임·리플레이 화면 틀: 하늘색 전체 화면. */
-export const screenClass = "flex min-h-screen flex-col bg-court-sky";
+export const screenClass = "flex flex-1 flex-col bg-court-sky";
 
 /** 점수판: 흰 카드 위 큰 점수. */
 export const scoreboardClass =
