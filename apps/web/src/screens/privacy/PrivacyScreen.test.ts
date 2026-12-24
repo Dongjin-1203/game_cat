@@ -2,6 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { PENDING_RESULTS_KEY } from "@/lib/pending-results";
+import { LOGGED_OUT_KEY } from "@/lib/session";
+
 import { findPreviousScreen } from "./previous-screen";
 import { PrivacyDocument } from "./PrivacyScreen";
 
@@ -77,6 +80,13 @@ describe("P-01 개인정보 처리방침", () => {
       const cells = [...table.matchAll(/<(?:td|th)[^>]*(?:scope="row"|data-slot="table-cell")[^>]*>(.*?)<\/(?:td|th)>/g)];
       expect([...cards[i][2].matchAll(/<dd[^>]*>(.*?)<\/dd>/g)].map((m) => text(m[1]))).toEqual(cells.map((m) => text(m[1])));
     });
+  });
+
+  it("브라우저 저장 공간에 두는 항목을 모두 알리고, 보관한 경기 결과의 기간을 적는다", () => {
+    const keys = [...html.matchAll(/<code>(gc\.[a-z_]+)<\/code>/g)].map((m) => m[1]);
+    expect(keys).toEqual(["gc.last_opponent", PENDING_RESULTS_KEY, LOGGED_OUT_KEY]);
+    expect(text(html)).toContain("보관 기간은 24시간");
+    expect(text(html)).toContain("보낼 계정을 확인하려고 회원 ID도 함께 저장합니다");
   });
 
   it("이전 처리방침 보기는 비활성이다", () => {
