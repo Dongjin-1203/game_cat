@@ -169,3 +169,17 @@ def test_nickname_nfc_normalization(client):
     response = _nickname(client, decomposed)
     assert response.status_code == 200
     assert response.json()["nickname"] == "한글"
+
+
+def test_login_stores_email_hmac_and_fails_loudly_without_key(client, db, monkeypatch):
+    """키가 없으면 HMAC만 빠진 회원을 만들지 않고 로그인 전체가 실패한다(SEC-33-12)."""
+    login(client, "sub-hmac")
+    saved = db.scalar(select(User).where(User.google_sub == "sub-hmac"))
+    assert saved is not None and len(saved.email_hmac or "") == 64
+
+    monkeypatch.setattr(get_settings(), "email_hmac_key", "")
+    monkeypatch.setattr("game_cat_api.settings_check.check_required_settings", lambda _: None)
+    refused = client.post(f"{BASE}/auth/google", json={"id_token": "ok:sub-no-key"})
+
+    assert refused.status_code == 500
+    assert db.scalar(select(User).where(User.google_sub == "sub-no-key")) is None

@@ -8,15 +8,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from game_cat_api.config import check_required_settings, get_settings
+from game_cat_api.config import get_settings
 from game_cat_api.errors import install_error_handlers
 from game_cat_api.openapi import API_PREFIX, install_openapi
 from game_cat_api.routers import auth, guests, leaderboard, matches, me, records
+from game_cat_api.settings_check import RequireSettingsMiddleware, check_required_settings
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """서버를 띄울 때만 확인한다. API 문서 대조처럼 앱을 import만 할 때는 비밀값이 필요 없다."""
+    """잘못된 설정이면 시작하지 않는다. API 문서 대조처럼 앱을 import만 할 때는 확인하지 않는다."""
     check_required_settings(get_settings())
     yield
 
@@ -37,6 +38,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# lifespan을 끄고 띄워도 확인이 빠지지 않게 한다. 나중에 더한 것이 먼저 돌므로 맨 마지막에 둔다.
+app.add_middleware(RequireSettingsMiddleware, load_settings=lambda: get_settings())
 
 for module in (auth, me, guests, matches, records, leaderboard):
     app.include_router(module.router, prefix=API_PREFIX)

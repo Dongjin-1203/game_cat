@@ -44,6 +44,32 @@ def save(key: str, document: dict[str, Any]) -> None:
         raise StorageError("write failed") from exc
 
 
+def delete(key: str) -> bool:
+    """파일을 지운다. 이미 없으면 성공으로 보고 False를 돌려준다(여러 번 불러도 같다).
+
+    저장 폴더 자체가 없으면 파일이 없는 것이 아니라 설정이나 연결이 잘못된 것이므로 StorageError다.
+    """
+    path = _path(key)
+    try:
+        # 쓰다가 멈춘 임시 파일에도 원본이 들어 있을 수 있다.
+        path.with_suffix(".tmp").unlink(missing_ok=True)
+        path.unlink()
+    except FileNotFoundError:
+        if not root_exists():
+            raise StorageError("replay root is missing") from None
+        return False
+    except OSError as exc:
+        raise StorageError("delete failed") from exc
+    return True
+
+
+def root_exists() -> bool:
+    try:
+        return Path(get_settings().replay_dir).is_dir()
+    except OSError as exc:
+        raise StorageError("replay root is not accessible") from exc
+
+
 def load(key: str) -> dict[str, Any] | None:
     path = _path(key)
     try:

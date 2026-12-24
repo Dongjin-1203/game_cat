@@ -42,11 +42,14 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def email_hmac(email: str) -> tuple[str, int] | None:
-    """검증된 이메일의 HMAC-SHA256과 키 버전. 키가 없으면 None(원문은 어디에도 저장하지 않는다)."""
+def email_hmac(email: str) -> tuple[str, int]:
+    """검증된 이메일의 HMAC-SHA256과 키 버전. 원문은 어디에도 저장하지 않는다.
+
+    키가 없으면 조용히 건너뛰지 않고 멈춘다(SEC-33-12).
+    """
     settings = get_settings()
-    if not settings.email_hmac_key:
-        return None
+    if not (settings.email_hmac_key or "").strip():
+        raise RuntimeError("EMAIL_HMAC_KEY가 없습니다")
     digest = hmac.new(
         settings.email_hmac_key.encode("utf-8"),
         email.strip().lower().encode("utf-8"),
@@ -94,7 +97,7 @@ def origin_allowed(request: Request) -> bool:
 
 
 def require_origin(request: Request) -> None:
-    """상태를 바꾸는 요청(POST·PUT)의 Origin 확인. 로그인은 따로 INVALID_CREDENTIALS로 답한다."""
+    """상태를 바꾸는 요청(POST·PUT·DELETE)의 Origin 확인. 로그인은 따로 INVALID_CREDENTIALS로 답한다."""
     if not origin_allowed(request):
         raise unauthorized("origin is not allowed")
 
