@@ -39,6 +39,10 @@ docker compose exec api python -m game_cat_api.opponents_import /srv/models/mani
 - API 문서: http://localhost:8000/docs
 - DB: `127.0.0.1:5432`(이 PC에서만 접속)
 
+상대 등록은 위 명령처럼 api 이미지 안의 `/srv/models/manifest.json`으로 한다. 등록 명령은 manifest와 같은 폴더의 가중치(`.bin`)도 읽으므로, manifest만 다른 폴더에 두거나 표준 입력으로 넘기면 상대를 모두 건너뛴다. 끝나면 출력의 `skipped`가 0인지 본다. Windows의 Git Bash는 `/srv/...`를 Windows 경로로 바꾸므로 명령 앞에 `MSYS_NO_PATHCONV=1`을 붙인다(PowerShell은 그대로 쓴다).
+
+서버가 AI 입력을 대조하기 전(#41 이전)에 등록한 상대는 가중치 해시가 없어 결과 저장이 500으로 실패한다. 이미지를 다시 만들고 상대를 한 번 다시 등록한다. 자세한 절차는 [AI 상대 등록 절차](docs/api/opponents-import.md)를 본다.
+
 `init_env.py`는 `.env`에 폴더마다 다른 `COMPOSE_PROJECT_NAME`을 넣고, `compose.yaml`은 프로젝트 이름을 이 값에서만 가져온다(`name: ${COMPOSE_PROJECT_NAME:?...}`). 그래서 같은 PC에 클론·worktree가 여럿이어도 컨테이너와 DB 볼륨이 섞이지 않고, 한 폴더의 `docker compose down -v`가 다른 폴더의 DB를 지우지 않는다. 값이 없거나 비면 compose가 폴더 이름으로 돌아가지 않고 멈춘다. 이전에 만든 `.env`라 값이 없으면 `python scripts/init_env.py`를 다시 실행한다. `.env`는 그대로 두고 넣을 한 줄을 알려 준다.
 
 API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라도 없거나 비면 시작하지 않고 빠진 이름만 알린다. 로컬에서는 `compose.yaml`이 `DATABASE_URL`을 만들고, 나머지 둘은 `.env`에서 온다. `GOOGLE_CLIENT_ID`의 로컬 기본값은 가짜라 구글 로그인만 401로 실패한다.

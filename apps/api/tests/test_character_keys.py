@@ -17,7 +17,7 @@ from tests.support import BASE
 
 MODELS_DIR = Path(get_settings().model_weights_dir)
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
-CAT_ART = WEB_DIR / "src/components/common/CatArt.tsx"
+CAT_ART = WEB_DIR / "src/lib/ai-cat-art.ts"
 
 # PM 확정 2026-12-24(#58)
 CHARACTER_KEYS = {
@@ -33,8 +33,10 @@ def _manifest() -> dict:
 
 
 def _art_by_key(source: str) -> dict[str, str]:
-    """CatArt.tsx의 `키: "/art/파일.svg"` 대응표."""
-    return dict(re.findall(r'["\']?([\w-]+)["\']?\s*:\s*["\'](/art/[\w.-]+)["\']', source))
+    """ai-cat-art.ts의 `["키", "/art/파일.svg"]` 대응표. 값이 상수 이름이면 그 상수로 푼다."""
+    constants = dict(re.findall(r'const (\w+) = "(/art/[^"]+)"', source))
+    pairs = re.findall(r'\["([\w-]+)",\s*(?:"(/art/[^"]+)"|(\w+))\]', source)
+    return {key: path or constants[name] for key, path, name in pairs if path or name in constants}
 
 
 def test_manifest_and_api_use_the_decided_character_keys(client, db):
@@ -51,13 +53,14 @@ def test_manifest_and_api_use_the_decided_character_keys(client, db):
     assert {i["opponent_id"]: i["character_key"] for i in items} == CHARACTER_KEYS
 
 
-def test_every_character_key_has_a_picture_on_the_screen():
-    if not CAT_ART.is_file():
+def test_every_character_key_has_its_own_picture_on_the_screen():
+    if not WEB_DIR.is_dir():
         pytest.skip("웹 코드가 없는 환경(api 이미지)이다. 저장소 전체를 받는 CI api 검사에서 돈다")
-    art = _art_by_key(CAT_ART.read_text(encoding="utf-8"))
-    if "kitten" not in art:
+    if not CAT_ART.is_file():
         pytest.skip("화면이 아직 difficulty로 그림을 고른다. #57이 머지되면 저절로 켜진다")
-    missing = set(CHARACTER_KEYS.values()) - art.keys()
-    assert not missing
-    for key in CHARACTER_KEYS.values():
-        assert (WEB_DIR / "public" / art[key].lstrip("/")).is_file(), key
+    art = _art_by_key(CAT_ART.read_text(encoding="utf-8"))
+    assert set(CHARACTER_KEYS.values()) <= art.keys()
+    pictures = [art[key] for key in CHARACTER_KEYS.values()]
+    assert len(set(pictures)) == len(pictures), pictures
+    for picture in pictures:
+        assert (WEB_DIR / "public" / picture.lstrip("/")).is_file(), picture

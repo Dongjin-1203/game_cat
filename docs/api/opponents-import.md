@@ -8,6 +8,7 @@
 |---|---|---|
 | 새 DB를 만들었다 | 마이그레이션 → 등록 | 로컬은 개발자 본인 |
 | manifest나 가중치(`.bin`)가 바뀌었다 | 새 이미지로 띄운 뒤 등록 | 로컬은 바뀐 코드를 받은 개발자 |
+| AI 입력 대조(#41) 이전에 등록한 DB다(결과 저장이 500으로 실패한다) | 새 이미지로 띄운 뒤 등록 | 로컬은 바뀐 코드를 받은 개발자 |
 | 마이그레이션이 추가됐다 | 마이그레이션 → 등록 | 로컬은 바뀐 코드를 받은 개발자 |
 
 서버는 시작할 때 자동으로 등록하지 않는다. 운영에서 누가 어떤 순서로 실행할지는 8단계에서 DevOps가 정한다.
@@ -27,6 +28,8 @@ manifest는 손으로 고치지 않는다. AI 학습 도구(`ml/`)가 만든 결
 docker compose exec api alembic upgrade head
 docker compose exec api python -m game_cat_api.opponents_import /srv/models/manifest.json
 ```
+
+manifest만 다른 폴더에 두거나 표준 입력으로 넘기지 않는다. 가중치를 찾지 못해 상대를 모두 건너뛴다. Windows의 Git Bash에서는 `/srv/...`가 Windows 경로로 바뀌므로 명령 앞에 `MSYS_NO_PATHCONV=1`을 붙인다.
 
 manifest나 가중치가 바뀌었으면 먼저 `docker compose up --build`로 이미지를 다시 만든다. 이미지 안의 파일은 저장소 폴더와 연결돼 있지 않다.
 
