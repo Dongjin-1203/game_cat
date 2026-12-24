@@ -30,6 +30,7 @@
 ```bash
 python scripts/init_env.py        # 처음 한 번: .env를 만든다(DB 비밀번호와 EMAIL_HMAC_KEY는 무작위)
 docker compose up --build         # DB, API, 웹을 띄운다
+docker compose exec api alembic upgrade head   # 다른 터미널에서: DB 테이블을 만든다(처음 한 번, 마이그레이션이 추가됐을 때)
 ```
 
 - 웹: http://localhost:3000
@@ -43,7 +44,7 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 **이미 `.env`가 있으면** 아래 두 이름을 직접 넣는다. `python scripts/init_env.py`를 다시 실행하면 빠진 이름을 알려 주고, `.env`는 바꾸지 않는다.
 
 - `GOOGLE_CLIENT_ID`: `.env.example`의 같은 줄을 복사한다.
-- `EMAIL_HMAC_KEY`: 직접 만든 32자 이상의 무작위 문자열.
+- `EMAIL_HMAC_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(32))"`로 만든 값. 직접 정하면 32자 이상으로 하고 영문, 숫자, `-`, `_`만 쓴다(`$`가 있으면 compose가 변수로 풀어 값이 바뀐다).
 
 `apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
 

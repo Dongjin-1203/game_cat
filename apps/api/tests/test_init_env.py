@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 from pathlib import Path
 
@@ -82,6 +83,15 @@ def test_created_env_has_server_keys_and_prints_no_value(init_env, repo, capsys)
     )
     assert not leaked
     assert init_env.main(repo) == 0  # 새로 만든 .env는 다시 실행해도 경고가 없다
+
+
+def test_generated_secrets_are_safe_for_compose(init_env, repo):
+    """`$`가 있으면 compose가 변수로 풀어 값이 바뀐다. 무작위라 여러 번 만들어 본다."""
+    example = (repo / ".env.example").read_text(encoding="utf-8")
+    pattern = re.compile(r"^(?:POSTGRES_PASSWORD|EMAIL_HMAC_KEY)=[A-Za-z0-9_-]{32,}$", re.M)
+
+    unsafe = sum(len(pattern.findall(init_env.render(example, repo))) != 2 for _ in range(500))
+    assert unsafe == 0
 
 
 @pytest.mark.parametrize("missing", ["GOOGLE_CLIENT_ID", "EMAIL_HMAC_KEY"])
