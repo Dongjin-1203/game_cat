@@ -308,6 +308,19 @@ def test_unfinished_match_kept_after_file_failure_is_purged(client, db, monkeypa
     assert storage.load(key) is None and count(db, Match) == 0
 
 
+def test_claim_deletes_unfinished_match_without_replay_folder(client, db, replay_root):
+    """리플레이를 한 번도 저장하지 않아 폴더가 없는 서버에서도 끝나지 않은 경기를 바로 지운다."""
+    add_opponent(db)
+    start(client)
+    login(client)
+    assert not replay_root.exists()
+
+    assert client.post(f"{BASE}/me/guest-claims").status_code == 200
+
+    db.expire_all()
+    assert count(db, Match) == 0 and count(db, Guest) == 0
+
+
 def test_left_behind_match_counts_toward_cap_and_failure(db, model, monkeypatch):
     guest = add_guest(db, NOW - timedelta(days=100), linked=add_user(db))
     for _ in range(2):

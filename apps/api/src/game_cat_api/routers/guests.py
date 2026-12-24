@@ -64,9 +64,12 @@ def _discard_unfinished(db: Session, match: Match) -> None:
     match.guest_id = None
     try:
         # 파일을 쓴 뒤 커밋이 실패한 경기는 replay_key가 비어 있어도 파일이 있을 수 있다.
-        storage.delete(
-            match.replay_key or storage.replay_key(match.game_id, match.started_at, match.match_id)
-        )
+        # 키도 저장 폴더도 없으면 저장한 적이 없는 것이라 지울 파일이 없다.
+        if match.replay_key is not None or storage.root_exists():
+            storage.delete(
+                match.replay_key
+                or storage.replay_key(match.game_id, match.started_at, match.match_id)
+            )
     except storage.StorageError as exc:
         # 이전은 끝낸다. 주인 표시가 없는 행만 남기면 정리 작업이 60일에 파일과 함께 지운다.
         logger.error("unfinished guest match kept for daily purge reason=%s", exc)
