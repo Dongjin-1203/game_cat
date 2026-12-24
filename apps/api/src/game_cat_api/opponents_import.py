@@ -6,18 +6,22 @@ manifest 항목은 snake_case이고 `game_id`를 가진다(ai-plan.md 5장). 이
 `file` → `model.url`, `id` → `opponent_id`, `algo` → `algorithm`, `game_id` → `game_id`.
 브라우저 실행값(`layers`, `rules_version`, `obs_size`, `num_actions`, `frame_skip`, `temperature`,
 `reaction_delay`)은 `model`에 넣는다. MLflow 출처(`source`)는 공개 manifest에 없으므로 비워 둔다.
+가중치 파일은 manifest와 같은 폴더에서 `file`의 이름으로 읽고, SHA-256을 `model.weights_sha256`에 넣는다
+(서버가 AI 입력을 대조할 때 쓰는 값이고 공개 응답에는 나가지 않는다).
 `tagline`·`character_key`는 manifest에 있으면 쓰고, 없으면 빈 소개와 `opponent_id`를 쓴다.
 
 다시 돌려도 중복이 생기지 않는다.
 - 같은 상대의 현재 배포와 내용이 같으면 그대로 둔다.
 - 내용이 다르면 현재 배포를 내리고(`retired_at`) 새 배포를 넣는다.
 - 지금 코어와 맞지 않는 상대(`is_compatible`), 등록되지 않은 게임, 모르는 난이도·알고리즘은 넣지 않는다.
+- 서버가 AI 입력을 재현할 수 없는 상대(가중치 파일 없음, 온도 0 초과, 모양이 맞지 않음)도 넣지 않는다.
 - manifest에 없는 기존 상대는 건드리지 않는다.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -27,7 +31,9 @@ from typing import Any, get_args
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from volley_core import ModelError, load_model
 
+from game_cat_api.ai_check import WEIGHTS_SHA256_KEY, CheckUnavailable, weights_path
 from game_cat_api.db import get_sessionmaker
 from game_cat_api.models import AiModel, Game
 from game_cat_api.schemas import Algorithm, Difficulty
@@ -55,7 +61,20 @@ class ImportReport:
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
-def to_ai_model(entry: dict[str, Any], *, deployed_at: datetime) -> AiModel:
+def _weights_sha256(entry: dict[str, Any], weights_dir: Path) -> str:
+    """서버가 재현할 수 있는 모델인지 확인하고 가중치의 SHA-256을 준다. 아니면 ValueError."""
+    try:
+        weights = weights_path(weights_dir, str(entry["file"])).read_bytes()
+    except (CheckUnavailable, OSError):
+        raise ValueError("weights file cannot be read") from None
+    try:
+        load_model(entry, weights)
+    except ModelError as exc:
+        raise ValueError(f"cannot be verified on the server: {exc}") from None
+    return hashlib.sha256(weights).hexdigest()
+
+
+def to_ai_model(entry: dict[str, Any], *, weights_sha256: str, deployed_at: datetime) -> AiModel:
     """manifest 항목 하나를 새 배포 행으로 옮긴다. 저장하지 않는다."""
     return AiModel(
         deployment_id=uuid.uuid4(),
@@ -67,7 +86,11 @@ def to_ai_model(entry: dict[str, Any], *, deployed_at: datetime) -> AiModel:
         difficulty=entry["difficulty"],
         algorithm=entry["algo"],
         elo=float(entry["elo"]) if entry.get("elo") is not None else None,
-        model={"url": entry["file"], **{k: entry[k] for k in MODEL_KEYS}},
+        model={
+            "url": entry["file"],
+            **{k: entry[k] for k in MODEL_KEYS},
+            WEIGHTS_SHA256_KEY: weights_sha256,
+        },
         source=None,
         deployed_at=deployed_at,
     )
@@ -91,7 +114,9 @@ def _problem(entry: Any) -> str | None:
     return None
 
 
-def register(db: Session, manifest: dict[str, Any], *, now: datetime | None = None) -> ImportReport:
+def register(
+    db: Session, manifest: dict[str, Any], weights_dir: Path, *, now: datetime | None = None
+) -> ImportReport:
     """manifest의 상대를 등록한다. 커밋은 하지 않는다(호출한 쪽이 한다)."""
     now = now or utcnow()
     report = ImportReport()
@@ -105,10 +130,15 @@ def register(db: Session, manifest: dict[str, Any], *, now: datetime | None = No
         if game is None:
             report.skipped.append((label, "unknown game"))
             continue
-        new = to_ai_model(entry, deployed_at=now)
-        if not is_compatible(game, new):
+        if not is_compatible(game, AiModel(model=entry)):
             report.skipped.append((label, "incompatible with the current core"))
             continue
+        try:
+            sha256 = _weights_sha256(entry, weights_dir)
+        except ValueError as exc:
+            report.skipped.append((label, str(exc)))
+            continue
+        new = to_ai_model(entry, weights_sha256=sha256, deployed_at=now)
         current = db.scalars(
             select(AiModel).where(
                 AiModel.game_id == new.game_id,
@@ -138,7 +168,7 @@ def main(argv: list[str] | None = None) -> None:
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
 
     with get_sessionmaker()() as db:
-        report = register(db, manifest)
+        report = register(db, manifest, args.manifest.parent)
         db.commit()
     print(
         f"added={len(report.added)} replaced={len(report.replaced)} "
