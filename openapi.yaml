@@ -1096,7 +1096,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: completed
                     result: win
+                    user_side: left
                     record:
                       won: true
                       survived_ms: 180200
@@ -1107,7 +1109,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 424242
                       inputs: AAECAwQFBgcICQ==
                 time_limit_forfeit:
@@ -1121,7 +1123,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: forfeit
                     result: loss
+                    user_side: left
                     record:
                       won: false
                       survived_ms: 1800000
@@ -1132,7 +1136,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 515151
                       inputs: AAECAwQFBgcICQ==
                 user_forfeit:
@@ -1146,7 +1150,9 @@ paths:
                       name: 베테랑 고양이
                       difficulty: hard
                       algorithm: dqn
+                    status: forfeit
                     result: loss
+                    user_side: left
                     record:
                       won: false
                       survived_ms: 95000
@@ -1157,7 +1163,7 @@ paths:
                     replay:
                       game_id: volleyball
                       version: 2
-                      rules_version: 2
+                      rules_version: 3
                       seed: 616161
                       inputs: AAECAwQFBgcICQ==
         '401':
@@ -2174,7 +2180,7 @@ components:
     ReplayView:
       type: object
       description: 리플레이 조회 응답(V-01)
-      required: [game_id, match_id, started_at, opponent, result, record, frames, point_frames, replay]
+      required: [game_id, match_id, started_at, opponent, status, result, user_side, record, frames, point_frames, replay]
       properties:
         game_id:
           $ref: '#/components/schemas/GameIdValue'
@@ -2186,8 +2192,12 @@ components:
           format: date-time
         opponent:
           $ref: '#/components/schemas/OpponentRef'
+        status:
+          $ref: '#/components/schemas/FinishedMatchStatus'
         result:
           $ref: '#/components/schemas/MatchOutcome'
+        user_side:
+          $ref: '#/components/schemas/UserSide'
         record:
           $ref: '#/components/schemas/MatchRecord'
         frames:

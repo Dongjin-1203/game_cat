@@ -731,7 +731,9 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             opponent: components["schemas"]["OpponentRef"];
+            status: components["schemas"]["FinishedMatchStatus"];
             result: components["schemas"]["MatchOutcome"];
+            user_side: components["schemas"]["UserSide"];
             record: components["schemas"]["MatchRecord"];
             /** @description 리플레이 전체 프레임 수 */
             frames: number;
