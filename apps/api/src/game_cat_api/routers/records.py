@@ -181,7 +181,7 @@ def list_my_matches(
             result=m.result,  # type: ignore[arg-type]
             record=match_record(m),
             elo_delta=elo_delta(m),
-            migrated_from_guest=m.guest_id is not None,
+            migrated_from_guest=m.migrated_from_guest,
             replay_available=m.replay_key is not None and not replay_expired(m.started_at, now),
         )
         for m in page

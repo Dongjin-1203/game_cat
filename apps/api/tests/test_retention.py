@@ -280,27 +280,32 @@ def test_linked_guest_and_moved_matches_stay(db, model):
     assert db.get(Match, match_id).guest_id is not None and count(db, Guest) == 1
 
 
-def test_match_left_behind_by_the_claim_is_deleted(client, db):
-    """경기를 끝내지 않고 로그인하면 그 경기 행은 회원에게 가지 않고 게스트 쪽에 남는다."""
+def test_unfinished_match_kept_after_file_failure_is_purged(client, db, monkeypatch):
+    """옮길 때 파일을 지우지 못하면 주인 표시가 없는 행만 남고, 60일에 파일과 함께 지워진다."""
     add_opponent(db)
-    moved = start(client)
-    assert submit(client, db, moved).status_code == 200
     left = start(client)
-    login(client)
-    assert client.post(f"{BASE}/me/guest-claims").json()["migrated_count"] == 1
     db.expire_all()
-    left_match = db.get(Match, uuid.UUID(left["match_id"]))
-    assert left_match.user_id is None
-    left_at = left_match.started_at
+    left_at = db.get(Match, uuid.UUID(left["match_id"])).started_at
+    key = storage.replay_key("volleyball", left_at, uuid.UUID(left["match_id"]))
+    storage.save(key, {"synthetic": True})
+    login(client)
+    real = storage.delete
+
+    def fail(key: str) -> bool:
+        raise storage.StorageError("synthetic")
+
+    monkeypatch.setattr(storage, "delete", fail)
+    assert client.post(f"{BASE}/me/guest-claims").status_code == 200
+    monkeypatch.setattr(storage, "delete", real)
+    db.expire_all()
+    row = db.get(Match, uuid.UUID(left["match_id"]))
+    assert row.guest_id is None and row.user_id is None and count(db, Guest) == 0
+    db.commit()
 
     assert run_daily(db, now=left_at + DAYS_60 - TICK)["guest_matches"] == 0
     summary = run_daily(db, now=left_at + DAYS_60)
-
     assert (summary["guest_matches"], summary["remaining"]) == (1, 0)
-    db.expire_all()
-    # 옮긴 경기와 게스트 행(회원 기록의 "게스트에서 옮김" 표시)은 그대로다.
-    assert [str(i) for i in db.scalars(select(Match.match_id))] == [moved["match_id"]]
-    assert count(db, Guest) == 1
+    assert storage.load(key) is None and count(db, Match) == 0
 
 
 def test_left_behind_match_counts_toward_cap_and_failure(db, model, monkeypatch):

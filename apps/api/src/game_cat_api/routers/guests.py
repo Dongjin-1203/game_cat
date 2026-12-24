@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
 
 from game_cat_api import elo as elo_math
+from game_cat_api import storage
 from game_cat_api.db import DbSession
 from game_cat_api.docs import ANON, CLEAR_GUEST_COOKIE, GUEST, SESSION, errors
 from game_cat_api.docs import security as sec
 from game_cat_api.errors import error_body
-from game_cat_api.models import Guest, Match
+from game_cat_api.models import Guest, Match, RateLimit
 from game_cat_api.schemas import GuestClaimGame, GuestClaimResponse, GuestSummary
 from game_cat_api.security import (
     CLAIM_WINDOW,
@@ -24,6 +27,8 @@ from game_cat_api.security import (
     utcnow,
 )
 from game_cat_api.services import FINISHED, expire_overdue, recompute_rating, ticks_to_ms
+
+logger = logging.getLogger("game_cat_api")
 
 router = APIRouter(tags=["guests"])
 
@@ -52,6 +57,21 @@ def get_guest_summary(request: Request, db: DbSession) -> GuestSummary:
         )
     )
     return GuestSummary(match_count=count or 0)
+
+
+def _discard_unfinished(db: Session, match: Match) -> None:
+    """옮길 때 끝나지 않은 경기를 지운다. 회원에게 옮기면 나중에 포기 패배가 되기 때문이다."""
+    match.guest_id = None
+    try:
+        # 파일을 쓴 뒤 커밋이 실패한 경기는 replay_key가 비어 있어도 파일이 있을 수 있다.
+        storage.delete(
+            match.replay_key or storage.replay_key(match.game_id, match.started_at, match.match_id)
+        )
+    except storage.StorageError as exc:
+        # 이전은 끝낸다. 주인 표시가 없는 행만 남기면 정리 작업이 60일에 파일과 함께 지운다.
+        logger.error("unfinished guest match kept for daily purge reason=%s", exc)
+        return
+    db.delete(match)
 
 
 def _empty() -> GuestClaimResponse:
@@ -91,7 +111,7 @@ def claim_guest_matches(request: Request, db: DbSession):
 
     locked = db.scalar(select(Guest).where(Guest.guest_id == guest.guest_id).with_for_update())
     if locked is None:
-        # 60일이 지난 게스트를 정리 작업이 방금 지웠다(retention.py). 옮길 기록이 없다.
+        # 다른 요청이 방금 옮겼거나 정리 작업이 지웠다(retention.py). 옮길 기록이 없다.
         return _empty()
     if locked.linked_user_id is not None and locked.linked_user_id != user.user_id:
         response = JSONResponse(
@@ -106,22 +126,22 @@ def claim_guest_matches(request: Request, db: DbSession):
         return _empty()
 
     expire_overdue(db, guest_id=locked.guest_id)
+    # 끝나지 않은 경기까지 함께 잠근다. 기다리는 사이 결과가 저장됐으면 저장된 값으로 다시 읽어 옮긴다.
     matches = db.scalars(
         select(Match)
-        .where(
-            Match.guest_id == locked.guest_id,
-            Match.user_id.is_(None),
-            Match.status.in_(FINISHED),
-        )
+        .where(Match.guest_id == locked.guest_id, Match.user_id.is_(None))
         .with_for_update()
+        .execution_options(populate_existing=True)
     ).all()
-    now = utcnow()
     per_game: Counter[str] = Counter()
     for match in matches:
+        if match.status not in FINISHED:
+            _discard_unfinished(db, match)
+            continue
         match.user_id = user.user_id
+        match.guest_id = None
+        match.migrated_from_guest = True
         per_game[match.game_id] += 1
-    locked.linked_user_id = user.user_id
-    locked.linked_at = now
     session.claim_guest_id = None
     db.flush()
 
@@ -137,6 +157,11 @@ def claim_guest_matches(request: Request, db: DbSession):
                 best_survived_ms=ticks_to_ms(rating.best_survived_ticks),
             )
         )
+    # 게스트 정보는 옮기는 그 자리에서 지운다(오너 결정 2026-12-24). 다른 세션의 claim_guest_id는
+    # 외래 키가 비운다. 호출 제한 행은 다른 연결이 쓰므로 필요한 잠금을 모두 얻은 뒤 마지막에 지운다.
+    guest_id = locked.guest_id
+    db.execute(delete(Guest).where(Guest.guest_id == guest_id))
+    db.execute(delete(RateLimit).where(RateLimit.bucket.endswith(f":guest:{guest_id}")))
     db.commit()
     body = GuestClaimResponse(migrated_count=sum(per_game.values()), games=games)
     response = JSONResponse(body.model_dump(mode="json"))
