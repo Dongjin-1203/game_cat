@@ -11,6 +11,7 @@
 ## 문서
 - [docs/design.md](docs/design.md) — 설계 문서
 - [docs/screens/README.md](docs/screens/README.md) — 0단계 화면 명세
+- [docs/api/opponents-import.md](docs/api/opponents-import.md) — AI 상대 등록 절차
 - [docs/devlog/](docs/devlog/) — 개발 일지 (초기화 전 기록)
 - [docs/ppo-integration-plan.md](docs/ppo-integration-plan.md) — PPO 도입 계획 (초기화 전 기록)
 
@@ -31,6 +32,7 @@
 python scripts/init_env.py        # 처음 한 번: .env를 만든다(DB 비밀번호와 EMAIL_HMAC_KEY는 무작위)
 docker compose up --build         # DB, API, 웹을 띄운다
 docker compose exec api alembic upgrade head   # 다른 터미널에서: DB 테이블을 만든다(처음 한 번, 마이그레이션이 추가됐을 때)
+docker compose exec api python -m game_cat_api.opponents_import /srv/models/manifest.json   # AI 상대를 등록한다(처음 한 번, manifest나 가중치가 바뀌었을 때)
 ```
 
 - 웹: http://localhost:3000
