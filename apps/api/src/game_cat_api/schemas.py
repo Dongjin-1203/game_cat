@@ -48,6 +48,7 @@ ErrorCode = Literal[
     "MATCH_ALREADY_RECORDED",
     "RULES_OUTDATED",
     "REPLAY_REJECTED",
+    "ACCOUNT_MISMATCH",
 ]
 FieldReason = Literal[
     "REQUIRED",
@@ -93,11 +94,13 @@ class NicknameRequest(_Request):
 
 class DeleteConfirmRequest(_Request):
     confirm: Literal[True]
+    # 화면이 확인한 계정. 세션의 계정과 대조만 하고, 지울 계정을 고르는 데 쓰지 않는다.
+    user_id: uuid.UUID
 
     @model_validator(mode="before")
     @classmethod
     def _object_only(cls, value: Any) -> Any:
-        # 본문이 객체가 아니면 confirm이 없는 것과 같다.
+        # 본문이 객체가 아니면 모든 칸이 없는 것과 같다.
         return value if isinstance(value, dict) else {}
 
     @field_validator("confirm", mode="before")

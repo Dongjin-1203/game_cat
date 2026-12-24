@@ -215,7 +215,7 @@ Set-Cookie: __Host-gc_guest=<토큰>; Path=/; Max-Age=31536000; HttpOnly; Secure
 공통 규칙:
 
 - 인증이 기본값이다. 인증 없는 경로는 위 표에 "없음"으로 적은 것뿐이고, 새 경로도 따로 표시하지 않으면 인증이 걸리게 만든다(FastAPI 라우터 단위 의존성).
-- 사용자 식별은 세션·게스트 쿠키에서만 얻는다. 경로·쿼리·본문에 `user_id`·`guest_id`를 받지 않는다. 상대는 공개 `opponent_id`로만 받고, `deployment_id`는 서버 안에서만 쓴다. `match_id`는 무작위 UUID이고, 조회는 항상 `WHERE match_id = :id AND user_id = :current_user`(게스트는 `guest_id = :current_guest`).
+- 사용자 식별은 세션·게스트 쿠키에서만 얻는다. 경로·쿼리·본문에 `user_id`·`guest_id`를 받지 않는다. 예외는 기록 삭제·계정 삭제 두 요청의 본문 `user_id`다(#50). 세션의 계정과 대조만 하고, 지울 계정을 고르는 데 쓰지 않는다. 상대는 공개 `opponent_id`로만 받고, `deployment_id`는 서버 안에서만 쓴다. `match_id`는 무작위 UUID이고, 조회는 항상 `WHERE match_id = :id AND user_id = :current_user`(게스트는 `guest_id = :current_guest`).
 - 남의 자원 조회는 403이 아니라 404(존재 여부를 알리지 않음). 예외는 결과 저장의 409 `MATCH_OWNER_MISMATCH`뿐이다(3절).
 - `game_id`(오너 결정 2026-12-23, 지금은 `volleyball`만): `games`에 있는 값만 받는다. 경로의 없는 `game_id`는 404 `NOT_FOUND`, 쿼리·본문의 없는 `game_id`는 422 `VALIDATION_ERROR`(`fields.game_id` = `UNKNOWN`)(결정 PM 2026-12-23). 권한 검사는 게임과 관계없이 위와 같다. 경기 저장·재시뮬레이션은 경기 행에 서버가 기록한 `game_id`·규칙 버전을 쓰고 요청 값은 믿지 않는다. 60일 보관과 삭제 요청은 게임과 관계없이 사용자 단위로 모든 게임에 적용한다.
 - 자동 테스트: 사용자 2명과 게스트 2명을 합성 데이터로 만들어 A로 B의 경기·리플레이·저장·기록 이전을 시도하면 404 또는 409, 인증 없는 요청은 401임을 경로마다 확인한다.
@@ -398,7 +398,7 @@ paths:
 
 ### 오류 코드
 
-공통 오류 형식 `{ code, message, fields? }`. 코드는 #16 9절과 같고, `GUEST_MIGRATION_EXPIRED` 하나만 이 문서가 더한다(12절).
+공통 오류 형식 `{ code, message, fields? }`. 코드는 #16 9절과 같고, `GUEST_MIGRATION_EXPIRED` 하나만 이 문서가 더한다(12절). `ACCOUNT_MISMATCH`는 #50에서 더했다.
 
 | 코드 | 상태 | 쓰임 |
 |---|---|---|
@@ -416,6 +416,7 @@ paths:
 | `MATCH_ALREADY_RECORDED` | 409 | 결과가 이미 정해진 경기(저장됨 또는 기한 초과 포기)에 다른 내용을 보냄 |
 | `RULES_OUTDATED` | 409 | 결과 저장 요청의 `rules_version`이 서버 규칙과 다름(경기 시작에는 없음). 화면은 새로 고침 안내 |
 | `REPLAY_REJECTED` | 422 | `fields.replay` 사유 둘: `MISMATCH`(리플레이 규칙 버전·시드·게임·재시뮬레이션·AI 입력·시간 하한 불일치를 하나로, 어느 쪽인지는 서버 로그에만), `UNSUPPORTED_VERSION`(리플레이 형식 버전 `version`만) |
+| `ACCOUNT_MISMATCH` | 409 | 기록 삭제·계정 삭제에서 화면이 확인한 계정(`user_id`)과 세션의 계정이 다름. 아무것도 지우지 않음(#50) |
 
 ## 10. PM 질문과 결정
 
@@ -464,7 +465,7 @@ paths:
 | ID | 확인 항목 | 확인 시점 |
 |---|---|---|
 | C-01 | 전체 기본 `security`가 로그인 필요이고, 인증 없는 경로는 상대 목록·리더보드·`/auth/google`·`/auth/logout`·`/guests/me`뿐이다(경기 시작·결과 저장은 세션 또는 게스트 쿠키) | 1-1 |
-| C-02 | 어떤 경로·쿼리·본문에도 `user_id`·`guest_id`나 다른 사용자를 가리키는 값이 없다. 상대는 `opponent_id`로만 받는다 | 1-1 |
+| C-02 | 어떤 경로·쿼리·본문에도 `user_id`·`guest_id`나 다른 사용자를 가리키는 값이 없다. 상대는 `opponent_id`로만 받는다. 예외: 기록 삭제·계정 삭제 두 요청의 본문 `user_id`(#50). 세션의 계정과 대조만 하고(다르면 409, 아무것도 지우지 않음) 지울 계정을 고르는 데 쓰지 않아야 통과다 | 1-1 |
 | C-03 | 어떤 응답에도 `google_sub`, 이메일, 이메일 HMAC, 실명, 세션·게스트 토큰, `guest_id`, 구글 ID 토큰, 내부 `deployment_id`가 없다. 리더보드는 6절 허용 칸만 있다 | 1-1 |
 | C-04 | 세션·게스트 토큰은 쿠키로만 주고받고 응답 본문에 없다 | 1-1 |
 | C-05 | 인증이 필요한 모든 경로에 401 `UNAUTHORIZED`, 경로에 자원 ID가 있는 경로에 404 `NOT_FOUND`가 있다(남의 것도 404). `/auth/google`의 실패는 401 `INVALID_CREDENTIALS`다 | 1-1 |
@@ -498,6 +499,6 @@ paths:
 
 - S-1. 출시 후 리더보드 이상치 감시(짧은 시간에 큰 Elo 상승, 사람이 낼 수 없는 반응 속도). R-10·R-11 대응. 7단계 이후.
 - S-2. 처리방침 초안 작성(경기 리플레이 항목, 가명 정보 표현, 백업·소프트 삭제 보관 기간, 삭제 기한). 법무 확인이 필요하며 누가 쓸지 PM이 정한다.
-- S-3. 계정 삭제 기능. **반영됨(#50):** `DELETE /me`, `DELETE /games/{game_id}/me/matches`.
+- S-3. 계정 삭제 기능. **반영됨(#50):** `DELETE /me`, `DELETE /games/{game_id}/me/matches`. 화면이 확인한 계정 ID를 본문으로 받아 세션의 계정과 대조한다(다르면 409).
 - S-4. MLflow 서버를 외부에 둘 때의 접근 통제(설계 1절 IAP). 이 이슈 범위 밖이고 GCP 배포 승인 때 본다.
 - S-5. gitleaks를 재사용 코드 조각(설정 파일·실행 스크립트)으로 올릴지. PM 승인 후 별도 PR.
