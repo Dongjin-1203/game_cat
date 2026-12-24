@@ -125,8 +125,8 @@ def test_weights_path_stays_in_the_folder(tmp_path):
 def test_time_limit_kills_the_process_and_the_next_request_runs(own_checker):
     stuck = own_checker._process
     pid = stuck.pid
-    own_checker.compute_seconds = 0.2
-    # 정상 경기 하나의 계산은 0.2초를 넘는다
+    own_checker.compute_seconds = 0.01
+    # 정상 경기 하나의 계산은 0.01초를 넘는다
     with pytest.raises(CheckUnavailable, match="time limit"):
         own_checker.check(job())
     assert own_checker._process.pid != pid

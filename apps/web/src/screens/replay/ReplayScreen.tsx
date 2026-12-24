@@ -1,21 +1,22 @@
 "use client";
 
 // V-01 리플레이 재생. G-01과 같은 Canvas에 저장된 경기를 재생한다(보기 전용).
-// 재생(입력 프레임 → 게임 코어 시뮬레이션)은 게임 코어(#29) 머지 뒤에 붙인다. 지금은 타임라인·조작만 가데이터로 동작한다.
+// 리플레이에는 양쪽 입력이 다 있어서 AI 모델 없이 게임 코어만으로 다시 계산한다.
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
+import { useMemberQuery } from "@/components/app/use-member-query";
 import { FilterChips, LoadError, LoadingBlock, Skeleton } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FPS, ticksToMs } from "@/game/match";
+import { isPlayable, ReplayTimeline } from "@/game/replay-timeline";
 import { isApiError, type ReplayView } from "@/lib/api/types";
-import { formatDateTime, formatDuration, isTimeLimitForfeit } from "@/lib/format";
-import { useApiQuery } from "@/lib/use-api-query";
+import { formatDateTime, formatDuration, isTimeLimitForfeit, OUTCOME_LABEL, outcomeBadge, TIME_LIMIT_NOTE } from "@/lib/format";
 
-import { CourtPlaceholder, scoreboardClass, screenClass } from "../play/Court";
+import { Court, type CourtHandle, scoreboardClass, screenClass } from "../play/Court";
 
-const FPS = 60;
 const SPEEDS = [0.5, 1, 2] as const;
 const SEEK_FRAMES = 5 * FPS;
 const SPEED_OPTIONS = SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }));
@@ -24,28 +25,61 @@ const SPEED_OPTIONS = SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }));
 const rangeClass =
   "h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-muted bg-[linear-gradient(var(--primary),var(--primary))] bg-no-repeat accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-border [&::-moz-range-thumb]:bg-card [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-border [&::-webkit-slider-thumb]:bg-card";
 
-const frameToMs = (frame: number) => Math.round((frame * 1000) / FPS);
+/** 점수판: 지금 점수와 최종 점수. 둘 다 내 점수가 앞이고, 결과는 전적(S-01)과 같은 말로 보인다. */
+export function ReplayScoreboard({ replay, score }: { replay: ReplayView; score: [left: number, right: number] }) {
+  const { status, result, user_side, record } = replay;
+  const [mine, theirs] = user_side === "left" ? score : [score[1], score[0]];
+  return (
+    <div className={scoreboardClass}>
+      <strong aria-label={`지금 점수 ${mine} 대 ${theirs}`}>
+        {mine} : {theirs}
+      </strong>
+      <span>
+        최종 {record.user_score} : {record.ai_score} {OUTCOME_LABEL[outcomeBadge(result, status)]}
+        {isTimeLimitForfeit(status, record.survived_ms) && ` · ${TIME_LIMIT_NOTE}`}
+      </span>
+    </div>
+  );
+}
 
 function Player({ replay }: { replay: ReplayView }) {
   const { href } = useApp();
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
-  const total = replay.frames;
+  const timeline = useMemo(() => new ReplayTimeline(replay.replay), [replay]);
+  const { total } = timeline;
+  const court = useRef<CourtHandle>(null);
+  const score = timeline.scoreAt(frame);
 
-  // 재생 시계: 코어가 붙으면 이 프레임으로 상태를 다시 계산해 그린다.
+  useEffect(() => {
+    court.current?.draw(timeline.stateAt(frame));
+  }, [frame, timeline]);
+
+  // 재생 시계: 지난 시간만큼 프레임을 옮긴다. 끝에 닿으면 멈춘다.
   useEffect(() => {
     if (!playing) return;
-    const id = window.setInterval(() => {
-      setFrame((f) => {
-        const next = Math.min(total, f + Math.round((FPS / 10) * speed));
-        if (next >= total) setPlaying(false);
-        return next;
-      });
-    }, 100);
-    return () => window.clearInterval(id);
+    let request = 0;
+    let last = performance.now();
+    let elapsed = 0;
+    const advance = (now: number) => {
+      elapsed += ((now - last) * FPS * speed) / 1000;
+      last = now;
+      const frames = Math.floor(elapsed);
+      elapsed -= frames;
+      if (frames > 0) setFrame((f) => Math.min(total, f + frames));
+      request = requestAnimationFrame(advance);
+    };
+    request = requestAnimationFrame(advance);
+    return () => cancelAnimationFrame(request);
   }, [playing, speed, total]);
+  if (playing && frame >= total) setPlaying(false);
 
+  const togglePlay = useCallback(() => {
+    // 끝까지 본 뒤 다시 누르면 처음부터 본다.
+    if (!playing && frame >= total) setFrame(0);
+    setPlaying(!playing);
+  }, [frame, playing, total]);
   const seek = useCallback((target: number) => setFrame(Math.max(0, Math.min(total, target))), [total]);
   const prevPoint = () => seek([...replay.point_frames].reverse().find((p) => p < frame - 1) ?? 0);
   const nextPoint = () => seek(replay.point_frames.find((p) => p > frame) ?? total);
@@ -57,7 +91,7 @@ function Player({ replay }: { replay: ReplayView }) {
       if (target?.closest("button, a, input")) return;
       if (event.key === " ") {
         event.preventDefault();
-        setPlaying((p) => !p);
+        togglePlay();
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         setFrame((f) => Math.max(0, f - SEEK_FRAMES));
@@ -68,14 +102,8 @@ function Player({ replay }: { replay: ReplayView }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [total]);
+  }, [togglePlay, total]);
 
-  const { user_score, ai_score } = replay.record;
-  // 득점 프레임 수로 지금까지 난 점수 개수를 센다. 누가 냈는지는 코어 재생으로 정해진다.
-  const pointsSoFar = replay.point_frames.filter((p) => p <= frame).length;
-  const outcome = replay.result === "win" ? "승" : "패";
-  // 응답에 status가 없어서 30분 상한은 전체 프레임(108,000)으로 판정한다.
-  const forfeitNote = replay.result === "loss" && isTimeLimitForfeit("forfeit", frameToMs(total)) ? " · 30분 종료" : "";
   const progress = total === 0 ? 0 : (frame / total) * 100;
 
   return (
@@ -90,21 +118,15 @@ function Player({ replay }: { replay: ReplayView }) {
             {formatDateTime(replay.started_at)} · 나 vs {replay.opponent.name}
           </span>
         </div>
-        <div className={scoreboardClass}>
-          <span>득점 {pointsSoFar}회</span>
-          <span>
-            최종 {user_score} : {ai_score} {outcome}
-            {forfeitNote}
-          </span>
-        </div>
+        <ReplayScoreboard replay={replay} score={score} />
         <span className="justify-self-end text-muted-foreground">조작 불가 · 보기 전용</span>
       </header>
 
-      <CourtPlaceholder note="리플레이 화면 자리 표시 · 게임 코어 연결 전(#29)" />
+      <Court ref={court} difficulty={replay.opponent.difficulty} />
 
       <div className="mx-auto mt-3 mb-5 flex w-[min(860px,calc(100%-48px))] flex-col gap-2 rounded-lg border-2 bg-card px-4 py-3 shadow-sm">
         <div className="flex items-center gap-3 text-caption-1">
-          <span>{formatDuration(frameToMs(frame))}</span>
+          <span>{formatDuration(ticksToMs(frame))}</span>
           <input
             type="range"
             min={0}
@@ -115,13 +137,13 @@ function Player({ replay }: { replay: ReplayView }) {
             className={rangeClass}
             style={{ backgroundSize: `${progress}% 100%` }}
           />
-          <span>{formatDuration(frameToMs(total))}</span>
+          <span>{formatDuration(ticksToMs(total))}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={prevPoint}>
             ◀◀ 이전 득점
           </Button>
-          <Button size="sm" onClick={() => setPlaying((p) => !p)} aria-pressed={playing}>
+          <Button size="sm" onClick={togglePlay} aria-pressed={playing}>
             {playing ? "일시정지" : "재생"}
           </Button>
           <Button size="sm" variant="outline" onClick={nextPoint}>
@@ -143,35 +165,40 @@ function Player({ replay }: { replay: ReplayView }) {
   );
 }
 
+function Unavailable() {
+  const { href } = useApp();
+  return (
+    <div className="flex flex-col items-center gap-4 text-heading-2" role="alert">
+      <p>볼 수 없는 리플레이예요</p>
+      <Button asChild size="sm" variant="outline" className="rounded-lg shadow-xs">
+        <Link href={href("/records")}>← 전적</Link>
+      </Button>
+    </div>
+  );
+}
+
 export function ReplayScreen({ matchId }: { matchId: string }) {
-  const { client, href, handleAuthError } = useApp();
+  const { client, session, status } = useApp();
   const load = useCallback(() => client.getMyMatchReplay(matchId), [client, matchId]);
-  const replay = useApiQuery(load);
+  const { state, retry } = useMemberQuery(load);
 
-  useEffect(() => {
-    if (replay.state.status === "error") handleAuthError(replay.state.error);
-  }, [handleAuthError, replay.state]);
+  if (status === "member" && state.status === "success" && isPlayable(state.data.replay)) return <Player replay={state.data} />;
 
-  if (replay.state.status === "success") return <Player replay={replay.state.data} />;
-
+  // 게스트에게는 볼 수 있는 리플레이가 없다(본인 회원 경기만). 규칙 버전이 다른 옛 리플레이도 다시 계산할 수 없다.
+  const unavailable =
+    status === "guest" || (status === "member" && (state.status === "success" || isApiError(state.error, "NOT_FOUND")));
+  const failed = status === "unknown" || (status === "member" && state.status === "error");
   return (
     <div className="grid flex-1 place-items-center p-6">
-      {replay.state.status === "loading" && (
+      {unavailable ? (
+        <Unavailable />
+      ) : failed ? (
+        <LoadError onRetry={status === "unknown" ? session.check : retry} />
+      ) : (
         <LoadingBlock>
           <Skeleton width={480} height={270} />
         </LoadingBlock>
       )}
-      {replay.state.status === "error" &&
-        (isApiError(replay.state.error, "NOT_FOUND") ? (
-          <div className="flex flex-col items-center gap-4 text-heading-2" role="alert">
-            <p>볼 수 없는 리플레이예요</p>
-            <Button asChild size="sm" variant="outline" className="rounded-lg shadow-xs">
-              <Link href={href("/records")}>← 전적</Link>
-            </Button>
-          </div>
-        ) : (
-          <LoadError onRetry={replay.retry} />
-        ))}
     </div>
   );
 }

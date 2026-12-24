@@ -2150,8 +2150,12 @@ wheels = [
 name = "volley-core"
 version = "0.1.0"
 source = { editable = "../game_core_py" }
+dependencies = [
+    { name = "numpy" },
+]
 
 [package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=2.0" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]

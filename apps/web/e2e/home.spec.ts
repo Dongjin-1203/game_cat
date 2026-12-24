@@ -56,6 +56,26 @@ test("이름표로도 팝업이 열리고, 고르면 닫히고 무대 상대만 
   await expect(card(page, "베테랑 고양이")).toBeFocused();
 });
 
+const CATS = ["아기 고양이", "훈련생 고양이", "베테랑 고양이", "챔피언 고양이"];
+const artCases: [string, (string | null)[] | undefined, string[]][] = [
+  ["배포 manifest 그대로면 상대마다 제 그림이다", undefined, ["easy", "normal", "hard", "champion"]],
+  ["character_key가 있으면 난이도와 달라도 키대로 고른다", ["champion", "veteran", "trainee", "kitten"], ["champion", "hard", "normal", "easy"]],
+  ["character_key가 없으면 난이도로 고른다", [null, null, null, null], ["easy", "normal", "hard", "champion"]],
+];
+for (const [name, keys, files] of artCases) {
+  test(`고양이 그림: ${name}`, async ({ page, context }) => {
+    await withDeployedOpponents(context, keys);
+    await openHome(page);
+    for (const [i, cat] of CATS.entries()) {
+      const src = new RegExp(`/art/ai-cat-${files[i]}\\.svg`);
+      await change(page).click();
+      await expect(card(page, cat).locator("img:visible")).toHaveAttribute("src", src);
+      await card(page, cat).click();
+      await expect(page.getByTestId("stage-opponent-art").locator("img:visible")).toHaveAttribute("src", src);
+    }
+  });
+}
+
 const closers: [string, (page: Page) => Promise<void>][] = [
   ["×", (page) => picker(page).getByRole("button", { name: "닫기" }).click()],
   ["Esc", (page) => page.keyboard.press("Escape")],
