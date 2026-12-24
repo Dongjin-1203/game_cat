@@ -6,7 +6,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton as UiSkeleton } from "@/components/ui/skeleton";
-import type { Algorithm, Difficulty } from "@/lib/api/types";
+import type { Difficulty } from "@/lib/api/types";
 import { DIFFICULTY_LABEL, type OutcomeBadge } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -14,14 +14,6 @@ const OUTCOME_LABEL: Record<OutcomeBadge, string> = { win: "승", loss: "패", f
 
 export function DifficultyBadge({ difficulty }: { difficulty: Difficulty }) {
   return <Badge variant={difficulty}>{DIFFICULTY_LABEL[difficulty]}</Badge>;
-}
-
-export function AlgorithmBadge({ algorithm }: { algorithm: Algorithm }) {
-  return <Badge variant="muted">{algorithm.toUpperCase()}</Badge>;
-}
-
-export function AiBadge() {
-  return <Badge variant="ai">AI</Badge>;
 }
 
 export function MeBadge() {

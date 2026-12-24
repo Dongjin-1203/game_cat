@@ -12,7 +12,6 @@ export type Opponent = S["Opponent"];
 export type OpponentList = S["OpponentList"];
 export type OpponentRef = S["OpponentRef"];
 export type Difficulty = S["Difficulty"];
-export type Algorithm = S["Algorithm"];
 export type MatchStartResponse = S["MatchStartResponse"];
 export type MatchResult = S["MatchResult"];
 export type MatchRecord = S["MatchRecord"];

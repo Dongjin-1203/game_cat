@@ -445,7 +445,7 @@ export interface components {
          */
         OpponentIdValue: string;
         /**
-         * @description 쉬움 / 보통 / 어려움 / 최강
+         * @description 초급 AI / 중급 AI / 고급 AI / 최강 AI
          * @enum {string}
          */
         Difficulty: "easy" | "normal" | "hard" | "champion";
@@ -549,7 +549,7 @@ export interface components {
         /** @description 배포된 AI 상대(H-01 상대 카드) */
         Opponent: {
             opponent_id: components["schemas"]["OpponentIdValue"];
-            /** @example 고급 AI */
+            /** @example 베테랑 고양이 */
             name: string;
             difficulty: components["schemas"]["Difficulty"];
             algorithm: components["schemas"]["Algorithm"];

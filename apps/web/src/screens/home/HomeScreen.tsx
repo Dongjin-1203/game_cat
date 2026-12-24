@@ -7,7 +7,6 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useApp } from "@/components/app/AppProvider";
 import { AiCatArt } from "@/components/common/CatArt";
 import {
-  AlgorithmBadge,
   DifficultyBadge,
   LoadError,
   LoadingBlock,
@@ -38,10 +37,7 @@ function OpponentCard({ opponent, onPlay, disabled }: { opponent: Opponent; onPl
           <DifficultyBadge difficulty={opponent.difficulty} />
         </div>
         <p className="m-0 text-caption-1 text-muted-foreground">{opponent.tagline}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-label-2">{opponent.elo === null ? "Elo 배포 때 측정" : `Elo ${opponent.elo}`}</span>
-          <AlgorithmBadge algorithm={opponent.algorithm} />
-        </div>
+        <span className="text-label-2">{opponent.elo === null ? "Elo 배포 때 측정" : `Elo ${opponent.elo}`}</span>
         <Button variant="outline" onClick={onPlay} aria-disabled={disabled || undefined} className="mt-auto w-full">
           대전
         </Button>
@@ -103,7 +99,7 @@ export function HomeScreen() {
           >
             빠른 대전
           </Button>
-          <Caption>마지막 상대와 바로 시작 (첫 판: {list[0]?.name ?? "초급 AI"})</Caption>
+          <Caption>마지막 상대와 바로 시작 (첫 판: {list[0]?.name ?? "아기 고양이"})</Caption>
         </ActionColumn>
         }
       />
