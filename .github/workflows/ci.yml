@@ -145,6 +145,18 @@ jobs:
           echo "API와 웹이 응답한다."
       - name: API 컨테이너에서 게임 코어 import
         run: docker compose exec -T api python -c "import volley_core, game_cat_api.replay_check; print('volley_core', volley_core.constants.RULES_VERSION)"
+      # API 테스트는 저장 폴더를 임시 폴더로 바꾸므로, 실제 폴더에 저장되는지는 여기서 본다(#67).
+      - name: DB 테이블과 AI 상대 준비
+        run: |
+          docker compose exec -T api alembic upgrade head
+          docker compose cp apps/web/public/models api:/tmp/models
+          docker compose exec -T api python -m game_cat_api.opponents_import /tmp/models/manifest.json
+      - name: 정상 경기 저장(새 볼륨)
+        run: docker compose exec -T api python - < scripts/check_match_save.py
+      - name: 정상 경기 저장(컨테이너를 다시 만든 뒤 기존 볼륨)
+        run: |
+          docker compose up --detach --wait --wait-timeout 120 --no-deps --force-recreate api
+          docker compose exec -T api python - --saved-before 1 < scripts/check_match_save.py
       - name: 컨테이너 안에서 API 테스트
         run: docker compose run --rm --build api-test
       - name: 실패 시 로그
