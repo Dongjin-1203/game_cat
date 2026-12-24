@@ -64,16 +64,11 @@ def test_0002_upgrade_and_downgrade(engine):
         conn.execute(text("TRUNCATE ai_models CASCADE"))
 
 
-TRAINING_TABLES = {
-    "training_rallies",
-    "training_pending_rallies",
-    "training_pending_players",
-    "training_pending_salts",
-}
+TRAINING_TABLES = {"training_rallies"}
 
 
 def test_0003_upgrade_and_downgrade(engine):
-    """0003: 학습용 사본 테이블 넷과 비울 수 있는 matches.seed. 되돌리면 빈 시드를 0으로 채운다."""
+    """0003: 학습용 사본 테이블과 비울 수 있는 matches.seed. 되돌리면 빈 시드를 0으로 채운다."""
     config = alembic_config(TEST_DATABASE_URL)
     command.downgrade(config, "base")
     command.upgrade(config, "head")

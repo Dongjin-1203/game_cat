@@ -2,19 +2,20 @@
 
 매일 정리 작업이 두 함수를 부른다.
 1. `take(match, delete_original)`: 원본에서 랠리를 꺼내 메모리에 두고 원본을 지운다. 경기 행에 남은 값
-   가운데 랠리와 맞춰 볼 수 있는 것을 비우거나 뭉갠다. 랠리는 아직 DB에 쓰지 않는다.
-2. `settle(db, now=now)`: 경기 행을 먼저 커밋하고, 모아 둔 랠리를 대기 행과 섞어 새 트랜잭션으로 쓴다.
-   원본이 모두 지워진 달의 묶음은 `training_rallies`에 한 번에 넣는다. 같은 세션으로 불러야 한다.
+   가운데 랠리와 맞춰 볼 수 있는 것을 비우거나 뭉갠다.
+2. `settle(db)`: 경기 행을 먼저 커밋하고, 이번 실행에서 모은 랠리를 묶음마다 `training_rallies`에
+   넣거나 버린다. 같은 세션으로 불러야 한다.
 
-묶음은 (게임, 규칙 버전, 상대, 달)이고 경기 50판과 플레이어 10명을 채우고, 한 사람의 경기가 20%를
-넘지 않아야 넣는다. 못 채운 달은
-분기가 끝날 때 같은 분기의 남은 달과 합쳐 다시 보고, 그래도 모자라면 버린다. 랠리가 기다리는 기간은 최대 석 달이다.
-플레이어 수는 분기 묶음마다 새로 만든 무작위 솔트의 해시로 세고, 묶음이 끝나면 해시와 솔트를 지운다.
+묶음은 이번 실행에서 원본을 지운 (게임, 규칙 버전, 상대, 달)이다. 경기 50판과 플레이어 10명을 채우고,
+한 사람의 경기가 20%를 넘지 않아야 넣는다. 원본은 경기 시작 60일에 지우므로 기준에 못 미친 조각을
+다음 실행까지 두면 60일을 넘긴다. 그래서 기다리게 하지 않고 바로 버린다(오너 2026-12-24).
 
 지켜야 할 것:
+- 점수를 보는 AI의 입력은 점수를, 점수는 경기를 드러낸다. 등록 때 "점수를 보지 않음"을 확인한 배포
+  (`SCORE_BLIND_KEY`)의 경기만 사본으로 만든다. 표시가 없으면 만들지 않는다.
 - 원본과 사본을 잇는 값(경기 번호, 시드, 점수, 랠리 순서, 만든 시각)을 테이블에도 로그에도 남기지 않는다.
 - PostgreSQL은 행마다 쓴 트랜잭션 번호(xmin)와 저장 위치(ctid)를 숨은 칸에 둔다. 경기 행과 랠리를 한
-  트랜잭션에서 쓰면 이어진다. 그래서 대기 테이블은 `settle`만 쓰고, 매번 모든 행을 섞어 다시 쓴다.
+  트랜잭션에서 쓰면 이어진다. 그래서 랠리는 `settle`만, 섞어서, 다른 트랜잭션으로 쓴다.
   `settle` 전에 멈추면 모아 둔 랠리는 버려진다(사본을 잃을 뿐 이어지지는 않는다).
 - 사본을 만들지 못해도 원본 삭제는 막지 않는다(60일 보관이 먼저다).
 """
@@ -22,37 +23,27 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import logging
 import random
-import secrets
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC
 from typing import Any
 
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import insert
 from sqlalchemy.orm import Session, object_session
 from volley_core import constants as core
 from volley_core.core import init, is_terminal, step
 from volley_core.replay import GAME_ID as VOLLEY_GAME_ID
 
 from game_cat_api import storage
-from game_cat_api.models import (
-    Match,
-    TrainingPendingPlayer,
-    TrainingPendingRally,
-    TrainingPendingSalt,
-    TrainingRally,
-)
+from game_cat_api.ai_check import SCORE_BLIND_KEY
+from game_cat_api.models import AiModel, Match, TrainingRally
 
 logger = logging.getLogger("game_cat_api")
 
-# 원본 보관 기간. 달이 끝나고 이만큼 지나면 그 달의 원본은 모두 지워졌다.
-ORIGINAL_RETENTION = timedelta(days=60)
 MIN_MATCHES = 50
 MIN_PLAYERS = 10
 # 한 사람의 경기가 묶음에서 차지할 수 있는 최대 비율(%)
@@ -61,13 +52,12 @@ MAX_PLAYER_PERCENT = 20
 FRAMES_BUCKET = 60 * 60
 
 SIDES = ("user", "ai")
-_LOCK_KEY = 450003
 _shuffle = random.SystemRandom().shuffle
 # `take`가 모은 랠리를 두는 `Session.info`의 키
 _TAKEN = "training_copy_taken"
 
-# (게임, 규칙 버전, 상대, 달)
-Group = tuple[str, int, str, date]
+# (게임, 규칙 버전, 상대, 달 `2026-10`)
+Group = tuple[str, int, str, str]
 
 
 @dataclass
@@ -82,7 +72,6 @@ class _Taken:
 class SettleResult:
     published: int = 0
     discarded: int = 0
-    waiting: int = 0
 
 
 def split_rallies(seed: int, inputs: bytes) -> list[dict[str, Any]]:
@@ -115,8 +104,12 @@ def split_rallies(seed: int, inputs: bytes) -> list[dict[str, Any]]:
     return rallies
 
 
-def _read_original(match: Match) -> tuple[str, list[dict[str, Any]]] | None:
+def _read_original(db: Session, match: Match) -> tuple[str, list[dict[str, Any]]] | None:
     """(상대, 랠리). 사본을 만들 수 없으면 None."""
+    # 지금 배포가 아니라 이 경기를 둔 배포를 본다.
+    deployment = db.get(AiModel, match.deployment_id)
+    if deployment is None or deployment.model.get(SCORE_BLIND_KEY) is not True:
+        return None
     if match.replay_key is None or (match.user_id is None and match.guest_id is None):
         return None
     try:
@@ -152,11 +145,6 @@ def _blur(match: Match) -> None:
         match.survived_ticks = _coarse(match.survived_ticks)
 
 
-def _quarter(month: date) -> date:
-    """분기의 첫날."""
-    return date(month.year, (month.month - 1) // 3 * 3 + 1, 1)
-
-
 def take(match: Match, delete_original: Callable[[], object]) -> None:
     """원본을 지우고 랠리를 메모리에 모은다. 커밋은 부른 쪽이 하고, 실행 끝에 `settle`을 부른다.
 
@@ -165,18 +153,17 @@ def take(match: Match, delete_original: Callable[[], object]) -> None:
     """
     db = object_session(match)
     assert db is not None
-    original = _read_original(match)
+    original = _read_original(db, match)
     delete_original()
     _blur(match)
     if original is None or not original[1]:
         return
     opponent_id, rallies = original
-    started = match.started_at.astimezone(UTC)
     group = (
         match.game_id,
         core.RULES_VERSION,
         opponent_id,
-        date(started.year, started.month, 1),
+        f"{match.started_at.astimezone(UTC):%Y-%m}",
     )
     player = match.user_id or match.guest_id
     assert player is not None
@@ -185,126 +172,40 @@ def take(match: Match, delete_original: Callable[[], object]) -> None:
     taken.matches[(group, player)] += 1
 
 
-def _add_months(month: date, count: int) -> date:
-    index = month.year * 12 + month.month - 1 + count
-    return date(index // 12, index % 12 + 1, 1)
-
-
-def _originals_gone(end: date, now: datetime) -> bool:
-    """`end`(다음 기간의 첫날) 전에 시작한 경기의 원본이 모두 기한을 넘겼는지."""
-    return now >= datetime(end.year, end.month, 1, tzinfo=UTC) + ORIGINAL_RETENTION
-
-
-def _publishable(players: Iterable[Counter[str]]) -> bool:
-    """경기 수, 플레이어 수, 한 사람의 비중. `players`는 달마다 플레이어 해시별 경기 수다."""
-    counts: Counter[str] = Counter()
-    for month in players:
-        counts.update(month)
-    total = counts.total()
+def _publishable(players: Counter[uuid.UUID]) -> bool:
+    """경기 수, 플레이어 수, 한 사람의 비중. `players`는 플레이어별 경기 수다."""
+    total = players.total()
     return (
         total >= MIN_MATCHES
-        and len(counts) >= MIN_PLAYERS
-        and max(counts.values()) * 100 <= total * MAX_PLAYER_PERCENT
+        and len(players) >= MIN_PLAYERS
+        and max(players.values()) * 100 <= total * MAX_PLAYER_PERCENT
     )
 
 
-def _periods(months: dict[Group, Counter[str]], now: datetime) -> dict[Group, str | None]:
-    """끝난 묶음마다 내보낼 기간 이름, 버릴 묶음은 None. 더 기다릴 묶음은 넣지 않는다."""
-    decided: dict[Group, str | None] = {}
-    quarters: dict[tuple, list[Group]] = defaultdict(list)
-    for group, counts in months.items():
-        month = group[3]
-        if _originals_gone(_add_months(month, 1), now) and _publishable([counts]):
-            decided[group] = f"{month:%Y-%m}"
-        else:
-            quarters[(*group[:3], _quarter(month))].append(group)
-    for (*_, quarter), groups in quarters.items():
-        if _originals_gone(_add_months(quarter, 3), now):
-            enough = _publishable(months[group] for group in groups)
-            name = f"{quarter:%Y}-Q{quarter.month // 3 + 1}"
-            decided.update(dict.fromkeys(groups, name if enough else None))
-    return decided
-
-
-def _named(group: Group) -> dict[str, Any]:
-    return dict(zip(("game_id", "rules_version", "opponent_id", "month"), group, strict=True))
-
-
-def _take_all(db: Session, model: type) -> list[dict[str, Any]]:
-    """테이블의 모든 행을 지우면서 읽는다."""
-    columns = [c for c in model.__table__.columns if c.name != "sample_id"]
-    return [dict(row) for row in db.execute(delete(model).returning(*columns)).mappings()]
-
-
-def _group_of(row: dict[str, Any]) -> Group:
-    return row.pop("game_id"), row.pop("rules_version"), row.pop("opponent_id"), row.pop("month")
-
-
-def _salt(db: Session, group: Group) -> bytes:
-    """분기 묶음의 솔트. 없으면 새로 만든다."""
-    key = {**_named(group), "quarter": _quarter(group[3])}
-    del key["month"]
-    row = db.get(TrainingPendingSalt, key)
-    if row is None:
-        row = TrainingPendingSalt(**key, salt=secrets.token_bytes(32))
-        db.add(row)
-        db.flush()
-    return row.salt
-
-
-def settle(db: Session, *, now: datetime) -> SettleResult:
-    """모아 둔 랠리를 대기 행과 섞어 다시 쓰고, 끝난 묶음은 내보내거나 버린다. 스스로 커밋한다.
+def settle(db: Session) -> SettleResult:
+    """이번 실행에서 모은 랠리를 묶음마다 내보내거나 버린다. 남겨 두는 것은 없다. 스스로 커밋한다.
 
     실패하면 예외를 그대로 올린다. 부른 작업도 실패로 끝나야 한다(이번에 모은 랠리는 잃는다).
     """
     # 경기 행을 바꾼 트랜잭션과 나눈다.
     db.commit()
     taken: _Taken = db.info.pop(_TAKEN, None) or _Taken()
-    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
-
-    months: dict[Group, Counter[str]] = defaultdict(Counter)
-    for row in _take_all(db, TrainingPendingPlayer):
-        months[_group_of(row)][row["player_hash"]] += row["match_count"]
+    players: dict[Group, Counter[uuid.UUID]] = defaultdict(Counter)
     for (group, player), count in taken.matches.items():
-        digest = hmac.new(_salt(db, group), str(player).encode(), hashlib.sha256).hexdigest()
-        months[group][digest] += count
-    decided = _periods(months, now)
-
-    rallies = [(_group_of(row), row) for row in _take_all(db, TrainingPendingRally)]
-    rallies += taken.rallies
-    _shuffle(rallies)
-    publish: list[dict[str, Any]] = []
-    keep: list[dict[str, Any]] = []
-    for group, rally in rallies:
-        row = {"sample_id": uuid.uuid4(), **_named(group), **rally}
-        if group not in decided:
-            keep.append(row)
-        elif (period := decided[group]) is not None:
-            del row["month"]
-            publish.append({**row, "period": period})
-    players = [
-        {**_named(group), "player_hash": digest, "match_count": count}
-        for group, counts in months.items()
-        if group not in decided
-        for digest, count in counts.items()
+        players[group][player] += count
+    ready = {group for group, counts in players.items() if _publishable(counts)}
+    names = ("game_id", "rules_version", "opponent_id", "period")
+    publish = [
+        {"sample_id": uuid.uuid4(), **dict(zip(names, group, strict=True)), **rally}
+        for group, rally in taken.rallies
+        if group in ready
     ]
-    _shuffle(players)
-    for model, rows in (
-        (TrainingRally, publish),
-        (TrainingPendingRally, keep),
-        (TrainingPendingPlayer, players),
-    ):
-        if rows:
-            db.execute(insert(model), rows)
-    for salt in db.scalars(select(TrainingPendingSalt)):
-        if _originals_gone(_add_months(salt.quarter, 3), now):
-            db.delete(salt)
+    _shuffle(publish)
+    if publish:
+        db.execute(insert(TrainingRally), publish)
     db.commit()
-    result = SettleResult(len(publish), len(rallies) - len(publish) - len(keep), len(keep))
+    result = SettleResult(len(publish), len(taken.rallies) - len(publish))
     logger.info(
-        "training copy settled published=%d discarded=%d waiting=%d",
-        result.published,
-        result.discarded,
-        result.waiting,
+        "training copy settled published=%d discarded=%d", result.published, result.discarded
     )
     return result

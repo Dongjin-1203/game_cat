@@ -35,6 +35,8 @@ from game_cat_api.replay_check import ReplayMismatch
 
 # ai_models.model 안의 서버 전용 칸. 공개 응답(OpponentModel)에는 나가지 않는다.
 WEIGHTS_SHA256_KEY = "weights_sha256"
+# 가중치가 점수를 보지 않는 것을 등록 때 확인했으면 true. 확인하지 못했으면 칸이 없다(training_copy.py).
+SCORE_BLIND_KEY = "score_blind"
 # 유저는 늘 P1(왼쪽)이라 AI는 P2다.
 AI_SIDE = 1
 

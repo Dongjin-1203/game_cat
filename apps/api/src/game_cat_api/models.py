@@ -3,20 +3,19 @@
 back-model.md 표에 없는 칸(내부용):
 - `matches.request_sha256`, `matches.result_response`: 결과 저장 멱등(같은 본문이면 처음 응답 그대로).
 - `matches.is_best_survival`: 처음 응답의 최고 기록 여부.
-- `training_rallies`: 학습용 익명 사본. `training_pending_*` 셋은 묶음이 찰 때까지 기다리는 곳(training_copy.py).
+- `training_rallies`: 학습용 익명 사본(training_copy.py).
 - `rate_limits`: 호출 제한 계수(DB 한 문장으로 확인·증가, 8절).
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    Date,
     DateTime,
     Double,
     ForeignKey,
@@ -181,8 +180,13 @@ class Match(Base):
     )
 
 
-class _RallyColumns:
-    """랠리 하나를 코어로 재현하는 데 필요한 값. 원본 경기를 가리키는 값과 시각·순서는 두지 않는다."""
+class TrainingRally(Base):
+    """학습용 익명 사본. AI 학습은 이 테이블만 읽는다.
+
+    랠리 하나를 코어로 재현하는 데 필요한 값만 있다. 원본 경기를 가리키는 값과 시각·순서는 두지 않는다.
+    """
+
+    __tablename__ = "training_rallies"
 
     sample_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     game_id: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -195,48 +199,7 @@ class _RallyColumns:
     inputs: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     winner: Mapped[str] = mapped_column(String(4), nullable=False)
     fault: Mapped[bool] = mapped_column(Boolean, nullable=False)
-
-
-class TrainingPendingRally(_RallyColumns, Base):
-    """묶음이 찰 때까지 기다리는 랠리. 학습은 읽지 않는다."""
-
-    __tablename__ = "training_pending_rallies"
-
-    month: Mapped[date] = mapped_column(Date, nullable=False)
-
-
-class TrainingPendingPlayer(Base):
-    """기다리는 묶음의 경기 수와 플레이어 수를 세는 표. 랠리와 이어지는 값은 없다."""
-
-    __tablename__ = "training_pending_players"
-
-    game_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    rules_version: Mapped[int] = mapped_column(Integer, primary_key=True)
-    opponent_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    month: Mapped[date] = mapped_column(Date, primary_key=True)
-    player_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    match_count: Mapped[int] = mapped_column(Integer, nullable=False)
-
-
-class TrainingPendingSalt(Base):
-    """`player_hash`를 만드는 무작위 값. 분기 묶음마다 새로 만들고 묶음이 끝나면 지운다."""
-
-    __tablename__ = "training_pending_salts"
-
-    game_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    rules_version: Mapped[int] = mapped_column(Integer, primary_key=True)
-    opponent_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    # 분기의 첫날
-    quarter: Mapped[date] = mapped_column(Date, primary_key=True)
-    salt: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-
-
-class TrainingRally(_RallyColumns, Base):
-    """학습용 익명 사본. AI 학습은 이 테이블만 읽는다."""
-
-    __tablename__ = "training_rallies"
-
-    # 경기가 있던 달 `2026-10`, 작은 묶음은 분기 `2026-Q4`
+    # 경기가 있던 달 `2026-10`(UTC)
     period: Mapped[str] = mapped_column(String(7), nullable=False)
 
 

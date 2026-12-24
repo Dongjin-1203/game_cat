@@ -7,7 +7,7 @@ import random
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 import pytest
@@ -24,18 +24,12 @@ from game_cat_api.config import get_settings
 from game_cat_api.models import (
     Guest,
     Match,
-    TrainingPendingPlayer,
-    TrainingPendingRally,
-    TrainingPendingSalt,
     TrainingRally,
     User,
 )
 from tests.support import add_opponent
 
 OCTOBER = datetime(2026, 10, 5, 3, tzinfo=UTC)
-# 10월 경기의 원본이 모두 60일을 넘긴 시각과 4분기 원본이 모두 넘긴 시각
-OCTOBER_DONE = datetime(2026, 12, 31, tzinfo=UTC)
-QUARTER_DONE = datetime(2027, 3, 2, tzinfo=UTC)
 RALLY_COLUMNS = {
     "sample_id",
     "game_id",
@@ -75,7 +69,8 @@ def play(number: int) -> Game:
 
 @pytest.fixture
 def opponent(db):
-    return add_opponent(db)
+    """등록 때 점수를 보지 않는 것이 확인된 상대."""
+    return add_opponent(db, score_blind=True)
 
 
 @pytest.fixture(autouse=True)
@@ -147,25 +142,31 @@ def count(db, model) -> int:
     return db.scalar(select(func.count()).select_from(model))
 
 
-def add_pending(db, matches: int, players: int, month: date, opponent_id="volley-hard") -> None:
-    """경기마다 랠리 하나인 대기 묶음. 플레이어 해시는 달이 달라도 같은 사람이면 같다."""
-    group = {"game_id": "volleyball", "rules_version": 3, "opponent_id": opponent_id}
-    for i in range(matches):
-        db.add(
-            TrainingPendingRally(
-                sample_id=uuid.uuid4(),
-                **group,
-                month=month,
-                server="user",
-                serve_vx=i,
-                inputs=b"\x00",
-                winner="ai",
-                fault=False,
-            )
-        )
-    for i, n in Counter(i % players for i in range(matches)).items():
-        db.add(TrainingPendingPlayer(**group, month=month, player_hash=f"p{i}", match_count=n))
-    db.commit()
+def collect(counts: list[int], period="2026-10", opponent_id="volley-hard") -> training_copy._Taken:
+    """이번 실행에서 모은 것. 플레이어마다 `counts`판이고 경기마다 랠리 하나다."""
+    group = ("volleyball", 3, opponent_id, period)
+    rally = {"server": "user", "inputs": b"\x00", "winner": "ai", "fault": False}
+    return training_copy._Taken(
+        [(group, {**rally, "serve_vx": i}) for i in range(sum(counts))],
+        Counter({(group, uuid.uuid4()): n for n in counts}),
+    )
+
+
+def settle(db, *parts: training_copy._Taken) -> training_copy.SettleResult:
+    """한 번 실행: 모은 것을 세션에 두고 settle을 부른다."""
+    taken = training_copy._Taken()
+    for part in parts:
+        taken.rallies += part.rallies
+        taken.matches += part.matches
+    db.info[training_copy._TAKEN] = taken
+    return training_copy.settle(db)
+
+
+def allow_any_bundle(monkeypatch) -> None:
+    """묶음 기준을 끈다. 기준이 아니라 다른 것을 보는 시험에서만 쓴다."""
+    monkeypatch.setattr(training_copy, "MIN_MATCHES", 1)
+    monkeypatch.setattr(training_copy, "MIN_PLAYERS", 1)
+    monkeypatch.setattr(training_copy, "MAX_PLAYER_PERCENT", 100)
 
 
 # --- 랠리 꺼내기 ----------------------------------------------------------------------------
@@ -199,35 +200,13 @@ def test_rally_without_a_point_is_dropped():
 
 
 def test_only_the_approved_columns_exist(engine):
+    """사본 테이블 하나뿐이다. 기다리는 랠리, 플레이어 해시, 솔트를 두는 곳은 없다."""
     tables = inspect(engine)
-    names = {
-        t: {c["name"] for c in tables.get_columns(t)}
-        for t in (
-            "training_rallies",
-            "training_pending_rallies",
-            "training_pending_players",
-            "training_pending_salts",
-        )
-    }
-    assert names["training_rallies"] == RALLY_COLUMNS | {"period"}
-    assert names["training_pending_rallies"] == RALLY_COLUMNS | {"month"}
-    assert names["training_pending_players"] == {
-        "game_id",
-        "rules_version",
-        "opponent_id",
-        "month",
-        "player_hash",
-        "match_count",
-    }
-    assert names["training_pending_salts"] == {
-        "game_id",
-        "rules_version",
-        "opponent_id",
-        "quarter",
-        "salt",
-    }
-    for table in names:
-        assert tables.get_foreign_keys(table) == []
+    training = [t for t in tables.get_table_names() if t.startswith("training")]
+    assert training == ["training_rallies"]
+    columns = {c["name"] for c in tables.get_columns("training_rallies")}
+    assert columns == RALLY_COLUMNS | {"period"}
+    assert tables.get_foreign_keys("training_rallies") == []
 
 
 def test_take_removes_original_and_leaves_no_identifying_value(db, opponent, monkeypatch, caplog):
@@ -262,20 +241,14 @@ def test_take_removes_original_and_leaves_no_identifying_value(db, opponent, mon
     for match in matches:
         take(db, match)
     assert not any(f.exists() for f in files)
-    # 달이 끝나기 전에 한 번 돌려 대기 행으로 둔다.
-    training_copy.settle(db, now=OCTOBER)
-    pending = db.execute(text("SELECT t::text FROM training_pending_rallies t")).scalars().all()
-    players = db.execute(text("SELECT t::text FROM training_pending_players t")).scalars().all()
-    result = training_copy.settle(db, now=OCTOBER_DONE)
+    result = training_copy.settle(db)
     copies = db.execute(text("SELECT t::text FROM training_rallies t")).scalars().all()
 
     expected = sum(len(play(n).summary.rallies) for n in (1, 2))
-    assert len(pending) == len(copies) == result.published == expected
-    assert len(players) == 2
-    leaked = [v for v in secret for row in (*pending, *players, *copies, caplog.text) if v in row]
+    assert len(copies) == result.published == expected
+    leaked = [v for v in secret for row in (*copies, caplog.text) if v in row]
     assert leaked == []
     assert set(db.scalars(select(TrainingRally.period))) == {"2026-10"}
-    assert count(db, TrainingPendingRally) == count(db, TrainingPendingPlayer) == 0
 
     # 경기 행: 전적·Elo에 쓰는 값은 그대로, 랠리와 맞춰 볼 수 있는 값은 비거나 1분 단위다.
     for match, values in zip(matches, kept, strict=True):
@@ -295,7 +268,8 @@ def test_unfinished_match_length_is_blurred(db, opponent):
     assert (match.frames, match.survived_ticks) == (3600, 3600)
 
 
-def test_failed_delete_changes_nothing_and_retry_makes_one_copy(db, opponent):
+def test_failed_delete_changes_nothing_and_retry_makes_one_copy(db, opponent, monkeypatch):
+    allow_any_bundle(monkeypatch)
     [guest] = add_guests(db, 1)
     match = add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id})
 
@@ -307,20 +281,20 @@ def test_failed_delete_changes_nothing_and_retry_makes_one_copy(db, opponent):
     db.commit()
     db.refresh(match)
     assert match.seed == play(1).seed and match.point_frames
-    assert count(db, TrainingPendingRally) == 0
+    assert training_copy.settle(db) == training_copy.SettleResult()
 
     take(db, match)
     # 다시 불러도 원본이 없으므로 더 생기지 않는다.
     training_copy.take(match, lambda: None)
-    training_copy.settle(db, now=OCTOBER)
-    assert count(db, TrainingPendingRally) == len(play(1).summary.rallies)
-    assert db.scalars(select(TrainingPendingPlayer.match_count)).all() == [1]
     # settle을 다시 불러도 같은 랠리를 두 번 넣지 않는다.
-    assert training_copy.settle(db, now=OCTOBER).waiting == len(play(1).summary.rallies)
+    assert training_copy.settle(db).published == len(play(1).summary.rallies)
+    assert training_copy.settle(db) == training_copy.SettleResult()
+    assert count(db, TrainingRally) == len(play(1).summary.rallies)
 
 
 @pytest.mark.parametrize("problem", ["corrupt", "missing", "old_rules", "no_owner"])
-def test_copy_problem_never_blocks_the_delete(db, opponent, problem):
+def test_copy_problem_never_blocks_the_delete(db, opponent, problem, monkeypatch):
+    allow_any_bundle(monkeypatch)
     [guest] = add_guests(db, 1)
     owner = {} if problem == "no_owner" else {"guest_id": guest.guest_id}
     match = add_match(db, opponent, play(1), owner=owner)
@@ -334,193 +308,154 @@ def test_copy_problem_never_blocks_the_delete(db, opponent, problem):
         storage.save(match.replay_key, {**document, "rules_version": core.RULES_VERSION - 1})
     deleted = []
     training_copy.take(match, lambda: deleted.append(True))
-    training_copy.settle(db, now=OCTOBER)
+    assert training_copy.settle(db) == training_copy.SettleResult()
     assert deleted == [True]
     assert match.seed is None
-    assert count(db, TrainingPendingRally) == count(db, TrainingPendingPlayer) == 0
+    assert count(db, TrainingRally) == 0
+
+
+# --- 점수를 보는 AI의 경기 빼기 ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mark", [None, False, "true", 1])
+def test_match_of_an_unmarked_deployment_is_not_copied(db, opponent, mark, monkeypatch):
+    """표시가 없거나 정확히 true가 아니면 사본을 만들지 않는다. 원본은 그대로 지운다."""
+    allow_any_bundle(monkeypatch)
+    opponent.model = {k: v for k, v in opponent.model.items() if k != "score_blind"} | (
+        {} if mark is None else {"score_blind": mark}
+    )
+    [guest] = add_guests(db, 1)
+    match = add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id})
+    path = storage._path(match.replay_key)
+    take(db, match)
+    assert training_copy.settle(db) == training_copy.SettleResult()
+    assert count(db, TrainingRally) == 0
+    assert not path.exists() and match.seed is None
+
+
+def test_old_weights_match_is_excluded_after_the_opponent_is_replaced(db, monkeypatch):
+    """같은 상대라도 옛 가중치 배포의 경기는 빼고, 묶음 기준을 셀 때도 넣지 않는다."""
+    allow_any_bundle(monkeypatch)
+    old = add_opponent(db)
+    old.retired_at = OCTOBER
+    db.commit()
+    new = add_opponent(db, score_blind=True)
+    assert old.opponent_id == new.opponent_id
+    first, second = add_guests(db, 2)
+    take(db, add_match(db, old, play(1), owner={"guest_id": first.guest_id}))
+    take(db, add_match(db, new, play(2), owner={"guest_id": second.guest_id}))
+    taken = db.info[training_copy._TAKEN]
+    assert [player for _, player in taken.matches] == [second.guest_id]
+    training_copy.settle(db)
+    copies = Counter(bytes(i) for i in db.scalars(select(TrainingRally.inputs)))
+    expected = training_copy.split_rallies(play(2).seed, play(2).inputs)
+    assert copies == Counter(r["inputs"] for r in expected)
 
 
 # --- 묶음 내보내기 ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("matches", "players", "published"), [(50, 10, 50), (49, 10, 0), (50, 9, 0)]
+    ("counts", "published"), [([5] * 10, 50), ([5] * 9 + [4], 0), ([6] * 5 + [5] * 4, 0)]
 )
-def test_minimum_bundle(db, matches, players, published):
-    add_pending(db, matches, players, date(2026, 10, 1))
-    result = training_copy.settle(db, now=OCTOBER_DONE)
-    assert (result.published, result.waiting) == (published, matches - published)
+def test_minimum_bundle(db, counts, published):
+    """50판·10명은 넣고, 49판·10명과 50판·9명은 버린다."""
+    result = settle(db, collect(counts))
+    assert (result.published, result.discarded) == (published, sum(counts) - published)
     assert count(db, TrainingRally) == published
 
 
 @pytest.mark.parametrize(("top", "published"), [(10, 50), (11, 0)])
 def test_one_player_cannot_exceed_a_fifth_of_a_bundle(db, top, published):
-    """50판 중 10판(20%)까지는 내보내고 11판이면 기다린다. 나머지 사람은 고르게 나눈다."""
-    add_pending(db, 50, 10, date(2026, 10, 1))
-    rows = db.scalars(
-        select(TrainingPendingPlayer).order_by(TrainingPendingPlayer.player_hash)
-    ).all()
-    for i, row in enumerate(rows):
-        others = 50 - top
-        row.match_count = top if i == 0 else others // 9 + (i <= others % 9)
-    db.commit()
-    assert sum(r.match_count for r in rows) == 50
-    result = training_copy.settle(db, now=OCTOBER_DONE)
-    assert (result.published, result.waiting) == (published, 50 - published)
+    """50판 중 10판(20%)까지는 넣고 11판이면 버린다. 나머지 사람은 고르게 나눈다."""
+    others = [(50 - top) // 9 + (i < (50 - top) % 9) for i in range(9)]
+    result = settle(db, collect([top, *others]))
+    assert (result.published, result.discarded) == (published, 50 - published)
 
 
-@pytest.mark.parametrize(("november", "published"), [(4, 60), (5, 0)])
-def test_one_players_share_is_checked_again_for_the_quarter(db, november, published):
-    """10월에 p0이 40판 중 8판. 11월 20판 중 4판이면 합쳐 20%라 나가고, 5판이면 넘어서 버린다."""
-    add_pending(db, 40, 10, date(2026, 10, 1))
-    add_pending(db, 20, 10, date(2026, 11, 1))
-    for month, first, total in ((10, 8, 40), (11, november, 20)):
-        query = select(TrainingPendingPlayer).filter_by(month=date(2026, month, 1))
-        for row in db.scalars(query):
-            i, others = int(row.player_hash[1:]), total - first
-            row.match_count = first if i == 0 else others // 9 + (i <= others % 9)
-    db.commit()
-    result = training_copy.settle(db, now=QUARTER_DONE)
-    assert (result.published, result.discarded, result.waiting) == (published, 60 - published, 0)
-
-
-def test_month_waits_until_every_original_is_gone(db):
-    add_pending(db, 50, 10, date(2026, 10, 1))
-    # 10월 31일 23:59에 시작한 경기의 원본은 12월 30일까지 남는다.
-    before = datetime(2026, 12, 30, 23, 59, tzinfo=UTC)
-    assert training_copy.settle(db, now=before).published == 0
-    assert training_copy.settle(db, now=before + timedelta(minutes=1)).published == 50
-
-
-def test_small_months_merge_into_the_quarter(db):
-    add_pending(db, 30, 10, date(2026, 10, 1))
-    add_pending(db, 20, 5, date(2026, 12, 1))
-    # 상대가 다르면 합치지 않는다.
-    add_pending(db, 49, 10, date(2026, 11, 1), opponent_id="volley-easy")
-    waiting = training_copy.settle(db, now=QUARTER_DONE - timedelta(days=2))
-    assert (waiting.published, waiting.discarded, waiting.waiting) == (0, 0, 99)
-    result = training_copy.settle(db, now=QUARTER_DONE)
-    assert (result.published, result.discarded, result.waiting) == (50, 49, 0)
-    rows = db.execute(select(TrainingRally.period, TrainingRally.opponent_id).distinct()).all()
-    assert rows == [("2026-Q4", "volley-hard")]
-    assert count(db, TrainingPendingRally) == count(db, TrainingPendingPlayer) == 0
-
-
-def test_same_people_in_two_months_count_once(db):
-    add_pending(db, 30, 9, date(2026, 10, 1))
-    add_pending(db, 30, 9, date(2026, 11, 1))
-    result = training_copy.settle(db, now=QUARTER_DONE)
-    assert (result.published, result.discarded) == (0, 60)
-
-
-def test_salt_is_random_per_bundle_and_deleted_with_it(db, opponent, caplog):
-    caplog.set_level("DEBUG", logger="game_cat_api")
-    [guest] = add_guests(db, 1)
-    owner = {"guest_id": guest.guest_id}
-    january = datetime(2027, 1, 5, tzinfo=UTC)
-    # 같은 사람: 10월 두 판과 11월 한 판은 같은 분기, 1월 한 판은 다음 분기
-    for started in (OCTOBER, OCTOBER, datetime(2026, 11, 5, tzinfo=UTC), january):
-        take(db, add_match(db, opponent, play(1), owner=owner, started_at=started))
-        training_copy.settle(db, now=OCTOBER)
-    rows = db.scalars(select(TrainingPendingPlayer).order_by(TrainingPendingPlayer.month)).all()
-    assert [r.match_count for r in rows] == [2, 1, 1]
-    october, november, next_quarter = (r.player_hash for r in rows)
-    assert october == november != next_quarter
-    salts = db.scalars(select(TrainingPendingSalt).order_by(TrainingPendingSalt.quarter)).all()
-    assert [len(s.salt) for s in salts] == [32, 32]
-    assert salts[0].salt != salts[1].salt
-    values = [s.salt.hex() for s in salts] + [october, next_quarter]
-
-    training_copy.settle(db, now=QUARTER_DONE)
-    assert db.scalars(select(TrainingPendingSalt.quarter)).all() == [date(2027, 1, 1)]
-    assert db.scalars(select(TrainingPendingPlayer.month)).all() == [date(2027, 1, 1)]
-    training_copy.settle(db, now=datetime(2027, 5, 31, tzinfo=UTC))
-    assert count(db, TrainingPendingSalt) == count(db, TrainingPendingPlayer) == 0
-    assert not any(v in caplog.text for v in values)
-
-
-@pytest.mark.parametrize("quarter_start", [date(2026, m, 1) for m in (1, 4, 7, 10)])
-def test_pending_rallies_wait_at_most_three_months(db, opponent, quarter_start):
-    """분기 첫날 경기가 가장 오래 기다린다. 기준에 못 미치면 석 달 안에 모두 버린다."""
-    [guest] = add_guests(db, 1)
-    started = datetime(quarter_start.year, quarter_start.month, 1, tzinfo=UTC)
-    take(
+def test_months_and_opponents_are_not_merged(db):
+    small = [3] * 10
+    result = settle(
         db,
-        add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id}, started_at=started),
+        collect(small),
+        collect(small, period="2026-11"),
+        collect(small, opponent_id="volley-easy"),
+        collect([5] * 10, opponent_id="volley-normal"),
     )
-    staged_at = started + training_copy.ORIGINAL_RETENTION
-    limit = staged_at + timedelta(days=92)
-    assert training_copy.settle(db, now=staged_at).waiting > 0
-    assert training_copy.settle(db, now=limit).discarded > 0
-    for model in (TrainingPendingRally, TrainingPendingPlayer, TrainingPendingSalt, TrainingRally):
-        assert count(db, model) == 0
+    assert (result.published, result.discarded) == (50, 90)
+    rows = db.execute(select(TrainingRally.period, TrainingRally.opponent_id).distinct()).all()
+    assert rows == [("2026-10", "volley-normal")]
 
 
-def hidden(db, table: str):
-    """숨은 칸까지 저장 순서대로 읽는다."""
-    return db.execute(text(f"SELECT xmin::text, t.* FROM {table} t ORDER BY ctid")).all()
+def test_rallies_short_of_a_bundle_are_discarded_at_sixty_days(db, engine, opponent, caplog):
+    """원본을 지우는 날(경기 시작 60일) 기준을 못 채운 조각은 그 실행에서 버린다.
 
-
-def take_three(db, opponent) -> int:
-    owners = add_guests(db, 3)
-    for n, guest in enumerate(owners, start=1):
+    DB 어디에도, 세션에도 남지 않고, 다음 날 들어온 조각과 합쳐 세지도 않는다.
+    """
+    caplog.set_level("DEBUG", logger="game_cat_api")
+    guests = add_guests(db, 3)
+    for n, guest in enumerate(guests, start=1):
         take(db, add_match(db, opponent, play(n), owner={"guest_id": guest.guest_id}))
-    return sum(len(play(n).summary.rallies) for n in (1, 2, 3))
-
-
-def test_stopping_before_settle_leaves_nothing_to_link(db, engine, opponent):
-    """`take`가 커밋된 뒤 작업이 죽은 경우. 대기 테이블에 아무것도 없고, 다음 실행도 정상이다."""
-    take_three(db, opponent)
+    rallies = sum(len(play(n).summary.rallies) for n in (1, 2, 3))
+    assert training_copy.settle(db) == training_copy.SettleResult(published=0, discarded=rallies)
+    assert training_copy._TAKEN not in db.info
     with Session(engine) as other:
-        for model in (TrainingPendingRally, TrainingPendingPlayer, TrainingPendingSalt):
-            assert count(other, model) == 0
+        for table in inspect(engine).get_table_names():
+            if table.startswith("training"):
+                assert other.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+    assert not any(str(g.guest_id) in caplog.text for g in guests)
+
+    # 다음 실행: 이틀 치를 합치면 50판을 넘지만 하루 치로는 모자란다.
+    assert settle(db, collect([3] * 10)).published == 0
+    assert settle(db, collect([3] * 10)).published == 0
+    assert count(db, TrainingRally) == 0
+
+
+def test_stopping_before_settle_leaves_nothing_to_link(db, engine, opponent, monkeypatch):
+    """`take`가 커밋된 뒤 작업이 죽은 경우. 사본 테이블에 아무것도 없고, 다음 실행도 정상이다."""
+    allow_any_bundle(monkeypatch)
+    [guest] = add_guests(db, 1)
+    take(db, add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id}))
+    with Session(engine) as other:
         # 죽은 실행이 모은 랠리는 사라지고 원본과 비운 값도 돌아오지 않는다.
-        assert training_copy.settle(other, now=OCTOBER) == training_copy.SettleResult()
+        assert training_copy.settle(other) == training_copy.SettleResult()
+        assert count(other, TrainingRally) == 0
         assert all(m.seed is None for m in other.scalars(select(Match)))
 
 
-def test_failed_settle_is_raised_and_keeps_waiting_rows(db, opponent, monkeypatch):
-    rallies = take_three(db, opponent)
-    training_copy.settle(db, now=OCTOBER)
+def test_failed_settle_is_raised_and_writes_nothing(db, opponent, monkeypatch):
+    allow_any_bundle(monkeypatch)
     [guest] = add_guests(db, 1)
-    take(db, add_match(db, opponent, play(4), owner={"guest_id": guest.guest_id}))
+    take(db, add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id}))
 
     def fail(*args):
         raise RuntimeError("synthetic")
 
     with monkeypatch.context() as patch, pytest.raises(RuntimeError):
-        patch.setattr(training_copy, "_periods", fail)
-        training_copy.settle(db, now=OCTOBER)
+        patch.setattr(training_copy, "_publishable", fail)
+        training_copy.settle(db)
     db.rollback()
-    assert count(db, TrainingPendingRally) == rallies
-    assert count(db, TrainingPendingPlayer) == 3
+    assert training_copy.settle(db) == training_copy.SettleResult()
+    assert count(db, TrainingRally) == 0
 
 
-def test_hidden_transaction_number_and_order_do_not_point_to_the_match(db, opponent):
-    """PostgreSQL의 숨은 칸(xmin)과 저장 순서(ctid). 새로 들어온 행도 기존 대기 행과 구별되지 않는다."""
-    rallies = take_three(db, opponent)
-    training_copy.settle(db, now=OCTOBER)
-    first = hidden(db, "training_pending_rallies")
-    assert len(first) == rallies
-
-    # 다음 날 한 경기가 더 들어온다. 부른 쪽이 커밋하지 않아도 트랜잭션은 나뉜다.
-    [guest] = add_guests(db, 1)
-    last = add_match(db, opponent, play(4), owner={"guest_id": guest.guest_id})
-    training_copy.take(last, lambda: remove_file(last))
-    training_copy.settle(db, now=OCTOBER)
+def test_hidden_transaction_number_and_order_do_not_point_to_the_match(db, opponent, monkeypatch):
+    """PostgreSQL의 숨은 칸(xmin)과 저장 순서(ctid)로 경기 행이나 원래 순서를 알 수 없다."""
+    allow_any_bundle(monkeypatch)
+    original = []
+    for n, guest in enumerate(add_guests(db, 3), start=1):
+        match = add_match(db, opponent, play(n), owner={"guest_id": guest.guest_id})
+        # 부른 쪽이 커밋하지 않아도 트랜잭션은 나뉜다.
+        training_copy.take(match, lambda m=match: remove_file(m))
+        original += [r["inputs"] for r in training_copy.split_rallies(play(n).seed, play(n).inputs)]
+    training_copy.settle(db)
     match_xmin = set(db.execute(text("SELECT xmin::text FROM matches")).scalars())
-    second = hidden(db, "training_pending_rallies")
-    players = hidden(db, "training_pending_players")
-    assert len({r.xmin for r in second} | {r.xmin for r in players}) == 1
-    assert not {r.xmin for r in second} & match_xmin
-    assert not {r.sample_id for r in second} & {r.sample_id for r in first}
-
-    new = Counter(r["inputs"] for r in training_copy.split_rallies(play(4).seed, play(4).inputs))
-    places = [i for i, r in enumerate(second) if bytes(r.inputs) in new]
-    assert len(second) == rallies + new.total()
-    assert places != list(range(rallies, len(second)))
-    old = [bytes(r.inputs) for r in second if bytes(r.inputs) not in new]
-    assert old != [bytes(r.inputs) for r in first if bytes(r.inputs) not in new]
+    rows = db.execute(text("SELECT xmin::text, inputs FROM training_rallies ORDER BY ctid")).all()
+    assert len({r.xmin for r in rows}) == 1
+    assert not {r.xmin for r in rows} & match_xmin
+    stored = [bytes(r.inputs) for r in rows]
+    assert Counter(stored) == Counter(original)
+    assert stored != original
 
 
 # --- 재연결 시험 -----------------------------------------------------------------------------
@@ -551,7 +486,8 @@ def test_relinking_attack_is_at_chance_level(db, opponent, record_property):
     - 시험: 사본을 만든 뒤 경기 행에 남은 값(점수, 정확한 버틴 시간)으로 하는 공격.
 
     이 시험만으로 익명이라고 볼 수 없다. AI 쪽이 점수를 보지 않는 규칙 봇이고, 실제 모델의 입력과
-    서브 속도로 시드를 되찾는 공격(#73 검수 F01)은 넣지 않았다. 고칠 방법이 정해지면 함께 넣는다.
+    서브 속도로 시드를 되찾는 공격(#73 검수 F01)은 넣지 않았다. AI가 가중치를 바꾼 뒤 Security가
+    실제 모델로 다시 시험한다.
     """
     owners = itertools.cycle(add_guests(db, training_copy.MIN_PLAYERS))
     games = [play(n) for n in range(1, training_copy.MIN_MATCHES + 1)]
@@ -569,7 +505,7 @@ def test_relinking_attack_is_at_chance_level(db, opponent, record_property):
             previous = end
     for match in matches:
         take(db, match)
-    assert training_copy.settle(db, now=OCTOBER_DONE).waiting == 0
+    assert training_copy.settle(db).discarded == 0
 
     copies = db.scalars(select(TrainingRally)).all()
     answer = [truth[bytes(c.inputs)] for c in copies]
