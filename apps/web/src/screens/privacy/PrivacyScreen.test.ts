@@ -92,6 +92,10 @@ describe("P-01 개인정보 처리방침", () => {
   it("게스트 정보는 계정으로 옮기면 바로 지운다고 적고, 남지 않는 옮긴 기록은 적지 않는다", () => {
     expect(text(html)).toContain("로그인해서 기록을 계정으로 옮기면 바로 지웁니다");
     expect(text(html)).not.toContain("옮겨 간 회원 번호");
+    const retention = html.match(/<table[^>]*>(?:(?!<\/table>).)*보유 기간.*?<\/table>/)?.[0] ?? "";
+    expect(text(retention)).toContain(
+      "마지막 경기 뒤 60일. 게스트 정보는 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
+    );
   });
 
   it("이전 처리방침 보기는 비활성이다", () => {

@@ -195,7 +195,13 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
           { key: "member", cells: ["회원 정보, 순위 정보, 회원의 경기 기록", "회원 탈퇴(계정 삭제) 때까지"] },
           { key: "replay", cells: ["원본 리플레이", <strong key="period">경기 시작일부터 60일</strong>] },
           { key: "session", cells: ["로그인 상태", "로그인한 때부터 30일. 로그아웃하면 바로 삭제"] },
-          { key: "guest", cells: ["게스트 정보, 게스트의 경기 기록", "마지막 경기 뒤 60일"] },
+          {
+            key: "guest",
+            cells: [
+              "게스트 정보, 게스트의 경기 기록",
+              "마지막 경기 뒤 60일. 게스트 정보는 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
+            ],
+          },
           {
             key: "rate-limit",
             cells: ["요청 제한용 IP 주소와 요청 횟수", <Blank key="blank" name="요청 제한 기록 보유 기간" />],
