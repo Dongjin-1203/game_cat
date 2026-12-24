@@ -3,7 +3,7 @@ name = "volley-core"
 version = "0.1.0"
 description = "Volley Cat game core (Python port of packages/game-core-ts) for training and replay verification"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["numpy>=2.0"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
