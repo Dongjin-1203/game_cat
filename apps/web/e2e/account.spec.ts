@@ -4,7 +4,10 @@ import { apiExamples } from "../src/lib/api/examples.gen";
 
 const PENDING = "gc.pending_results";
 const ME = apiExamples.getMe["200"].with_nickname.user_id;
-const mine = { game_id: "volleyball", match_id: "mine", owner: "member", user_id: ME };
+const mine = {
+  game_id: "volleyball", match_id: "mine", owner: "member", user_id: ME, saved_at: new Date().toISOString(),
+  body: { end_reason: "completed", rules_version: 3, replay: { game_id: "volleyball", version: 2, rules_version: 3, seed: 1, inputs: "AA==" } },
+};
 const other = { ...mine, match_id: "other", user_id: "00000000-0000-4000-8000-00000000ffff" };
 
 const open = (page: Page, action: string) => page.getByRole("main").getByRole("button", { name: action }).click();

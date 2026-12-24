@@ -5,7 +5,7 @@ export async function shot(page: Page, name: string) {
   const dir = process.env.E2E_SHOTS;
   if (!dir) return;
   await page.screenshot({
-    path: `${dir}/web-57-${name}.png`,
+    path: `${dir}/${name.startsWith("web-") ? name : `web-57-${name}`}.png`,
     animations: "disabled",
     style: "nextjs-portal { display: none }",
   });
