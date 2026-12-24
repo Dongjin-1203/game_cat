@@ -46,6 +46,8 @@ test("확인 창은 취소에 초점이 있고, 취소하면 아무것도 지우
     await open(page, action);
     const confirm = dialog(page, title);
     await expect(confirm).toContainText("되돌릴 수 없습니다");
+    await expect(confirm).toContainText("남는 것");
+    await expect(confirm.getByRole("link")).toHaveCount(0);
     await expect(confirm.getByRole("button", { name: "취소" })).toBeFocused();
     await expect(confirm.getByRole("button", { name: action })).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Enter");

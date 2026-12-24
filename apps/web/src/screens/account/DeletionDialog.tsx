@@ -5,7 +5,6 @@ import { type RefObject, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
-import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { Button } from "@/components/ui/button";
 
 import { DELETION_COPY, type DeletionKind, deletionFailureMessage, TRAINING_COPY_NOTE } from "./deletion";
@@ -97,10 +96,7 @@ export function DeletionDialog({
         </>
       }
     >
-      <div className="flex flex-col items-start gap-3">
-        <DeletionDetails kind={kind} error={error} />
-        <PrivacyLink newTab />
-      </div>
+      <DeletionDetails kind={kind} error={error} />
     </Modal>
   );
 }

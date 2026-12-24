@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import { PENDING_RESULTS_KEY } from "@/lib/pending-results";
 import { LOGGED_OUT_KEY } from "@/lib/session";
-import { DELETION_COPY } from "@/screens/account/deletion";
 
 import { findPreviousScreen } from "./previous-screen";
 import { PrivacyDocument } from "./PrivacyScreen";
@@ -18,7 +17,6 @@ const TITLES = [
   "처리와 보유 기간",
   "파기 절차와 방법",
   "제3자 제공, 처리 위탁, 국외 이전",
-  "이용자의 권리와 행사 방법",
   "안전성 확보 조치",
   "쿠키 설치·운영과 거부",
   "만 14세 미만 아동의 개인정보",
@@ -27,7 +25,7 @@ const TITLES = [
 ];
 
 describe("P-01 개인정보 처리방침", () => {
-  it("h1 하나와 정해진 순서의 h2 11개를 보여 준다", () => {
+  it("h1 하나와 정해진 순서의 h2 10개를 보여 준다", () => {
     expect([...html.matchAll(/<h1[^>]*>(.*?)<\/h1>/g)].map((m) => text(m[1]))).toEqual(["개인정보 처리방침"]);
     const headings = [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]));
     expect(headings).toEqual(TITLES.map((title, i) => `${i + 1}. ${title}`));
@@ -60,7 +58,6 @@ describe("P-01 개인정보 처리방침", () => {
         "운영자 이름",
         "요청 제한 기록 보유 기간",
         "접속 기록 보유 기간",
-        "백업 보유 기간",
         "맡는 곳",
         "맡기는 일",
         "국외 이전 내용",
@@ -100,22 +97,23 @@ describe("P-01 개인정보 처리방침", () => {
     );
   });
 
-  it("삭제해도 남는 것은 확인 창과 같고, AI 학습용 사본은 만들지 않는다고 알린다", () => {
-    const rights = text(html.split(/<h2[^>]*id="rights"/)[1].split("<h2")[0]).replace(/\s+/g, " ");
-    expect(rights).toContain("서버 접속 기록(IP 주소, 경기 번호): 【빈칸: 접속 기록 보유 기간】");
-    expect(rights).toContain("요청 제한용 IP 주소와 요청 횟수: 【빈칸: 요청 제한 기록 보유 기간】");
-    expect(rights).toContain("백업에 들어 있는 기록: 【빈칸: 백업 보유 기간】");
-    expect(rights).toContain("문의 메일과 처리 기록: 처리를 마친 뒤 1년");
-    expect(rights).toContain("AI 상대의 Elo도 그대로 남습니다");
-    expect(rights).toContain("AI 학습용 사본: 지금 만들지 않습니다");
-    // 목적(1항)과 삭제(6항)가 같은 말을 한다
-    const notice = "지금 만들지 않습니다.";
-    const later = "만들게 되면 누구 것인지 알아볼 수 없게 바꾼 사본만 쓰고, 미리 알려 드립니다.";
+  it("AI 학습용 사본은 지금 만들지 않는다고 1항에서 한 번만 알린다", () => {
     const all = text(html).replace(/\s+/g, " ");
-    expect(all.split(notice)).toHaveLength(3);
-    expect(all.split(later)).toHaveLength(3);
+    expect(all.match(/AI 학습용 사본/g)).toHaveLength(1);
+    expect(all).toContain(
+      "AI 학습용 사본은 지금 만들지 않습니다. 만들게 되면 누구 것인지 알아볼 수 없게 바꾼 사본만 쓰고, 미리 알려 드립니다.",
+    );
     expect(all).not.toMatch(/사본을 만들어|누구의 경기인지 찾을 수/);
-    for (const item of DELETION_COPY.account.kept) expect(rights).toContain(item.replace(/\(처리.*/, ""));
+  });
+
+  it("본문에서 번호로 가리키는 항목이 맞다", () => {
+    const references = [...text(html).matchAll(/(\d+)번(의 기간|의 문의처|에서 설명)/g)].map((m) => [TITLES[Number(m[1]) - 1], m[2]]);
+    expect(references).toEqual([
+      ["처리하는 개인정보 항목", "에서 설명"],
+      ["처리와 보유 기간", "의 기간"],
+      ["개인정보 보호책임자와 문의처", "의 문의처"],
+    ]);
+    expect(text(html).match(/\d+번(?!호)/g)).toHaveLength(references.length);
   });
 
   it("이전 처리방침 보기는 비활성이다", () => {
