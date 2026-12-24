@@ -156,6 +156,8 @@ jobs:
       - name: 정상 경기 저장(컨테이너를 다시 만든 뒤 기존 볼륨)
         run: |
           docker compose up --detach --wait --wait-timeout 120 --no-deps --force-recreate api
+          # 컨테이너를 다시 만들면 /tmp가 비므로 모델을 다시 넣는다.
+          docker compose cp apps/web/public/models api:/tmp/models
           docker compose exec -T api python - --saved-before 1 < scripts/check_match_save.py
       - name: 컨테이너 안에서 API 테스트
         run: docker compose run --rm --build api-test
