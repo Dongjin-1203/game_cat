@@ -127,7 +127,7 @@
 | `game_id` | 문자열 | 이 AI가 속한 게임(`games` FK). 게임별 상대 목록·리더보드 AI 행에 쓴다 | 제안(게임별 리더보드에 필요) |
 | `opponent_id` | 문자열 | manifest `id`(예: `volley-easy`). API의 상대 ID. 한 게임 안에서 현재 배포(`retired_at` null)는 `opponent_id`마다 하나 | 확정(PM, #25) |
 | `name`, `tagline` | 문자열 | 이름(아기 고양이 등), 한 줄 소개 | 확정(H-01 상대 카드), 칸 이름은 #25 |
-| `character_key` | 문자열 | 화면이 캐릭터 그림을 고르는 키 | 확정(#25 응답 모양) |
+| `character_key` | 문자열 | 화면이 캐릭터 그림을 고르는 키. 쉬움부터 `kitten`, `trainee`, `veteran`, `champion` | 확정(#25 응답 모양, 값은 PM 2026-12-24 #58) |
 | `difficulty` | 코드 | `easy` / `normal` / `hard` / `champion`(화면 배지 초급 AI·중급 AI·고급 AI·최강 AI) | 확정(H-01, design.md 4-2) |
 | `algorithm` | 코드 | `dqn`. 응답에는 남기고 화면에는 표시하지 않는다(오너 결정 2026-12-24). 다른 알고리즘은 그때 오너가 정한다 | 확정(H-01, #25) |
 | `elo` | 숫자 또는 null | 배포 때 잰 고정 Elo(AI #17). 없으면 null("Elo 배포 때 측정"). API는 정수 | 확정(H-01, LB-01) |
