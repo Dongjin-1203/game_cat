@@ -119,7 +119,8 @@ def make_client(engine, db, simulator, verifier, tmp_path):
         return ctx.__enter__()
 
     yield _make
-    for ctx in opened:
+    # 연 순서의 반대로 닫아야 설정 값이 처음 상태로 돌아간다.
+    for ctx in reversed(opened):
         ctx.__exit__(None, None, None)
 
 

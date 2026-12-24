@@ -1,6 +1,6 @@
 """API 테스트 도구. 모든 값은 합성 데이터다(실제 계정·플레이 데이터 없음).
 
-- 구글 인증은 실제로 부르지 않는다(FakeGoogleVerifier).
+- 구글 인증은 실제로 부르지 않는다(FakeGoogleVerifier). 실제 검증 경로는 test_google_auth.py가 본다.
 - API 흐름 테스트는 정해 둔 결과를 돌려주는 FakeSimulator를 쓴다. 실제 코어 연결은 test_replay_check.py가 본다.
 - 규칙 버전은 Python 게임 코어의 RULES_VERSION을 쓴다.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import secrets
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,9 @@ from game_cat_api.replay_check import (
 API_DIR = Path(__file__).resolve().parents[1]
 ORIGIN = "http://localhost:3000"
 BASE = "/api/v1"
+SYNTHETIC_CLIENT_ID = "synthetic-client.apps.example.test"
+# 실행할 때마다 만드는 합성 키. 코드에 값을 적지 않는다(비밀값 검사 오탐 방지).
+SYNTHETIC_HMAC_KEY = secrets.token_hex(16)
 TABLES = ("rate_limits", "matches", "sessions", "user_game_ratings", "guests", "ai_models", "users")
 
 
@@ -123,8 +127,16 @@ def make_app_client(
             session.close()
 
     settings = get_settings()
-    saved = settings.replay_dir
-    settings.replay_dir = str(tmp_path / "replays")
+    # 서버 시작 확인을 통과할 합성 값. DB는 위 `_db`로만 접속하므로 주소는 쓰이지 않는다.
+    overrides = {
+        "replay_dir": str(tmp_path / "replays"),
+        "database_url": "postgresql://unused.invalid/unused_test",
+        "google_client_id": SYNTHETIC_CLIENT_ID,
+        "email_hmac_key": SYNTHETIC_HMAC_KEY,
+    }
+    saved = {name: getattr(settings, name) for name in overrides}
+    for name, value in overrides.items():
+        setattr(settings, name, value)
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_simulator] = lambda: simulator
     app.dependency_overrides[get_google_verifier] = lambda: verifier
@@ -139,7 +151,8 @@ def make_app_client(
             yield test_client
     finally:
         app.dependency_overrides.clear()
-        settings.replay_dir = saved
+        for name, value in saved.items():
+            setattr(settings, name, value)
 
 
 def add_opponent(

@@ -36,6 +36,9 @@ services:
       target: dev
     environment:
       DATABASE_URL: postgresql://game_cat:${POSTGRES_PASSWORD}@db:5432/game_cat
+      # 서버의 필수 값. 없거나 비면 서버가 시작하지 않으므로 여기서 먼저 멈추고 안내한다.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?GOOGLE_CLIENT_ID가 없습니다. python scripts/init_env.py 를 실행해 안내를 따르세요}
+      EMAIL_HMAC_KEY: ${EMAIL_HMAC_KEY:?EMAIL_HMAC_KEY가 없습니다. python scripts/init_env.py 를 실행해 안내를 따르세요}
       CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
