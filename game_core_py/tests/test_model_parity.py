@@ -109,6 +109,30 @@ def test_ai_input_matches_ts_every_tick(model_id):
         verify_ai_inputs(frames, seed=m["seed"], model=model, ai_side=side)
 
 
+@pytest.mark.parametrize("model_id", IDS)
+def test_ai_input_does_not_depend_on_the_score(model_id):
+    """The same rally at any score gets the same AI input (issue #45): otherwise the
+    AI inputs of a rally would tell which score, and so which match, it came from."""
+    m = _fixture(model_id)["matches"][0]
+    frames = base64.b64decode(m["replay"]["inputs"])[:1500]
+    side = m["ai_side"]
+
+    def play(score: tuple[int, int]) -> list[int]:
+        agent, state, out = _model(model_id).agent(), init(m["seed"]), []
+        for byte in frames:
+            state.score[:] = score  # the rules only read it at a point; keep the match going
+            ai = agent.next(state, side)
+            out.append(ai)
+            user = (byte >> (4 * (1 - side))) & 0xF
+            step(state, *((ai, user) if side == 0 else (user, ai)))
+        return out
+
+    first = play((0, 0))
+    assert any(first)
+    for score in ((13, 0), (0, 13), (7, 7), (13, 13)):
+        assert play(score) == first
+
+
 def test_verify_ai_inputs_rejects_a_changed_ai_input():
     m = _fixture(IDS[0])["matches"][0]
     frames = bytearray(base64.b64decode(m["replay"]["inputs"]))
