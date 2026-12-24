@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from volley_core.constants import RULES_VERSION
 
 from game_cat_api.config import get_settings
 from game_cat_api.models import AiModel
-from game_cat_api.opponents_import import register
+from game_cat_api.opponents_import import _score_columns, register
 from tests.support import BASE
 
 REPO_MANIFEST = Path(get_settings().model_weights_dir) / "manifest.json"
@@ -75,6 +76,7 @@ def test_field_names_map_to_the_model(db, weights_dir):
         "temperature": 0.0,
         "reaction_delay": 6,
         "weights_sha256": WEIGHTS_SHA256,
+        "score_blind": True,
     }
     assert model.source is None
     assert (model.name, model.difficulty, model.elo) == ("합성 고양이", "normal", 1100.0)
@@ -117,6 +119,46 @@ def test_changed_weights_retire_the_current_deployment(db, weights_dir):
     assert report.replaced == ["volley-synthetic"]
     old, new = rows(db)
     assert old.model["weights_sha256"] == WEIGHTS_SHA256 != new.model["weights_sha256"]
+
+
+def with_weight(row: int, column: int, value: float) -> bytes:
+    """첫 층(출력 8개)의 값 하나만 바꾼 가중치."""
+    weights = bytearray(WEIGHTS)
+    struct.pack_into("<f", weights, 4 * (row * OBS_SIZE + column), value)
+    return bytes(weights)
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "blind"),
+    [
+        (16, 1e-30, False),  # 내 점수
+        (17, -0.5, False),  # 상대 점수
+        (16, float("nan"), False),
+        (16, -0.0, True),
+        (15, 0.5, True),
+        (18, 0.5, True),
+    ],
+)
+def test_score_blind_mark_comes_from_the_weights(db, weights_dir, column, value, blind):
+    """첫 층 점수 칸 두 개가 모두 0일 때만 표시한다. 마지막 출력의 값 하나만 달라도 표시하지 않는다."""
+    (weights_dir / "a.bin").write_bytes(with_weight(7, column, value))
+    # manifest가 스스로 주장하는 값은 믿지 않는다.
+    register(db, {"models": [entry("a", score_blind=True)]}, weights_dir)
+    db.commit()
+    [model] = rows(db)
+    assert model.model.get("score_blind") == (True if blind else None)
+
+
+def test_only_score_columns_change_the_observation():
+    assert _score_columns() == [16, 17]
+
+
+def test_currently_published_opponents_are_not_marked(db):
+    """지금 공개된 가중치는 점수를 본다. AI가 가중치를 바꾸는 PR에서 이 기대값도 바꾼다."""
+    register(db, json.loads(REPO_MANIFEST.read_text(encoding="utf-8")), REPO_MANIFEST.parent)
+    db.commit()
+    assert len(rows(db)) > 0
+    assert not any("score_blind" in m.model for m in rows(db))
 
 
 def test_incompatible_or_invalid_entries_are_not_registered(db, weights_dir):

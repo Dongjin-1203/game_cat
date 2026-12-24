@@ -52,7 +52,16 @@ def synthetic_client_id() -> str:
 SYNTHETIC_CLIENT_ID = synthetic_client_id()
 SYNTHETIC_HMAC_KEY = secrets.token_hex(32)
 SYNTHETIC_DB_PASSWORD = secrets.token_hex(16)
-TABLES = ("rate_limits", "matches", "sessions", "user_game_ratings", "guests", "ai_models", "users")
+TABLES = (
+    "rate_limits",
+    "matches",
+    "sessions",
+    "user_game_ratings",
+    "guests",
+    "ai_models",
+    "users",
+    "training_rallies",
+)
 
 
 def alembic_config(url: str) -> Config:
@@ -194,6 +203,7 @@ def add_opponent(
     deployed_at: datetime | None = None,
     rules_version: int = RULES_VERSION,
     obs_size: int = 20,
+    score_blind: bool = False,
 ) -> AiModel:
     model = AiModel(
         deployment_id=uuid.uuid4(),
@@ -214,6 +224,8 @@ def add_opponent(
             "frame_skip": 4,
             "temperature": 0.0,
             "reaction_delay": 4,
+            # 표시가 없는 것이 기본이다(점수를 보는 상대).
+            **({"score_blind": True} if score_blind else {}),
         },
         deployed_at=deployed_at or datetime(2026, 12, 17, 1, tzinfo=UTC),
     )
