@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
-import { AlgorithmBadge, DifficultyBadge, MeBadge, NO_KEYBOARD_MESSAGE } from "@/components/common";
+import { DifficultyBadge, MeBadge, NO_KEYBOARD_MESSAGE } from "@/components/common";
 import { Modal } from "@/components/common/Modal";
 import { Button } from "@/components/ui/button";
 import { getLastOpponent, setLastOpponent } from "@/lib/last-opponent";
@@ -95,7 +95,6 @@ export function PlayScreen() {
             <>
               <span>{opponent.name}</span>
               <DifficultyBadge difficulty={opponent.difficulty} />
-              <AlgorithmBadge algorithm={opponent.algorithm} />
             </>
           )}
           <Button size="sm" variant="outline" onClick={() => setPaused(true)}>

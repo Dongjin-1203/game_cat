@@ -62,10 +62,10 @@ export function formatDelta(delta: number | null | undefined): string {
 }
 
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
-  easy: "쉬움",
-  normal: "보통",
-  hard: "어려움",
-  champion: "최강",
+  easy: "초급 AI",
+  normal: "중급 AI",
+  hard: "고급 AI",
+  champion: "최강 AI",
 };
 
 /** 30분(108,000틱) 상한 경기: 플레이 시간 30분. */

@@ -6,7 +6,6 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import {
-  AiBadge,
   DifficultyBadge,
   FilterChips,
   InlineNotice,
@@ -66,7 +65,6 @@ function toView(row: LeaderboardRow, playButton: (opponentId: string, name: stri
       rank: row.rank,
       name: (
         <span className="flex items-center gap-2">
-          <AiBadge />
           {row.ai.name}
           <DifficultyBadge difficulty={row.ai.difficulty} />
         </span>
