@@ -1,101 +1,133 @@
 "use client";
 
-// 데스크톱 1440 기준 왼쪽 메뉴(248) + 상단바(64). 메뉴: 홈, 전적, 리더보드.
+// 공통 레이아웃: 화면 폭 전체의 상단 간판(로고, 홈·전적·리더보드 탭, 로그인)과 본문. 좁은 화면은 로고와 탭 아이콘 + 작은 글자다.
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useCallback } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
-import { GuestBadge } from "@/components/common";
+import { PlayerCatArt } from "@/components/common/CatArt";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
 
+import { PawIcon, TrophyIcon, VolleyballIcon } from "./SignIcons";
+
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const NAV = [
-  { href: "/", label: "홈" },
-  { href: "/records", label: "전적" },
-  { href: "/leaderboard", label: "리더보드" },
+  { href: "/", label: "홈", Icon: PawIcon },
+  { href: "/records", label: "전적", Icon: VolleyballIcon },
+  { href: "/leaderboard", label: "리더보드", Icon: TrophyIcon },
 ] as const;
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
-function TopbarAccount() {
+/** 간판 오른쪽 끝: 게스트는 "로그인", 회원은 내 고양이 얼굴과 닉네임(누르면 로그아웃 메뉴). */
+function SignAccount() {
   const { client, isMember, openLogin, updateQuery } = useApp();
   const loadMe = useCallback(() => client.getMe(), [client]);
-  const loadStats = useCallback(() => client.getMyStats(), [client]);
   const me = useApiQuery(loadMe, isMember);
-  const stats = useApiQuery(loadStats, isMember);
 
   if (!isMember) {
     return (
-      <div className="flex items-center gap-2">
-        <GuestBadge />
-        <Button size="sm" onClick={() => openLogin()}>
-          구글로 로그인
-        </Button>
-      </div>
+      <Button variant="outline" onClick={() => openLogin()} className="h-11 px-6 max-md:px-3">
+        로그인
+      </Button>
     );
   }
-  const nickname = me.state.status === "success" ? me.state.data.nickname : null;
-  const nicknameLabel = me.state.status !== "success" ? "" : (nickname ?? "닉네임 정하기 전");
-  const elo = stats.state.status === "success" ? stats.state.data.elo : null;
+  const nickname = me.state.status !== "success" ? "" : (me.state.data.nickname ?? "닉네임 정하기 전");
   return (
-    <div className="flex items-center gap-2">
-      <span className="size-7 rounded-full border-2 bg-secondary" aria-hidden="true" />
-      <span className="text-label-1 font-bold">{nicknameLabel}</span>
-      {elo !== null && <span className="text-caption-1 text-muted-foreground max-md:hidden">Elo {elo}</span>}
-      <Button size="sm" variant="ghost" onClick={() => updateQuery({ as: null, state: null, dialog: null })}>
-        로그아웃
-      </Button>
-    </div>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        className={cn(
+          "flex h-13 max-w-60 min-w-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-primary-foreground",
+          "max-md:w-17 max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:px-0",
+          focusRing,
+        )}
+      >
+        {/* 서 있는 고양이 그림에서 얼굴만 보이게 자른다 */}
+        <span className="relative size-9 shrink-0 overflow-hidden rounded-full border-2 bg-card max-md:size-7" aria-hidden="true">
+          <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 [&_img]:max-w-none">
+            <PlayerCatArt size={52} alt="" />
+          </span>
+        </span>
+        <span className="max-w-full min-w-0 truncate text-label-1 font-bold max-md:text-caption-1">
+          <span className="sr-only">내 계정 </span>
+          {nickname}
+        </span>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={8} className="z-40 min-w-36 rounded-lg border-2 bg-popover p-1 shadow-sm">
+          <DropdownMenu.Item
+            onSelect={() => updateQuery({ as: null, state: null, dialog: null })}
+            className="flex h-11 cursor-pointer items-center rounded-md px-3 text-label-1 outline-none data-highlighted:bg-muted data-highlighted:outline-2 data-highlighted:outline-ring"
+          >
+            로그아웃
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function Signboard() {
+  const pathname = usePathname();
+  const { href } = useApp();
+  return (
+    <header className="border-b-3 bg-primary text-primary-foreground">
+      <div className="mx-auto flex h-signboard max-w-content items-center justify-between px-10 max-lg:px-6 max-md:h-signboard-narrow max-md:px-3">
+        <Link
+          href={href("/")}
+          aria-label="고양이 오락실 한판하냥, 홈으로"
+          className={cn("flex shrink-0 items-center gap-2.5 rounded-lg font-display whitespace-nowrap no-underline", focusRing)}
+        >
+          <Image src="/art/logo.svg" alt="" width={56} height={56} className="max-md:size-11" />
+          <span className="flex items-center gap-2 max-lg:hidden">
+            <span className="text-[24px] leading-8">고양이 오락실</span>
+            <span className="text-[14px] leading-5">한판하냥</span>
+          </span>
+        </Link>
+        <nav aria-label="주 메뉴">
+          <ul className="m-0 flex list-none gap-3 p-0 max-md:gap-1">
+            {NAV.map(({ href: path, label, Icon }) => (
+              <li key={path}>
+                <Link
+                  href={href(path)}
+                  aria-current={isActive(pathname, path) ? "page" : undefined}
+                  className={cn(
+                    "flex h-13 items-center justify-center gap-2 rounded-lg border-2 border-transparent px-5 font-display text-[18px] leading-[26px] whitespace-nowrap no-underline",
+                    "max-md:w-15 max-md:flex-col max-md:gap-0.5 max-md:px-0 max-md:font-sans max-md:text-caption-1 max-md:leading-4 max-md:font-medium",
+                    "aria-[current=page]:border-border aria-[current=page]:bg-card aria-[current=page]:text-foreground max-md:aria-[current=page]:font-bold",
+                    focusRing,
+                  )}
+                >
+                  <Icon />
+                  {label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <SignAccount />
+      </div>
+    </header>
   );
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const { href } = useApp();
-  const current = NAV.find((item) => isActive(pathname, item.href));
-
+  // 홈은 경기 무대가 화면 폭을 다 쓰므로 본문 여백을 스스로 둔다.
+  const fullBleed = usePathname() === "/";
   return (
-    // 모바일(375): 왼쪽 메뉴를 위로 접는다(LB-M은 내용만 보인다)
-    <div className="grid flex-1 grid-cols-[var(--spacing-sidebar)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_1fr]">
-      <nav
-        className="flex flex-col gap-6 border-r-2 bg-card px-4 py-5 max-md:flex-row max-md:items-center max-md:gap-3 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b-2 max-md:py-3"
-        aria-label="주 메뉴"
-      >
-        <Link href={href("/")} className={cn("inline-flex items-center gap-2 font-display text-headline-1 font-normal no-underline", focusRing)}>
-          <span className="size-6 rounded-sm bg-foreground" aria-hidden="true" />
-          Volley Cat
-        </Link>
-        <ul className="m-0 flex list-none flex-col gap-1 p-0 max-md:flex-row">
-          {NAV.map((item) => (
-            <li key={item.href}>
-              <Link
-                href={href(item.href)}
-                className={cn(
-                  "block rounded-md px-3 py-2 text-label-1 text-muted-foreground no-underline",
-                  "aria-[current=page]:bg-muted aria-[current=page]:font-bold aria-[current=page]:text-foreground",
-                  focusRing,
-                )}
-                aria-current={current?.href === item.href ? "page" : undefined}
-              >
-                {item.label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <div className="flex min-w-0 flex-col">
-        <header className="flex h-topbar items-center justify-between border-b-2 bg-card px-6 max-md:px-4">
-          <span className="text-label-1 text-muted-foreground max-md:hidden">{current?.label ?? ""}</span>
-          <TopbarAccount />
-        </header>
-        <main className="w-full max-w-content flex-1 px-6 py-8 max-md:px-4 max-md:py-5">{children}</main>
-      </div>
+    <div className="flex flex-1 flex-col">
+      <Signboard />
+      <main className={cn("w-full flex-1", !fullBleed && "mx-auto max-w-content px-10 py-8 max-lg:px-6 max-md:px-4 max-md:py-5")}>
+        {children}
+      </main>
     </div>
   );
 }

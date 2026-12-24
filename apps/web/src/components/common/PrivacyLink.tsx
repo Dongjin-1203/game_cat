@@ -33,8 +33,8 @@ export function PrivacyLink({ className, newTab = false }: { className?: string;
 /** 모든 화면 하단 공통 영역. 루트 레이아웃에 한 번만 둔다. */
 export function SiteFooter() {
   return (
-    <footer className="flex justify-center border-t-2 bg-card px-4 py-3">
-      <PrivacyLink />
+    <footer className="flex justify-center border-t-2 px-4 py-4 max-md:py-3.5">
+      <PrivacyLink className="text-label-1" />
     </footer>
   );
 }

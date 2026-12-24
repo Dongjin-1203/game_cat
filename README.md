@@ -55,6 +55,7 @@ Docker 없이 돌릴 때(uv와 Node.js 26 필요):
 ```bash
 cd apps/api && uv sync && uv run ruff check . && uv run ruff format --check . && uv run pytest
 cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+cd apps/web && npx playwright install chromium && npm run test:e2e   # 화면 E2E(빌드해서 띄운다, 가데이터라 API는 필요 없다). CI에서는 아직 돌지 않는다
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
 cd apps/web && npm run api:types   # openapi.yaml을 바꾸면 웹 API 타입을 다시 만들어 같이 커밋한다
 cd apps/web && npm run api:mock    # openapi.yaml 예시를 바꾸면 화면 가데이터(examples.gen.ts)도 다시 만들어 같이 커밋한다

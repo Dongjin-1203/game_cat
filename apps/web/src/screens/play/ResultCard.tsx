@@ -89,7 +89,7 @@ export function ResultCard({ opponent, onReplay }: { opponent: Opponent | null; 
           <Button data-autofocus onClick={onReplay}>
             다시 하기
           </Button>
-          <Button variant="outline" onClick={() => router.push(`${href("/")}#opponents-title`)}>
+          <Button variant="outline" onClick={() => router.push(`${href("/")}#change-opponent`)}>
             다른 상대
           </Button>
           <Button variant="outline" onClick={() => router.push(href("/"))}>

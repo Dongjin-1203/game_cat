@@ -13,7 +13,8 @@ const bagel = Bagel_Fat_One({ weight: "400", subsets: ["latin"], variable: "--fo
 const noto = Noto_Sans_KR({ subsets: ["latin"], variable: "--font-noto-sans-kr", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "game_cat",
+  title: "고양이 오락실 한판하냥",
+  applicationName: "game_cat",
   description: "직접 학습시킨 AI와 대결하는 웹 게임",
 };
 
