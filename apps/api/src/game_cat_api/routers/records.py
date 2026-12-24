@@ -23,6 +23,7 @@ from game_cat_api.docs import SESSION, errors, required_body
 from game_cat_api.docs import security as sec
 from game_cat_api.errors import not_found, validation_error
 from game_cat_api.models import AiModel, Match, UserGameRating
+from game_cat_api.retention import replay_expired
 from game_cat_api.routers.me import require_confirm
 from game_cat_api.schemas import (
     GAME_ID_PATTERN,
@@ -34,7 +35,7 @@ from game_cat_api.schemas import (
     Replay,
     ReplayView,
 )
-from game_cat_api.security import require_origin, require_user
+from game_cat_api.security import require_origin, require_user, utcnow
 from game_cat_api.services import (
     FINISHED,
     elo_delta,
@@ -177,6 +178,7 @@ def list_my_matches(
             select(AiModel).where(AiModel.deployment_id.in_({r.deployment_id for r in page}))
         )
     }
+    now = utcnow()
     items = [
         MyMatchItem(
             match_id=m.match_id,
@@ -186,8 +188,8 @@ def list_my_matches(
             result=m.result,  # type: ignore[arg-type]
             record=match_record(m),
             elo_delta=elo_delta(m),
-            migrated_from_guest=m.guest_id is not None,
-            replay_available=m.replay_key is not None,
+            migrated_from_guest=m.migrated_from_guest,
+            replay_available=m.replay_key is not None and not replay_expired(m.started_at, now),
         )
         for m in page
     ]
@@ -243,13 +245,14 @@ def get_my_match_replay(
     _, user = require_user(request, db)
     game = get_game(db, game_id)
     match = db.get(Match, match_id)
-    # 남의 경기, 없는 경기, 경로의 게임과 다른 경기, 지워진 리플레이는 모두 404.
+    # 남의 경기, 없는 경기, 경로의 게임과 다른 경기, 지워졌거나 60일이 지난 리플레이는 모두 404.
     if (
         match is None
         or match.user_id != user.user_id
         or match.game_id != game.game_id
         or match.status not in FINISHED
         or match.replay_key is None
+        or replay_expired(match.started_at, utcnow())
     ):
         raise not_found()
     document = storage.load(match.replay_key)

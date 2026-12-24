@@ -21,6 +21,7 @@ from volley_core.verify import ReplaySummary, simulate
 
 from game_cat_api import storage, training_copy
 from game_cat_api.config import get_settings
+from game_cat_api.jobs import run_daily
 from game_cat_api.models import (
     Guest,
     Match,
@@ -456,6 +457,54 @@ def test_hidden_transaction_number_and_order_do_not_point_to_the_match(db, oppon
     stored = [bytes(r.inputs) for r in rows]
     assert Counter(stored) == Counter(original)
     assert stored != original
+
+
+# --- 정리 작업과 함께 -------------------------------------------------------------------------
+
+
+def test_daily_job_copies_at_sixty_days_and_not_before(db, opponent, monkeypatch):
+    """정확히 60일 된 경기만 원본이 지워지고 사본이 된다. 1마이크로초 모자란 경기는 그대로다."""
+    allow_any_bundle(monkeypatch)
+    first, second = add_guests(db, 2)
+    due = add_match(db, opponent, play(1), owner={"guest_id": first.guest_id})
+    later = OCTOBER + timedelta(microseconds=1)
+    young = add_match(db, opponent, play(2), owner={"guest_id": second.guest_id}, started_at=later)
+    due_path, young_path = storage._path(due.replay_key), storage._path(young.replay_key)
+    young_id = young.match_id
+    run_daily(db, now=OCTOBER + timedelta(days=60))
+    assert not due_path.exists() and young_path.exists()
+    copies = Counter(bytes(i) for i in db.scalars(select(TrainingRally.inputs)))
+    expected = training_copy.split_rallies(play(1).seed, play(1).inputs)
+    assert copies == Counter(r["inputs"] for r in expected)
+    db.expire_all()
+    assert db.get(Match, young_id).seed == play(2).seed
+
+
+def test_daily_job_discards_a_small_bundle_with_the_original(db, opponent):
+    """기준을 못 채우면 60일에 원본과 조각이 함께 없어지고, 다음 실행에도 나타나지 않는다."""
+    [guest] = add_guests(db, 1)
+    match = add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id})
+    path = storage._path(match.replay_key)
+    for day in (60, 61):
+        run_daily(db, now=OCTOBER + timedelta(days=day))
+        assert not path.exists()
+        assert training_copy._TAKEN not in db.info
+        assert count(db, TrainingRally) == 0
+
+
+def test_daily_job_fails_when_settle_fails(db, opponent, monkeypatch):
+    allow_any_bundle(monkeypatch)
+    [guest] = add_guests(db, 1)
+    add_match(db, opponent, play(1), owner={"guest_id": guest.guest_id})
+
+    def fail(*args):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(training_copy, "_publishable", fail)
+    with pytest.raises(RuntimeError):
+        run_daily(db, now=OCTOBER + timedelta(days=60))
+    db.rollback()
+    assert count(db, TrainingRally) == 0
 
 
 # --- 재연결 시험 -----------------------------------------------------------------------------
