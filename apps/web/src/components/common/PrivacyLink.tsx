@@ -1,6 +1,6 @@
 "use client";
 
-// 개인정보 처리방침(P-01) 공통 링크. 모든 화면 하단(SiteFooter)과, 하단을 가리는 게임 창(G-02, R-01) 안에 둔다.
+// 개인정보 처리방침(P-01) 공통 링크. 모든 화면 하단(SiteFooter)과, 하단을 가리는 창(G-02, R-01, L-02) 안에 둔다.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -9,16 +9,16 @@ import { cn } from "@/lib/utils";
 
 const PRIVACY_HREF = "/privacy";
 
-/** 경기 화면에서는 진행 중이거나 저장 전인 경기를 잃지 않게 새 탭으로 연다. */
-export function PrivacyLink({ className }: { className?: string }) {
+/** 경기 화면에서는 진행 중이거나 저장 전인 경기를 잃지 않게 새 탭으로 연다. 다른 곳에서도 새 탭이 필요하면 newTab을 준다. */
+export function PrivacyLink({ className, newTab = false }: { className?: string; newTab?: boolean }) {
   const { href } = useApp();
   const pathname = usePathname();
-  const newTab = pathname.startsWith("/play");
+  const opensNewTab = newTab || pathname.startsWith("/play");
   return (
     <Link
       href={href(PRIVACY_HREF)}
       prefetch={false}
-      {...(newTab ? { target: "_blank", title: "새 탭에서 열림" } : {})}
+      {...(opensNewTab ? { target: "_blank", title: "새 탭에서 열림" } : {})}
       aria-current={pathname === PRIVACY_HREF ? "page" : undefined}
       className={cn(
         "text-label-2 font-bold text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",

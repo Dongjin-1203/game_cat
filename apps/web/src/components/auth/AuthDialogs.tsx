@@ -1,11 +1,12 @@
 "use client";
 
 // L-01 구글 로그인 창과 L-02 닉네임 창. 어느 화면에서든 열린다(주소 쿼리 dialog=login|nickname).
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { Modal } from "@/components/common/Modal";
+import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { LoginPrivacyNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { TextField } from "@/components/common/TextField";
 import { Button } from "@/components/ui/button";
@@ -97,10 +98,13 @@ function LoginDialog() {
   );
 }
 
-function NicknameDialog() {
+export function NicknameDialog() {
   const { client, scenario, updateQuery } = useApp();
+  const pathname = usePathname();
   // 닉네임 전 회원은 창을 닫거나 새로 고쳐도 다음 접속 때 L-02를 다시 연다.
-  const open = scenario.dialog === "nickname" || (scenario.auth === "new_member" && scenario.dialog !== "login");
+  // 처리방침(P-01)에서는 저절로 열지 않는다. 닫을 수 없는 창이라 본문을 읽을 수 없게 된다.
+  const autoOpen = scenario.auth === "new_member" && scenario.dialog !== "login" && pathname !== PRIVACY_PATH;
+  const open = scenario.dialog === "nickname" || autoOpen;
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -140,6 +144,8 @@ function NicknameDialog() {
         <Button data-autofocus type="submit" size="lg" loading={busy} className="w-full">
           시작하기
         </Button>
+        {/* 입력하던 닉네임을 잃지 않게 새 탭으로 연다 */}
+        <PrivacyLink newTab className="self-center" />
       </form>
     </Modal>
   );
