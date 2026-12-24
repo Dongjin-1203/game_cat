@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { RULES_VERSION } from "../../../../packages/game-core-ts/src/index.ts";
 import { apiExamples } from "../../src/lib/api/examples.gen";
 import { error, fakeApi, ok } from "./fake-api";
 import { shot } from "./shot";
@@ -81,8 +82,10 @@ test.describe("불러오기", () => {
   });
 
   test("없는 리플레이와 규칙 버전이 다른 리플레이는 볼 수 없다고 알린다", async ({ page }) => {
+    const view = apiExamples.getMyMatchReplay["200"].replay;
+    const otherRules = { ...view, replay: { ...view.replay, rules_version: RULES_VERSION + 1 } };
     await fakeApi(page, "member", {
-      "GET /replay": ({ count }) => (count === 1 ? error(404, "NOT_FOUND") : ok(apiExamples.getMyMatchReplay["200"].replay)),
+      "GET /replay": ({ count }) => (count === 1 ? error(404, "NOT_FOUND") : ok(otherRules)),
     });
     for (let i = 0; i < 2; i += 1) {
       await page.goto("/records/c7a4e210-0000-4000-8000-000000001001/replay");

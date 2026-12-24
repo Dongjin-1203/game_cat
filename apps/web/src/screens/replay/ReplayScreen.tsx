@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { FPS, ticksToMs } from "@/game/match";
 import { isPlayable, ReplayTimeline } from "@/game/replay-timeline";
 import { isApiError, type ReplayView } from "@/lib/api/types";
-import { formatDateTime, formatDuration, isTimeLimitForfeit } from "@/lib/format";
+import { formatDateTime, formatDuration, isTimeLimitForfeit, OUTCOME_LABEL, outcomeBadge, TIME_LIMIT_NOTE } from "@/lib/format";
 
 import { Court, type CourtHandle, scoreboardClass, screenClass } from "../play/Court";
 
@@ -24,6 +24,23 @@ const SPEED_OPTIONS = SPEEDS.map((s) => ({ value: String(s), label: `${s}x` }));
 // 재생 위치 막대: 지나간 부분은 --primary로 채운다(backgroundSize로 진행률을 준다)
 const rangeClass =
   "h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-muted bg-[linear-gradient(var(--primary),var(--primary))] bg-no-repeat accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-border [&::-moz-range-thumb]:bg-card [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-border [&::-webkit-slider-thumb]:bg-card";
+
+/** 점수판: 지금 점수와 최종 점수. 둘 다 내 점수가 앞이고, 결과는 전적(S-01)과 같은 말로 보인다. */
+export function ReplayScoreboard({ replay, score }: { replay: ReplayView; score: [left: number, right: number] }) {
+  const { status, result, user_side, record } = replay;
+  const [mine, theirs] = user_side === "left" ? score : [score[1], score[0]];
+  return (
+    <div className={scoreboardClass}>
+      <strong aria-label={`지금 점수 ${mine} 대 ${theirs}`}>
+        {mine} : {theirs}
+      </strong>
+      <span>
+        최종 {record.user_score} : {record.ai_score} {OUTCOME_LABEL[outcomeBadge(result, status)]}
+        {isTimeLimitForfeit(status, record.survived_ms) && ` · ${TIME_LIMIT_NOTE}`}
+      </span>
+    </div>
+  );
+}
 
 function Player({ replay }: { replay: ReplayView }) {
   const { href } = useApp();
@@ -87,10 +104,6 @@ function Player({ replay }: { replay: ReplayView }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePlay, total]);
 
-  const { user_score, ai_score } = replay.record;
-  const outcome = replay.result === "win" ? "승" : "패";
-  // 응답에 status가 없어서 30분 상한은 전체 프레임(108,000)으로 판정한다.
-  const forfeitNote = replay.result === "loss" && isTimeLimitForfeit("forfeit", ticksToMs(total)) ? " · 30분 종료" : "";
   const progress = total === 0 ? 0 : (frame / total) * 100;
 
   return (
@@ -105,15 +118,7 @@ function Player({ replay }: { replay: ReplayView }) {
             {formatDateTime(replay.started_at)} · 나 vs {replay.opponent.name}
           </span>
         </div>
-        <div className={scoreboardClass}>
-          <strong aria-label={`지금 점수 ${score[0]} 대 ${score[1]}`}>
-            {score[0]} : {score[1]}
-          </strong>
-          <span>
-            최종 {user_score} : {ai_score} {outcome}
-            {forfeitNote}
-          </span>
-        </div>
+        <ReplayScoreboard replay={replay} score={score} />
         <span className="justify-self-end text-muted-foreground">조작 불가 · 보기 전용</span>
       </header>
 
