@@ -41,8 +41,6 @@ def _art_by_key(source: str) -> dict[str, str]:
 
 def test_manifest_and_api_use_the_decided_character_keys(client, db):
     manifest = _manifest()
-    if not any("character_key" in m for m in manifest["models"]):
-        pytest.skip("manifest에 character_key가 아직 없다. #63이 머지되면 저절로 켜진다")
     assert {m["id"]: m.get("character_key") for m in manifest["models"]} == CHARACTER_KEYS
 
     report = register(db, manifest, MODELS_DIR)
