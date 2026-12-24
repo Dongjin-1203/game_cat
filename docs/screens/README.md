@@ -18,6 +18,7 @@
 | 계정·기록 | S-01 | 전적(+ S-02 게스트·빈 상태) | [S-01](S-01.md) | [7-67](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-67), [7-217](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-217) |
 | 계정·기록 | V-01 | 리플레이 재생 | [V-01](V-01.md) | [7-247](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-247) |
 | 순위 | LB-01 | 리더보드(+ LB-02 게스트, LB-M 모바일) | [LB-01](LB-01.md) | [9-3](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-3), [9-201](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-201), [9-332](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-332) |
+| 공통 | P-01 | 개인정보 처리방침 | [P-01](P-01.md) | 없음 |
 
 MVP 제외: 설정, AI 모델 상세, 유저 검색, 행동 복제 데이터 루프 화면, 운영 화면, 진영 선택, 남의 전적·리플레이 보기.
 

@@ -1,0 +1,99 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { findPreviousScreen } from "./previous-screen";
+import { PrivacyDocument } from "./PrivacyScreen";
+
+const html = renderToStaticMarkup(createElement(PrivacyDocument, { onBack: () => {} }));
+const text = (value: string) => value.replace(/<[^>]+>/g, "");
+
+const TITLES = [
+  "개인정보를 처리하는 목적",
+  "처리하는 개인정보 항목",
+  "처리와 보유 기간",
+  "파기 절차와 방법",
+  "제3자 제공, 처리 위탁, 국외 이전",
+  "이용자의 권리와 행사 방법",
+  "안전성 확보 조치",
+  "쿠키 설치·운영과 거부",
+  "만 14세 미만 아동의 개인정보",
+  "개인정보 보호책임자와 문의처",
+  "처리방침 변경과 시행일",
+];
+
+describe("P-01 개인정보 처리방침", () => {
+  it("h1 하나와 정해진 순서의 h2 11개를 보여 준다", () => {
+    expect([...html.matchAll(/<h1[^>]*>(.*?)<\/h1>/g)].map((m) => text(m[1]))).toEqual(["개인정보 처리방침"]);
+    const headings = [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]));
+    expect(headings).toEqual(TITLES.map((title, i) => `${i + 1}. ${title}`));
+    expect(html).not.toMatch(/<h[3-6]/);
+  });
+
+  it("목차 링크가 순서대로 같은 이름의 항목 제목을 가리킨다", () => {
+    const nav = html.match(/<nav[^>]*>.*?<\/nav>/)?.[0] ?? "";
+    const links = [...nav.matchAll(/<a href="#([^"]+)"[^>]*>(.*?)<\/a>/g)];
+    expect(links.map((m) => m[2])).toEqual(TITLES);
+    links.forEach(([, id], i) => {
+      const heading = html.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>(.*?)</h2>`));
+      expect(text(heading?.[1] ?? "")).toBe(`${i + 1}. ${TITLES[i]}`);
+    });
+  });
+
+  it("id가 겹치지 않고 맨 위로 링크가 이어진다", () => {
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+    const top = html.match(/<a href="#([^"]+)"[^>]*>맨 위로 이동<\/a>/)?.[1];
+    expect(ids).toContain(top);
+  });
+
+  it("빈칸은 모두 【빈칸: 항목명】으로 보인다", () => {
+    const blanks = [...text(html).matchAll(/【([^】]*)】/g)].map((m) => m[1]);
+    expect(blanks.every((name) => /^빈칸: .+/.test(name))).toBe(true);
+    expect(new Set(blanks.map((name) => name.replace("빈칸: ", "")))).toEqual(
+      new Set([
+        "시행일",
+        "운영자 이름",
+        "요청 제한 기록 보유 기간",
+        "접속 기록 보유 기간",
+        "맡는 곳",
+        "맡기는 일",
+        "국외 이전 내용",
+        "문의 메일",
+        "운영 환경의 안전조치",
+        "보호책임자 이름",
+        "전화번호",
+      ]),
+    );
+  });
+
+  it("표마다 같은 내용의 카드가 있다", () => {
+    const tables = [...html.matchAll(/<table[^>]*>.*?<\/table>/g)].map((m) => m[0]);
+    const cards = [...html.matchAll(/<ul aria-label="([^"]+)"[^>]*>(.*?)<\/ul>/g)];
+    expect(tables).toHaveLength(4);
+    expect(cards).toHaveLength(4);
+    tables.forEach((table, i) => {
+      expect(text(table.match(/<caption[^>]*>.*?<\/caption>/)?.[0] ?? "")).toBe(cards[i][1]);
+      const cells = [...table.matchAll(/<(?:td|th)[^>]*(?:scope="row"|data-slot="table-cell")[^>]*>(.*?)<\/(?:td|th)>/g)];
+      expect([...cards[i][2].matchAll(/<dd[^>]*>(.*?)<\/dd>/g)].map((m) => text(m[1]))).toEqual(cells.map((m) => text(m[1])));
+    });
+  });
+
+  it("이전 처리방침 보기는 비활성이다", () => {
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>이전 처리방침 보기<\/button>/);
+  });
+});
+
+describe("뒤로 가기", () => {
+  const entry = (path: string, i: number) => ({ key: String(i), url: `http://localhost${path}` });
+
+  it("목차 이동 기록을 건너뛰고 이전 화면을 찾는다", () => {
+    const entries = ["/", "/records?as=member", "/privacy", "/privacy#items", "/privacy#cookies"].map(entry);
+    expect(findPreviousScreen(entries, 4)?.key).toBe("1");
+  });
+
+  it("이전 화면이 없으면 null이다", () => {
+    expect(findPreviousScreen(["/privacy", "/privacy#items"].map(entry), 1)).toBeNull();
+    expect(findPreviousScreen([], -1)).toBeNull();
+  });
+});

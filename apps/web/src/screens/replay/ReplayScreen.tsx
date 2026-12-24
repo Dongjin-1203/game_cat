@@ -155,7 +155,7 @@ export function ReplayScreen({ matchId }: { matchId: string }) {
   if (replay.state.status === "success") return <Player replay={replay.state.data} />;
 
   return (
-    <div className="grid min-h-screen place-items-center p-6">
+    <div className="grid flex-1 place-items-center p-6">
       {replay.state.status === "loading" && (
         <LoadingBlock>
           <Skeleton width={480} height={270} />

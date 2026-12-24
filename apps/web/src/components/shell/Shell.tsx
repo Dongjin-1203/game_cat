@@ -62,7 +62,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     // 모바일(375): 왼쪽 메뉴를 위로 접는다(LB-M은 내용만 보인다)
-    <div className="grid min-h-screen grid-cols-[var(--spacing-sidebar)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_1fr]">
+    <div className="grid flex-1 grid-cols-[var(--spacing-sidebar)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_1fr]">
       <nav
         className="flex flex-col gap-6 border-r-2 bg-card px-4 py-5 max-md:flex-row max-md:items-center max-md:gap-3 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b-2 max-md:py-3"
         aria-label="주 메뉴"

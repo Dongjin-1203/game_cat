@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/app/AppProvider";
 import { DifficultyBadge, MeBadge, NO_KEYBOARD_MESSAGE } from "@/components/common";
 import { Modal } from "@/components/common/Modal";
+import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { Button } from "@/components/ui/button";
 import { getLastOpponent, setLastOpponent } from "@/lib/last-opponent";
 import { useApiQuery } from "@/lib/use-api-query";
@@ -70,7 +71,7 @@ export function PlayScreen() {
 
   if (!hasKeyboard) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center text-heading-2">
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center text-heading-2">
         <p>{NO_KEYBOARD_MESSAGE}</p>
         <Button onClick={() => router.push(href("/"))}>홈으로</Button>
       </div>
@@ -130,6 +131,7 @@ export function PlayScreen() {
             경기 포기하고 홈으로
           </Button>
           <p className="m-0 text-caption-1 text-muted-foreground">포기하면 패배로 기록됩니다(회원)</p>
+          <PrivacyLink className="self-center" />
         </div>
       </Modal>
 
