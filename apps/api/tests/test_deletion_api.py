@@ -253,7 +253,7 @@ def test_other_members_and_guests_are_untouched(client, db, make_client, path):
 
 @PATHS
 def test_claimed_guest_records_are_deleted(client, db, path):
-    """옮긴 게스트 기록과, 옮길 때 끝나지 않아 게스트 쪽에 남은 경기도 함께 지운다."""
+    """옮긴 게스트 기록도 함께 지운다. 게스트 정보와 끝나지 않은 경기는 옮길 때 이미 지워진다."""
     add_opponent(db)
     play(client, db)
     unfinished_match = start(client)
@@ -262,20 +262,17 @@ def test_claimed_guest_records_are_deleted(client, db, path):
     login(client, "member-1")
     assert client.post(f"{BASE}/me/guest-claims").json()["migrated_count"] == 1
     db.expire_all()
-    left = db.get(Match, uuid.UUID(unfinished_match["match_id"]))
-    assert left.user_id is None and left.guest_id is not None
+    assert db.get(Match, uuid.UUID(unfinished_match["match_id"])) is None
+    assert db.scalar(select(func.count()).select_from(Match)) == 1
+    # 게스트 행과 게스트 ID가 든 호출 제한 행까지 어디에도 남지 않는다.
+    assert db.scalar(select(func.count()).select_from(Guest)) == 0
+    assert [row for rows in snapshot(db).values() for row in rows if guest_id in row] == []
 
     assert remove(client, path).status_code == 204
 
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(Match)) == 0
     assert files() == set()
-    # 계정 삭제는 회원에 연결된 게스트 행도 지운다. 기록 삭제는 계정과 함께 남긴다.
-    assert db.scalar(select(func.count()).select_from(Guest)) == (0 if path == ME else 1)
-    if path == ME:
-        # 게스트 ID가 든 호출 제한 행까지 어디에도 남지 않는다.
-        left_rows = [row for rows in snapshot(db).values() for row in rows if guest_id in row]
-        assert left_rows == []
 
 
 def test_unclaimed_guest_of_same_browser_stays(client, db):
