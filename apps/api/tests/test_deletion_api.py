@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import secrets
+import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -11,7 +15,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from game_cat_api import deletion, storage
-from game_cat_api.config import get_settings
+from game_cat_api.config import Settings, get_settings
 from game_cat_api.models import (
     AiModel,
     Game,
@@ -23,6 +27,7 @@ from game_cat_api.models import (
 )
 from game_cat_api.security import utcnow
 from tests.support import (
+    API_DIR,
     BASE,
     TABLES,
     add_opponent,
@@ -252,6 +257,8 @@ def test_claimed_guest_records_are_deleted(client, db, path):
     add_opponent(db)
     play(client, db)
     unfinished_match = start(client)
+    guest_id = str(db.scalars(select(Guest.guest_id)).one())
+    assert any(guest_id in row for row in snapshot(db)["rate_limits"])
     login(client, "member-1")
     assert client.post(f"{BASE}/me/guest-claims").json()["migrated_count"] == 1
     db.expire_all()
@@ -265,6 +272,10 @@ def test_claimed_guest_records_are_deleted(client, db, path):
     assert files() == set()
     # 계정 삭제는 회원에 연결된 게스트 행도 지운다. 기록 삭제는 계정과 함께 남긴다.
     assert db.scalar(select(func.count()).select_from(Guest)) == (0 if path == ME else 1)
+    if path == ME:
+        # 게스트 ID가 든 호출 제한 행까지 어디에도 남지 않는다.
+        left_rows = [row for rows in snapshot(db).values() for row in rows if guest_id in row]
+        assert left_rows == []
 
 
 def test_unclaimed_guest_of_same_browser_stays(client, db):
@@ -454,6 +465,80 @@ def test_storage_failure_keeps_rows_and_can_be_retried(client, db, path, monkeyp
     monkeypatch.setattr(storage, "delete", real_delete)
     assert remove(client, path).status_code == 204
     assert files() == set()
+
+
+@PATHS
+@pytest.mark.parametrize("broken", ["missing", "not-a-folder", "no-access"])
+def test_unusable_replay_folder_keeps_rows(client, db, path, broken, tmp_path, monkeypatch):
+    """저장 폴더 설정이나 연결이 잘못되면 "이미 없는 파일"로 보지 않고 멈춘다(GC-PR65-F01)."""
+    add_opponent(db)
+    login(client)
+    play(client, db, 2)
+    start(client)
+    settings, good, saved = get_settings(), get_settings().replay_dir, files()
+    before = snapshot(db)
+    wrong = tmp_path / "wrong"
+    if broken == "not-a-folder":
+        wrong.write_bytes(b"synthetic")
+    elif broken == "no-access":
+
+        def denied(self):
+            raise PermissionError("synthetic")
+
+        monkeypatch.setattr(Path, "is_dir", denied)
+    monkeypatch.setattr(settings, "replay_dir", str(wrong))
+
+    response = remove(client, path)
+
+    assert response.status_code == 500 and response.json()["code"] == "INTERNAL_ERROR"
+    after = snapshot(db)
+    for table in ("matches", "user_game_ratings", "users", "sessions"):
+        assert after[table] == before[table], table
+    # 설정을 고치면 같은 요청으로 끝까지 지워진다.
+    monkeypatch.undo()
+    settings.replay_dir = good
+    assert files() == saved and len(saved) == 2
+    assert remove(client, path).status_code == 204
+    assert files() == set()
+
+
+@PATHS
+def test_server_without_any_saved_replay_can_delete(client, db, path):
+    """리플레이를 저장한 적이 없으면 폴더도 없다. 끝나지 않은 경기만 있는 회원은 지울 수 있다."""
+    add_opponent(db)
+    login(client)
+    start(client)
+    assert not replay_root().exists()
+    assert remove(client, path).status_code == 204
+    assert db.scalar(select(func.count()).select_from(Match)) == 0
+
+
+@pytest.mark.parametrize("bad", ["0", "-1"])
+def test_delete_limit_below_one_refuses_to_start(bad):
+    """실제 실행 명령(uvicorn)이 실패 코드로 끝나고 비밀값을 찍지 않는다(GC-PR65-F04)."""
+    secret = f"synthetic-{secrets.token_hex(8)}"
+    names = ("DATABASE_URL", "GOOGLE_CLIENT_ID", "EMAIL_HMAC_KEY")
+    result = subprocess.run(
+        [sys.executable, "-m", "uvicorn", "game_cat_api.main:app", "--port", "0"],
+        cwd=API_DIR,
+        env={**os.environ, **dict.fromkeys(names, secret), "RATE_DELETE_USER": bad},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "rate_delete_user" in output.lower()
+    assert "Application startup complete" not in output
+    leaked = secret in output
+    assert not leaked
+
+
+def test_delete_limit_of_one_is_allowed(monkeypatch):
+    monkeypatch.setenv("RATE_DELETE_USER", "1")
+    assert Settings().rate_delete_user == 1
 
 
 @PATHS

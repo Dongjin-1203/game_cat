@@ -73,6 +73,9 @@ def _delete_records(db: Session, user_id: uuid.UUID, game_id: str | None) -> Del
 
     replays = 0
     for row in rows:
+        if row.replay_key is None and not storage.root_exists():
+            # 리플레이를 한 번도 저장하지 않은 서버에는 폴더가 없다. 저장한 적이 있는 경기면 아래에서 실패한다.
+            continue
         # 파일을 쓴 뒤 커밋에 실패한 경기는 replay_key가 비어 있다. 키는 경기에서 정해지므로 다시 구해 지운다.
         key = row.replay_key or storage.replay_key(row.game_id, row.started_at, row.match_id)
         replays += storage.delete(key)
@@ -107,9 +110,12 @@ def delete_account(db: Session, user_id: uuid.UUID) -> Deleted:
         if not _lock_user(db, user_id):
             return Deleted()
         deleted = _delete_records(db, user_id, None)
-        db.execute(delete(Guest).where(Guest.linked_user_id == user_id))
-        # 호출 제한 행의 이름에도 회원 ID가 있다(예: match:user:<ID>).
-        db.execute(delete(RateLimit).where(RateLimit.bucket.endswith(f":user:{user_id}")))
+        guest_ids = db.scalars(
+            delete(Guest).where(Guest.linked_user_id == user_id).returning(Guest.guest_id)
+        ).all()
+        # 호출 제한 행의 이름에도 회원·게스트 ID가 있다(예: match:user:<ID>, result:guest:<ID>).
+        subjects = [f":user:{user_id}", *(f":guest:{guest_id}" for guest_id in guest_ids)]
+        db.execute(delete(RateLimit).where(or_(*(RateLimit.bucket.endswith(s) for s in subjects))))
         # 세션은 회원 행을 지울 때 외래 키로 함께 지워진다.
         db.execute(delete(User).where(User.user_id == user_id))
         return deleted
