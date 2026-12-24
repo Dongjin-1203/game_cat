@@ -17,6 +17,7 @@
 | 계정·기록 | L-01 | 구글 로그인(+ L-02 닉네임) | [L-01](L-01.md) | [7-3](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-3), [7-36](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-36) |
 | 계정·기록 | S-01 | 전적(+ S-02 게스트·빈 상태) | [S-01](S-01.md) | [7-67](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-67), [7-217](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-217) |
 | 계정·기록 | V-01 | 리플레이 재생 | [V-01](V-01.md) | [7-247](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=7-247) |
+| 계정·기록 | A-01 | 계정 관리(기록 삭제, 계정 삭제) | [A-01](A-01.md) | 없음 |
 | 순위 | LB-01 | 리더보드(+ LB-02 게스트, LB-M 모바일) | [LB-01](LB-01.md) | [9-3](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-3), [9-201](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-201), [9-332](https://www.figma.com/design/NPGp1Zn8FFAYBkIv4ZqKMr?node-id=9-332) |
 | 공통 | P-01 | 개인정보 처리방침 | [P-01](P-01.md) | 없음 |
 
@@ -34,7 +35,7 @@ MVP 제외: 설정, AI 모델 상세, 유저 검색, 행동 복제 데이터 루
 - G-01·V-01을 뺀 모든 화면 위에 화면 폭 전체로 둔다. 바탕 `--primary`, 아래 선 3px. 왼쪽 메뉴와 상단바는 없앴다(#52).
 - 왼쪽: 로고(고양이 얼굴과 배구공)와 서비스 이름 "고양이 오락실 한판하냥". 누르면 H-01.
 - 가운데: 탭 홈·전적·리더보드(아이콘 발바닥·배구공·트로피 + 글자). 지금 화면은 흰 바탕과 테두리로 표시하고 `aria-current="page"`를 단다.
-- 오른쪽: 게스트는 "로그인". 회원은 내 고양이 얼굴과 닉네임이고, 누르면 "로그아웃" 메뉴가 열린다.
+- 오른쪽: 게스트는 "로그인". 회원은 내 고양이 얼굴과 닉네임이고, 누르면 "계정 관리"(A-01)와 "로그아웃" 메뉴가 열린다.
 - 1024 미만은 서비스 이름을 숨기고 로고만 둔다. 768 미만은 탭 글자를 아이콘 아래에 작게(12px) 둔다.
 
 ## 시각 테마: B 캔디 아케이드 (오너 확정)
