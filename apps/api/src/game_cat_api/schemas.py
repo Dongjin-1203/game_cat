@@ -280,7 +280,9 @@ class ReplayView(BaseModel):
     match_id: uuid.UUID
     started_at: datetime
     opponent: OpponentRef
+    status: FinishedMatchStatus
     result: MatchOutcome
+    user_side: UserSide
     record: MatchRecord
     frames: int = Field(ge=0)
     point_frames: list[int]
