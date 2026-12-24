@@ -113,7 +113,7 @@ export const POLICY_SECTIONS: readonly PolicySection[] = [
               key: "guest",
               cells: [
                 "게스트 정보",
-                "게스트 번호, 게스트 확인값을 알아볼 수 없게 바꾼 값, 만든 시각, 옮겨 간 회원 번호와 옮긴 시각",
+                "게스트 번호, 게스트 확인값을 알아볼 수 없게 바꾼 값, 만든 시각. 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
                 SAME,
               ],
             },
