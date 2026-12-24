@@ -1,10 +1,9 @@
 "use client";
 
-// G-01 게임 / G-02 일시정지 / R-01 경기 결과.
-// 게임 코어 실행(Canvas, AI 추론, 경기 시작·결과 저장 흐름)은 #29 머지 뒤에 붙인다. 지금은 자리 표시다.
-// 가데이터로 R-01을 보려면 주소에 ended=1을 붙인다(예시 선택: variant=member_time_limit_forfeit 등). G-02는 paused=1.
+// G-01 게임 / G-02 일시정지 / R-01 경기 결과. 경기 진행은 use-match.ts가 맡는다.
+// 가데이터 모드에서는 주소에 ended=1(R-01, 예시 선택은 variant=member_time_limit_forfeit 등)이나 paused=1(G-02)을 붙인다.
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppProvider";
 import { DifficultyBadge, MeBadge, NO_KEYBOARD_MESSAGE } from "@/components/common";
@@ -12,61 +11,38 @@ import { Modal } from "@/components/common/Modal";
 import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { Button } from "@/components/ui/button";
 import { getLastOpponent, setLastOpponent } from "@/lib/last-opponent";
-import { useApiQuery } from "@/lib/use-api-query";
 
-import { CourtPlaceholder, scoreboardClass, screenClass } from "./Court";
+import { Court, type CourtHandle, scoreboardClass, screenClass } from "./Court";
 import { ResultCard } from "./ResultCard";
+import { useMatch } from "./use-match";
 
 const KEY_GUIDE = ["← → 이동", "↑ 점프", "Space 스파이크(공중)·다이브(땅)", "방향키+Space 스파이크 각도", "Esc 일시정지"];
 
-export function PlayScreen() {
-  const { client, hasKeyboard, href, isMember, updateQuery } = useApp();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const ended = searchParams.get("ended") === "1";
-  const opponentParam = searchParams.get("opponent");
-  const loadOpponents = useCallback(() => client.listOpponents(), [client]);
-  const opponents = useApiQuery(loadOpponents);
-  const list = opponents.state.status === "success" ? opponents.state.data.items : [];
-  const wanted = opponentParam ?? (typeof window === "undefined" ? null : getLastOpponent());
-  const opponent = list.find((o) => o.opponent_id === wanted) ?? list[0] ?? null;
+const noticeClass =
+  "absolute top-1/3 left-1/2 m-0 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-lg border-2 bg-card px-6 py-4 text-headline-1 shadow-sm";
 
-  // paused=1: G-02가 열린 상태로 시작(가데이터 검수·캡처용)
-  const [paused, setPaused] = useState(searchParams.get("paused") === "1");
+export function PlayScreen() {
+  const { hasKeyboard, href } = useApp();
+  const router = useRouter();
+  const opponentParam = useSearchParams().get("opponent");
+  // 경기 중에 바뀌지 않게 처음 값으로 고정한다.
+  const [remembered] = useState(() => (typeof window === "undefined" ? null : getLastOpponent()));
+  const court = useRef<CourtHandle>(null);
+  const { phase, failure, opponent, score, owner, finished, pause, resume, restart, forfeit } = useMatch(
+    opponentParam ?? remembered,
+    court,
+    hasKeyboard,
+  );
   const [confirmRestart, setConfirmRestart] = useState(false);
-  // 점수는 게임 코어가 준다(#29). 코어 전에는 0 : 0.
-  const score = { user: 0, ai: 0 };
 
   useEffect(() => {
     if (opponent) setLastOpponent(opponent.opponent_id);
   }, [opponent]);
 
-  // Esc로 일시정지, 탭 전환·창 포커스 잃음이면 자동 일시정지. 방향키·Space는 페이지 스크롤을 막는다.
-  useEffect(() => {
-    if (!hasKeyboard || ended) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !paused) setPaused(true);
-      if (!paused && [" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
-        event.preventDefault();
-      }
-    };
-    const onHide = () => setPaused(true);
-    const onVisibility = () => document.visibilityState === "hidden" && setPaused(true);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("blur", onHide);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("blur", onHide);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [ended, hasKeyboard, paused]);
-
-  const restart = () => {
-    // 새 경기: 결과 화면을 닫고 같은 상대로 다시 시작한다(코어 연결 뒤 경기 시작 API를 부른다).
+  const startOver = () => {
     setConfirmRestart(false);
-    setPaused(false);
-    updateQuery({ ended: null });
+    forfeit();
+    restart();
   };
 
   if (!hasKeyboard) {
@@ -98,13 +74,30 @@ export function PlayScreen() {
               <DifficultyBadge difficulty={opponent.difficulty} />
             </>
           )}
-          <Button size="sm" variant="outline" onClick={() => setPaused(true)}>
+          <Button size="sm" variant="outline" onClick={pause}>
             일시정지 (Esc)
           </Button>
         </div>
       </header>
 
-      <CourtPlaceholder note="게임 화면 자리 표시 · 게임 코어 연결 전(#29)" />
+      <Court ref={court} difficulty={opponent?.difficulty ?? "easy"}>
+        {phase === "preparing" && (
+          <p role="status" className={noticeClass}>
+            불러오는 중
+          </p>
+        )}
+        {failure && (
+          <div role="alert" className={noticeClass}>
+            <p className="m-0">{failure}</p>
+            <div className="flex gap-2">
+              <Button onClick={restart}>다시 시도</Button>
+              <Button variant="outline" onClick={() => router.push(href("/"))}>
+                홈으로
+              </Button>
+            </div>
+          </div>
+        )}
+      </Court>
 
       <footer className="mx-auto mb-4 flex flex-wrap justify-center gap-4 rounded-full border-2 bg-card px-5 py-2 text-caption-1" aria-label="조작 키">
         {KEY_GUIDE.map((k) => (
@@ -113,21 +106,27 @@ export function PlayScreen() {
       </footer>
 
       <Modal
-        open={paused && !confirmRestart && !ended}
-        onClose={() => setPaused(false)}
+        open={phase === "paused" && !confirmRestart}
+        onClose={resume}
         hideClose
         align="center"
         title="일시정지"
         description={`${score.user} : ${score.ai} · ${opponent?.name ?? ""}`}
       >
         <div className="flex flex-col gap-2">
-          <Button data-autofocus onClick={() => setPaused(false)}>
+          <Button data-autofocus onClick={resume}>
             계속하기
           </Button>
-          <Button variant="outline" onClick={() => (isMember ? setConfirmRestart(true) : restart())}>
+          <Button variant="outline" onClick={() => (owner === "member" ? setConfirmRestart(true) : startOver())}>
             처음부터 다시
           </Button>
-          <Button variant="outline" onClick={() => router.push(href("/"))}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              forfeit();
+              router.push(href("/"));
+            }}
+          >
             경기 포기하고 홈으로
           </Button>
           <p className="m-0 text-caption-1 text-muted-foreground">포기하면 패배로 기록됩니다(회원)</p>
@@ -146,14 +145,14 @@ export function PlayScreen() {
             <Button variant="outline" onClick={() => setConfirmRestart(false)}>
               취소
             </Button>
-            <Button data-autofocus variant="destructive" onClick={restart}>
+            <Button data-autofocus variant="destructive" onClick={startOver}>
               포기하고 다시 시작
             </Button>
           </>
         }
       />
 
-      {ended && <ResultCard opponent={opponent} onReplay={restart} />}
+      {finished && <ResultCard opponent={opponent} finished={finished} onReplay={restart} />}
     </div>
   );
 }

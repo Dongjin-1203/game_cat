@@ -1,34 +1,23 @@
 "use client";
 
-// 앱 공통 상태: 가데이터 시나리오, API 클라이언트, 로그인 상태, L-01·L-02 창, 키보드 판정.
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useMemo,
-  useSyncExternalStore,
-} from "react";
+// 앱 공통 상태: 로그인 상태, API 클라이언트, L-01·L-02 창, 키보드 판정.
+import { useSearchParams } from "next/navigation";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { type ApiClient, createMockClient } from "@/lib/api/mock-client";
-import { isApiError } from "@/lib/api/types";
-import { parseScenario, persistentQuery, type Scenario, withQuery } from "@/lib/mock/scenario";
+import { createHttpClient } from "@/lib/api/http-client";
+import { MOCK_MODE } from "@/lib/api/mode";
+import { createBrowserStore } from "@/lib/browser-store";
+import { createMockApp, type MockApp } from "@/lib/mock";
+import { Session, type SessionState } from "@/lib/session";
 
-type QueryChanges = Record<string, string | null>;
-
-interface AppContextValue {
-  scenario: Scenario;
-  client: ApiClient;
+interface AppContextValue extends SessionState {
+  session: Session;
   isMember: boolean;
-  /** 화면 이동 주소. 로그인 상태 같은 시나리오 값을 유지한다. */
+  /** 화면 이동 주소. 가데이터 모드에서는 시나리오 쿼리를 유지한다. */
   href: (path: string) => string;
-  /** 지금 주소의 쿼리를 바꾼다(창 열기·닫기, 로그인 상태 바꾸기). */
-  updateQuery: (changes: QueryChanges) => void;
-  openLogin: (reason?: "expired") => void;
-  /** 회원 API가 401이면 부른다. 로그인 만료 안내와 함께 L-01을 연다. */
-  handleAuthError: (error: unknown) => boolean;
   hasKeyboard: boolean;
+  /** 가데이터 모드의 주소 쿼리. 실제 API로 돌 때는 null이다. */
+  mockQuery: URLSearchParams | null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -53,54 +42,32 @@ function hasKeyboardSnapshot(): boolean {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-  const scenario = useMemo(() => parseScenario(searchParams), [searchParams]);
-  const client = useMemo(() => createMockClient(scenario), [scenario]);
+  const [{ session, mock }] = useState<{ session: Session; mock: MockApp | null }>(() => {
+    if (MOCK_MODE) {
+      const mock = createMockApp(searchParams);
+      return { session: mock.session, mock };
+    }
+    return { session: new Session(createHttpClient(), createBrowserStore()), mock: null };
+  });
+  const state = useSyncExternalStore(session.subscribe, session.getState, () => session.initial);
   const detectedKeyboard = useSyncExternalStore(subscribePointer, hasKeyboardSnapshot, () => true);
-  const hasKeyboard = scenario.device === "touch" ? false : detectedKeyboard;
+  const hasKeyboard = mock?.scenario.device === "touch" ? false : detectedKeyboard;
 
-  const updateQuery = useCallback(
-    (changes: QueryChanges) => {
-      const next = new URLSearchParams(searchParams.toString());
-      for (const [key, value] of Object.entries(changes)) {
-        if (value === null) next.delete(key);
-        else next.set(key, value);
-      }
-      const query = next.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-    },
-    [pathname, router, searchParams],
-  );
-
-  const openLogin = useCallback(
-    (reason?: "expired") => updateQuery({ dialog: "login", reason: reason ?? null }),
-    [updateQuery],
-  );
-
-  const handleAuthError = useCallback(
-    (error: unknown) => {
-      if (scenario.auth !== "guest" && isApiError(error, "UNAUTHORIZED")) {
-        if (scenario.dialog !== "login") openLogin("expired");
-        return true;
-      }
-      return false;
-    },
-    [openLogin, scenario.auth, scenario.dialog],
-  );
+  // 앱을 열 때 한 번 로그인 상태를 확인하고, 보관한 경기 결과를 다시 보낸다.
+  useEffect(() => {
+    if (!mock) void session.check();
+  }, [mock, session]);
 
   const value = useMemo<AppContextValue>(
     () => ({
-      scenario,
-      client,
-      isMember: scenario.auth !== "guest",
-      href: (path) => withQuery(path, persistentQuery(scenario)),
-      updateQuery,
-      openLogin,
-      handleAuthError,
+      ...state,
+      session,
+      isMember: state.status === "member",
+      href: (path) => (mock ? mock.href(path) : path),
       hasKeyboard,
+      mockQuery: mock ? new URLSearchParams(searchParams.toString()) : null,
     }),
-    [client, handleAuthError, hasKeyboard, openLogin, scenario, updateQuery],
+    [hasKeyboard, mock, searchParams, session, state],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

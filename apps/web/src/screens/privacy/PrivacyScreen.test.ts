@@ -2,6 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { PENDING_RESULTS_KEY } from "@/lib/pending-results";
+import { LOGGED_OUT_KEY } from "@/lib/session";
+
 import { findPreviousScreen } from "./previous-screen";
 import { PrivacyDocument } from "./PrivacyScreen";
 
@@ -77,6 +80,22 @@ describe("P-01 개인정보 처리방침", () => {
       const cells = [...table.matchAll(/<(?:td|th)[^>]*(?:scope="row"|data-slot="table-cell")[^>]*>(.*?)<\/(?:td|th)>/g)];
       expect([...cards[i][2].matchAll(/<dd[^>]*>(.*?)<\/dd>/g)].map((m) => text(m[1]))).toEqual(cells.map((m) => text(m[1])));
     });
+  });
+
+  it("브라우저 저장 공간에 두는 항목을 모두 알리고, 보관한 경기 결과의 기간을 적는다", () => {
+    const keys = [...html.matchAll(/<code>(gc\.[a-z_]+)<\/code>/g)].map((m) => m[1]);
+    expect(keys).toEqual(["gc.last_opponent", PENDING_RESULTS_KEY, LOGGED_OUT_KEY]);
+    expect(text(html)).toContain("보관 기간은 24시간");
+    expect(text(html)).toContain("보낼 계정을 확인하려고 회원 ID도 함께 저장합니다");
+  });
+
+  it("게스트 정보는 계정으로 옮기면 바로 지운다고 적고, 남지 않는 옮긴 기록은 적지 않는다", () => {
+    expect(text(html)).toContain("로그인해서 기록을 계정으로 옮기면 바로 지웁니다");
+    expect(text(html)).not.toContain("옮겨 간 회원 번호");
+    const retention = html.match(/<table[^>]*>(?:(?!<\/table>).)*보유 기간.*?<\/table>/)?.[0] ?? "";
+    expect(text(retention)).toContain(
+      "마지막 경기 뒤 60일. 게스트 정보는 로그인해서 기록을 계정으로 옮기면 바로 지웁니다",
+    );
   });
 
   it("이전 처리방침 보기는 비활성이다", () => {

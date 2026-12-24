@@ -4,6 +4,9 @@ import { parseScenario } from "../mock/scenario";
 import { createMockClient, example } from "./mock-client";
 import { ApiError, isApiError } from "./types";
 
+// 가데이터 클라이언트는 본문을 보지 않는다.
+const BODY = {} as Parameters<ReturnType<typeof createMockClient>["submitMatchResult"]>[1];
+
 const client = (query: string) => createMockClient(parseScenario(new URLSearchParams(query)), { delayMs: 0 });
 
 describe("가데이터 클라이언트", () => {
@@ -27,7 +30,7 @@ describe("가데이터 클라이언트", () => {
   });
 
   it("로그인 만료(expired)는 회원 API를 401로 만든다", async () => {
-    const error = await client("as=member&state=expired").submitMatchResult().catch((e: unknown) => e);
+    const error = await client("as=member&state=expired").submitMatchResult("mock", BODY).catch((e: unknown) => e);
     expect(isApiError(error, "UNAUTHORIZED")).toBe(true);
   });
 
@@ -44,10 +47,10 @@ describe("가데이터 클라이언트", () => {
   });
 
   it("결과 예시를 variant로 고른다(30분 상한)", async () => {
-    await expect(client("as=member&variant=member_time_limit_forfeit").submitMatchResult()).resolves.toEqual(
+    await expect(client("as=member&variant=member_time_limit_forfeit").submitMatchResult("mock", BODY)).resolves.toEqual(
       example("submitMatchResult", "200", "member_time_limit_forfeit"),
     );
-    await expect(client("").submitMatchResult()).resolves.toEqual(
+    await expect(client("").submitMatchResult("mock", BODY)).resolves.toEqual(
       example("submitMatchResult", "200", "guest_completed"),
     );
   });

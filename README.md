@@ -37,6 +37,8 @@ docker compose exec api python -m game_cat_api.opponents_import /srv/models/mani
 
 - 웹: http://localhost:3000
 - API 문서: http://localhost:8000/docs
+- 웹은 같은 주소의 `/api/v1`로 API를 부르고, Next 서버가 `API_ORIGIN`으로 넘긴다. 쿠키 때문에 `127.0.0.1`이 아니라 `localhost`로 연다.
+- API 없이 화면만 볼 때: `cd apps/web && NEXT_PUBLIC_API_MODE=mock npm run dev`(openapi.yaml 예시로 그리는 가데이터 모드)
 - DB: `127.0.0.1:5432`(이 PC에서만 접속)
 
 상대 등록은 위 명령처럼 api 이미지 안의 `/srv/models/manifest.json`으로 한다. 등록 명령은 manifest와 같은 폴더의 가중치(`.bin`)도 읽으므로, manifest만 다른 폴더에 두거나 표준 입력으로 넘기면 상대를 모두 건너뛴다. 끝나면 출력의 `skipped`가 0인지 본다. Windows의 Git Bash는 `/srv/...`를 Windows 경로로 바꾸므로 명령 앞에 `MSYS_NO_PATHCONV=1`을 붙인다(PowerShell은 그대로 쓴다).
@@ -52,7 +54,7 @@ API 서버는 `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `EMAIL_HMAC_KEY` 중 하나라
 - `GOOGLE_CLIENT_ID`: `.env.example`의 같은 줄을 복사한다.
 - `EMAIL_HMAC_KEY`: `python -c "import secrets; print(secrets.token_urlsafe(32))"`로 만든 값. 직접 정하면 32자 이상으로 하고 영문, 숫자, `-`, `_`만 쓴다(`$`가 있으면 compose가 변수로 풀어 값이 바뀐다).
 
-`apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`(와 `NEXT_PUBLIC_API_BASE_URL`)를 바꾼다. `.env`는 저장소에 올리지 않는다.
+`apps/api/src`와 `apps/web`의 코드를 고치면 컨테이너가 바로 다시 읽는다. 의존성을 바꾸면 `--build`로 다시 띄운다. 포트가 겹치면 `.env`의 `DB_PORT`, `API_PORT`, `WEB_PORT`를 바꾼다. `.env`는 저장소에 올리지 않는다.
 
 정리 작업: `docker compose exec api python -m game_cat_api.jobs`. 60일 지난 원본 리플레이와 옮기지 않은 게스트, 만료된 세션, 제한 시간이 끝난 호출 제한 행을 지우고 건수를 출력한다. 자동으로 매일 돌리는 연결은 8단계에서 한다.
 
@@ -72,9 +74,16 @@ Docker 없이 돌릴 때(uv와 Node.js 26 필요):
 cd apps/api && uv sync && uv run ruff check . && uv run ruff format --check . && uv run pytest
 cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
 cd apps/web && npx playwright install chromium && npm run test:e2e   # 화면 E2E(빌드해서 띄운다, 가데이터라 API는 필요 없다). CI에서는 아직 돌지 않는다
+cd apps/web && npm run test:e2e:stack   # 실제 API로 도는 화면 E2E. 아래처럼 스택을 먼저 띄운다. CI에서는 아직 돌지 않는다
 uv run --project apps/api python apps/api/scripts/check_openapi.py   # openapi.yaml 대조(루트에서)
 cd apps/web && npm run api:types   # openapi.yaml을 바꾸면 웹 API 타입을 다시 만들어 같이 커밋한다
 cd apps/web && npm run api:mock    # openapi.yaml 예시를 바꾸면 화면 가데이터(examples.gen.ts)도 다시 만들어 같이 커밋한다
+```
+
+`test:e2e:stack`은 구글 확인만 합성 계정으로 바꾼 스택(`compose.e2e.yaml`, 이 PC에서만 쓴다)에서 돈다. 마이그레이션과 상대 등록은 위 "로컬 실행"과 같다. 포트를 바꿨으면 `WEB_PORT`도 같이 넘긴다.
+
+```bash
+docker compose -f compose.yaml -f compose.e2e.yaml up -d --build --wait
 ```
 
 테스트는 합성 데이터만 쓴다. `TEST_DATABASE_URL`은 판정할 수 없으면 거부한다(fail closed). DB 이름을 주소에 적어야 하고(`PGDATABASE`·사용자 이름에 맡기지 않는다) 그 이름이 `_test`로 끝나야 하며, 개발용 `DATABASE_URL`과 DB 이름이 같으면 호스트와 관계없이 안 된다. `service`·`PGSERVICE`, `hostaddr`·`PGHOSTADDR`, 여러 호스트, 호스트 없음, 소켓 경로도 거부한다. 주소에 없는 host·port는 libpq처럼 `PGHOST`·`PGPORT`로 채워 본다. 판정을 통과하면 실제로 접속해 `current_database()`가 `_test`로 끝나는지 한 번 더 본다. 어기면 테스트를 시작하지 않고 멈춘다(`apps/api/tests/conftest.py`). 실패 출력에 DB 비밀번호가 찍히지 않도록 `--tb=long`·`-l`·`--full-trace`를 붙여도 짧은 출력으로 바꾼다(`tests/test_no_password_in_output.py`가 확인). `--noconftest`는 이 안전장치를 함께 끄므로 쓰지 않고, assert와 오류 메시지에 DB 주소를 넣지 않는다(pytest가 비교 값을 그대로 찍는다).
