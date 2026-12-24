@@ -1,5 +1,10 @@
 import { Shell } from "@/components/shell/Shell";
+import { AccountDeletedNotice } from "@/screens/account/AccountDeletedNotice";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
-  return <Shell>{children}</Shell>;
+  return (
+    <AccountDeletedNotice>
+      <Shell>{children}</Shell>
+    </AccountDeletedNotice>
+  );
 }

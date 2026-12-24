@@ -10,6 +10,7 @@ import { PrivacyLink } from "@/components/common/PrivacyLink";
 import { LoginPrivacyNotice, PRIVACY_PATH } from "@/components/common/PrivacyNotice";
 import { TextField } from "@/components/common/TextField";
 import { Button } from "@/components/ui/button";
+import { ACCOUNT_PATH } from "@/lib/account-path";
 import { useApiQuery } from "@/lib/use-api-query";
 
 import { nicknameErrorMessage, normalizeNickname, validateNickname } from "./nickname";
@@ -102,8 +103,9 @@ export function NicknameDialog() {
   const { client, scenario, updateQuery } = useApp();
   const pathname = usePathname();
   // 닉네임 전 회원은 창을 닫거나 새로 고쳐도 다음 접속 때 L-02를 다시 연다.
-  // 처리방침(P-01)에서는 저절로 열지 않는다. 닫을 수 없는 창이라 본문을 읽을 수 없게 된다.
-  const autoOpen = scenario.auth === "new_member" && scenario.dialog !== "login" && pathname !== PRIVACY_PATH;
+  // 처리방침(P-01)과 계정 화면(A-01)에서는 저절로 열지 않는다. 닫을 수 없는 창이라 본문을 읽거나 계정을 지울 수 없게 된다.
+  const autoOpen =
+    scenario.auth === "new_member" && scenario.dialog !== "login" && pathname !== PRIVACY_PATH && pathname !== ACCOUNT_PATH;
   const open = scenario.dialog === "nickname" || autoOpen;
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);

@@ -5,6 +5,7 @@ type S = components["schemas"];
 
 export type ApiErrorBody = S["Error"];
 export type User = S["User"];
+export type DeleteConfirmRequest = S["DeleteConfirmRequest"];
 export type LoginResponse = S["LoginResponse"];
 export type GuestSummary = S["GuestSummary"];
 export type GuestClaimResponse = S["GuestClaimResponse"];

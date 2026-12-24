@@ -10,12 +10,16 @@ import { type ReactNode, useCallback } from "react";
 import { useApp } from "@/components/app/AppProvider";
 import { PlayerCatArt } from "@/components/common/CatArt";
 import { Button } from "@/components/ui/button";
+import { ACCOUNT_PATH } from "@/lib/account-path";
 import { useApiQuery } from "@/lib/use-api-query";
 import { cn } from "@/lib/utils";
 
 import { PawIcon, TrophyIcon, VolleyballIcon } from "./SignIcons";
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+const menuItemClass =
+  "flex h-11 cursor-pointer items-center rounded-md px-3 text-label-1 text-foreground no-underline outline-none data-highlighted:bg-muted data-highlighted:outline-2 data-highlighted:outline-ring";
 
 const NAV = [
   { href: "/", label: "홈", Icon: PawIcon },
@@ -27,9 +31,9 @@ function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
-/** 간판 오른쪽 끝: 게스트는 "로그인", 회원은 내 고양이 얼굴과 닉네임(누르면 로그아웃 메뉴). */
+/** 간판 오른쪽 끝: 게스트는 "로그인", 회원은 내 고양이 얼굴과 닉네임(누르면 계정 관리·로그아웃 메뉴). */
 function SignAccount() {
-  const { client, isMember, openLogin, updateQuery } = useApp();
+  const { client, href, isMember, openLogin, updateQuery } = useApp();
   const loadMe = useCallback(() => client.getMe(), [client]);
   const me = useApiQuery(loadMe, isMember);
 
@@ -63,10 +67,10 @@ function SignAccount() {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={8} className="z-40 min-w-36 rounded-lg border-2 bg-popover p-1 shadow-sm">
-          <DropdownMenu.Item
-            onSelect={() => updateQuery({ as: null, state: null, dialog: null })}
-            className="flex h-11 cursor-pointer items-center rounded-md px-3 text-label-1 outline-none data-highlighted:bg-muted data-highlighted:outline-2 data-highlighted:outline-ring"
-          >
+          <DropdownMenu.Item asChild className={menuItemClass}>
+            <Link href={href(ACCOUNT_PATH)}>계정 관리</Link>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => updateQuery({ as: null, state: null, dialog: null })} className={menuItemClass}>
             로그아웃
           </DropdownMenu.Item>
         </DropdownMenu.Content>

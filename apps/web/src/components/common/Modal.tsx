@@ -10,7 +10,7 @@
  *       본문
  *     </Modal>
  */
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, type RefObject, useRef } from "react";
 
 import {
   Dialog,
@@ -34,9 +34,11 @@ export interface ModalProps {
   hideClose?: boolean;
   /** 제목·버튼 정렬. 결과 카드처럼 가운데 정렬이 필요할 때 쓴다. */
   align?: "start" | "center";
+  /** 닫힌 뒤 초점을 돌려줄 요소(보통 창을 연 단추). */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-export function Modal({ open, onClose, title, description, children, footer, hideClose = false, align = "start" }: ModalProps) {
+export function Modal({ open, onClose, title, description, children, footer, hideClose = false, align = "start", returnFocusRef }: ModalProps) {
   const center = align === "center";
   const contentRef = useRef<HTMLDivElement>(null);
   return (
@@ -52,6 +54,11 @@ export function Modal({ open, onClose, title, description, children, footer, hid
             event.preventDefault();
             target.focus();
           }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!returnFocusRef?.current) return;
+          event.preventDefault();
+          returnFocusRef.current.focus();
         }}
         onEscapeKeyDown={(event) => !onClose && event.preventDefault()}
         onInteractOutside={(event) => !onClose && event.preventDefault()}

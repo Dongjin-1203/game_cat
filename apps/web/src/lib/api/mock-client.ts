@@ -5,6 +5,7 @@ import { apiExamples } from "./examples.gen";
 import {
   ApiError,
   type ApiErrorBody,
+  type DeleteConfirmRequest,
   type GuestClaimResponse,
   type GuestSummary,
   type Leaderboard,
@@ -60,6 +61,14 @@ const unauthorized = () => apiError(401, example("getMe", "401", "unauthorized")
 const internalError = () => apiError(500, example("getMe", "500", "internal_error"));
 const notFound = () => apiError(404, example("getMyMatchReplay", "404", "not_found"));
 
+/** `variant`가 그 요청의 오류 예시 이름(rate_limited 등)이면 그 오류를 낸다. */
+function throwErrorExample(operationId: "deleteMyMatches" | "deleteMe", variant: string | null): void {
+  for (const [status, bucket] of Object.entries(apiExamples[operationId])) {
+    const body = (bucket as Record<string, ApiErrorBody>)[variant ?? ""];
+    if (body) throw apiError(Number(status), structuredClone(body));
+  }
+}
+
 export interface MockClientOptions {
   /** 응답 지연(ms). 로딩 상태가 잠깐 보이게 한다. 테스트는 0. */
   delayMs?: number;
@@ -79,6 +88,10 @@ export interface ApiClient {
   getMyMatchReplay(matchId: string): Promise<ReplayView>;
   getLeaderboard(query: { filter: LeaderboardFilter; cursor?: string | null }): Promise<Leaderboard>;
   getMyLeaderboardCard(): Promise<LeaderboardMe>;
+  /** 이 게임의 내 기록을 지운다. 계정은 남는다. */
+  deleteMyMatches(body: DeleteConfirmRequest): Promise<void>;
+  /** 모든 게임의 기록과 회원 정보, 모든 세션을 지운다. */
+  deleteMe(body: DeleteConfirmRequest): Promise<void>;
 }
 
 /**
@@ -232,5 +245,9 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
         },
         { member: true },
       ),
+
+    deleteMyMatches: () => respond(() => throwErrorExample("deleteMyMatches", scenario.variant), { member: true }),
+
+    deleteMe: () => respond(() => throwErrorExample("deleteMe", scenario.variant), { member: true }),
   };
 }
