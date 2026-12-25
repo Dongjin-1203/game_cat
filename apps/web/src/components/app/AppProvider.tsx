@@ -58,6 +58,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!mock) void session.check();
   }, [mock, session]);
 
+  // 다른 탭에서 로그인·로그아웃하거나 계정을 바꿨을 수 있어, 탭이 다시 보이면 계정을 확인한다.
+  useEffect(() => {
+    if (mock) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") session.refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [mock, session]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       ...state,

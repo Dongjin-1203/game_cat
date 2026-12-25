@@ -588,6 +588,43 @@ describe("다시 보내기", () => {
     expect(pending()).toEqual(["g1"]);
   });
 
+  it("다른 계정에 이미 옮긴 게스트(GUEST_ALREADY_LINKED)면 이전이 끝난 것으로 보고 기다리던 게스트 결과를 지운다", async () => {
+    const { session } = setup({
+      submitMatchResult: () => Promise.reject(fail(429, "RATE_LIMITED", 600_000)),
+      claimGuestMatches: () => Promise.reject(fail(409, "GUEST_ALREADY_LINKED")),
+    });
+    await session.saveResult(result("g1", "guest"));
+    keep("b1", "member");
+    await expect(session.login("synthetic")).resolves.toEqual({ migrationExpired: false, lostGuestResults: 1 });
+    expect(session.saveState("g1")).toMatchObject({ status: "failed", failure: "rejected" });
+    expect(pending()).toEqual(["b1"]);
+  });
+
+  it("기록 이전이 실패해 남은 게스트 결과는, 같은 탭에서 로그아웃하고 다시 로그인하면 이전 전에 보낸다", async () => {
+    const submitMatchResult = vi.fn<ApiClient["submitMatchResult"]>().mockRejectedValueOnce(fail(429, "RATE_LIMITED", 60_000)).mockResolvedValue(SAVED);
+    const claimGuestMatches = vi
+      .fn<ApiClient["claimGuestMatches"]>()
+      .mockRejectedValueOnce(fail(500, "INTERNAL_ERROR"))
+      .mockResolvedValue(example("claimGuestMatches", "200", "migrated"));
+    cookie = null;
+    const { session, calls } = setup({ submitMatchResult, claimGuestMatches });
+    await session.check();
+    await session.saveResult(result("g1", "guest"));
+    await expect(session.login("synthetic")).resolves.toMatchObject({ lostGuestResults: 0 });
+    // 기다린 뒤에는 회원 화면이라 게스트 결과를 보내지 않고 둔다.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(session.saveState("g1")).toMatchObject({ status: "failed", failure: "held" }));
+    expect(pending()).toEqual(["g1"]);
+
+    session.logout();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(session.login("synthetic")).resolves.toEqual({ migrationExpired: false, lostGuestResults: 0 });
+    expect(session.saveState("g1")).toMatchObject({ status: "saved" });
+    expect(pending()).toEqual([]);
+    const second = calls.lastIndexOf("loginWithGoogle");
+    expect(calls.lastIndexOf("submit:g1")).toBeLessThan(second);
+  });
+
   it("계정 확인(GET /me)의 404로는 보관한 결과를 지우지 않는다", async () => {
     const { session, calls } = setup({ getMe: () => Promise.reject(fail(404, "INTERNAL_ERROR")) });
     await expect(session.saveResult(result("g1", "guest"))).resolves.toMatchObject({ failure: "retry" });
@@ -663,6 +700,49 @@ describe("탭 두 개", () => {
     const error: unknown = await tab2.session.ownerForNewMatch().catch((e: unknown) => e);
     expect(tab2.session.handleAuthError(error)).toBe(true);
     expect(tab2.session.getState().login).toEqual({ expired: true });
+  });
+
+  it("탭이 다시 보이면 다른 탭에서 바꾼 계정으로 닉네임과 화면을 맞춘다", async () => {
+    const tab1 = setup();
+    const tab2 = setup();
+    await tab2.session.check();
+    const before = tab2.session.getState().client;
+    await tab1.session.login("B");
+    tab2.session.refresh();
+    await vi.waitFor(() => expect(tab2.session.getState()).toMatchObject({ status: "member", user: B }));
+    expect(tab2.session.getState().client).not.toBe(before);
+  });
+
+  it("탭이 다시 보이면 다른 탭의 로그아웃을 만료 안내 없이 게스트로 맞춘다", async () => {
+    const tab1 = setup();
+    const tab2 = setup();
+    await tab2.session.check();
+    tab1.session.logout();
+    // 로그아웃이 서버에 닿기 전(표시가 남은 동안)에도, 닿은 뒤에도 같다.
+    tab2.session.refresh();
+    await vi.waitFor(() => expect(tab2.session.getState()).toMatchObject({ status: "guest", user: null, login: null }));
+
+    await vi.waitFor(() => expect(store.get(LOGGED_OUT_KEY)).toBeNull());
+    cookie = A;
+    const tab3 = setup();
+    await tab3.session.check();
+    expect(tab3.session.getState().status).toBe("member");
+    cookie = null;
+    tab3.session.refresh();
+    await vi.waitFor(() => expect(tab3.session.getState()).toMatchObject({ status: "guest", user: null, login: null }));
+  });
+
+  it("탭이 다시 보일 때 확인하지 못하거나 로그인 창이 열려 있으면 그대로 둔다", async () => {
+    const getMe = vi.fn<ApiClient["getMe"]>().mockResolvedValueOnce(A).mockRejectedValue(new NetworkError());
+    const tab = setup({ getMe });
+    await tab.session.check();
+    tab.session.refresh();
+    await vi.waitFor(() => expect(getMe).toHaveBeenCalledTimes(2));
+    expect(tab.session.getState()).toMatchObject({ status: "member", user: A });
+
+    tab.session.openLogin();
+    tab.session.refresh();
+    expect(getMe).toHaveBeenCalledTimes(2);
   });
 
   it("게스트 결과는 다른 탭에서 로그인한 동안 보내지 않고, 로그아웃한 뒤 다시 열면 보낸다", async () => {

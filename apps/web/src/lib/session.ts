@@ -116,8 +116,12 @@ export class Session {
    * 지금 쿠키가 누구 것인지 서버에 묻는다. 회원이면 `user_id`, 게스트면 null.
    * 다른 탭에서 로그인·로그아웃하면 이 탭이 기억하는 계정과 다를 수 있어, 경기를 시작하고 결과를 보낼 때마다 확인한다.
    */
-  private async identify(): Promise<string | null> {
-    if (this.isLoggedOut()) return null;
+  private async identify(options: { signedOut?: boolean } = {}): Promise<string | null> {
+    if (this.isLoggedOut()) {
+      // 다른 탭에서 로그아웃하는 중이다.
+      if (options.signedOut) this.adopt(null, options);
+      return null;
+    }
     const { client } = this.state;
     let user: User | null = null;
     try {
@@ -126,15 +130,26 @@ export class Session {
       if (!isApiError(error, "UNAUTHORIZED")) throw error;
     }
     // 기다리는 사이 이 탭에서 계정이 바뀌었으면 다시 묻는다.
-    if (client !== this.state.client) return this.identify();
-    this.adopt(user);
+    if (client !== this.state.client) return this.identify(options);
+    this.adopt(user, options);
     return user?.user_id ?? null;
   }
 
-  /** 확인한 계정이 이 탭이 기억하는 것과 다르면 맞춘다. 회원 화면의 401은 만료 안내가 맡으므로 바꾸지 않는다. */
-  private adopt(user: User | null): void {
+  /**
+   * 탭이 다시 보일 때 부른다. 그사이 다른 탭에서 로그인·로그아웃하거나 계정을 바꿨으면 이 탭의 닉네임과 화면을 맞춘다.
+   * 앱을 열 때처럼 401은 만료 안내 없이 게스트로 본다. 확인하지 못하면(연결 끊김) 그대로 둔다.
+   */
+  readonly refresh = (): void => {
+    const { status, login } = this.state;
+    // 로그인 창이 열려 있으면(로그인 중, 만료 안내) 그 흐름이 계정을 정한다.
+    if (this.checking || login || (status !== "guest" && status !== "member")) return;
+    void this.identify({ signedOut: true }).catch(() => undefined);
+  };
+
+  /** 확인한 계정이 이 탭이 기억하는 것과 다르면 맞춘다. 회원 화면의 401은 만료 안내가 맡으므로 바꾸지 않는다(signedOut이면 게스트로 바꾼다). */
+  private adopt(user: User | null, { signedOut = false } = {}): void {
     const { status, user: known, client } = this.state;
-    if (user ? status === "member" && known?.user_id === user.user_id : status === "guest" || status === "member") return;
+    if (user ? status === "member" && known?.user_id === user.user_id : status === "guest" || (status === "member" && !signedOut)) return;
     const switched = status === "guest" || status === "member";
     this.update({ status: user ? "member" : "guest", user, client: switched ? { ...client } : client });
     void this.resend({ again: true });
@@ -167,7 +182,8 @@ export class Session {
 
   async login(idToken: string): Promise<LoginOutcome> {
     // 이전 뒤에는 게스트 쿠키가 없어지므로 보관한 게스트 결과를 먼저 올린다.
-    await this.resend();
+    // 앞선 이전이 실패한 뒤 회원 화면이라 멈춘 게스트 결과도 여기서 보내야 지워지지 않는다.
+    await this.resend({ again: true });
     const { user } = await this.client.loginWithGoogle(idToken);
     this.store.remove(LOGGED_OUT_KEY);
     const outcome = await this.claimGuestMatches();
