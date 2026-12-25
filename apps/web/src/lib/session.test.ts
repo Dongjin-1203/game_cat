@@ -186,6 +186,40 @@ describe("로그아웃", () => {
     await vi.waitFor(() => expect(store.get(LOGGED_OUT_KEY)).toBeNull());
   });
 
+  // #105: 로그아웃이 서버에 닿기 전에 다시 로그인하면, 회원 쿠키가 남은 채 멈춘 게스트 결과를 보낸다.
+  // 서버는 게스트 경기의 주인을 게스트 쿠키로만 가린다(apps/api routers/matches.py `_owner_check`). 회원 쿠키가 남아 있어도 거절하지 않는다.
+  it("로그아웃 요청이 끝나기 전에 다시 로그인해도 멈춘 게스트 결과를 잃지 않는다", async () => {
+    const guestCookie = true;
+    let release = () => {};
+    const memberCookieAtSubmit: (User | null)[] = [];
+    keep("g1", "guest");
+    const { session, calls } = setup({
+      logout: () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            cookie = null;
+            resolve();
+          };
+        }),
+      submitMatchResult: async () => {
+        memberCookieAtSubmit.push(cookie);
+        if (!guestCookie) throw fail(409, "MATCH_OWNER_MISMATCH");
+        return example("submitMatchResult", "200", "guest_completed");
+      },
+    });
+    await session.check();
+    await vi.waitFor(() => expect(session.saveState("g1")).toMatchObject({ status: "failed", failure: "held" }));
+
+    session.logout();
+    await expect(session.login("synthetic")).resolves.toEqual({ migrationExpired: false, lostGuestResults: 0 });
+    // 로그아웃이 아직 닿지 않아 회원 쿠키가 남은 채로 보냈다.
+    expect(memberCookieAtSubmit).toEqual([A]);
+    expect(calls.indexOf("submit:g1")).toBeLessThan(calls.indexOf("loginWithGoogle"));
+    expect(session.saveState("g1")).toMatchObject({ status: "saved" });
+    expect(pending()).toEqual([]);
+    release();
+  });
+
   it("로그아웃을 끝내지 못했으면 경기를 시작하지 않는다", async () => {
     store.set(LOGGED_OUT_KEY, "1");
     const { session } = setup({ logout: () => Promise.reject(new NetworkError()) });
