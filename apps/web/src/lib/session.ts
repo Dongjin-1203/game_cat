@@ -139,7 +139,7 @@ export class Session {
 
   /**
    * 탭이 다시 보일 때 부른다. 그사이 다른 탭에서 로그인·로그아웃하거나 계정을 바꿨으면 이 탭의 닉네임과 화면을 맞춘다.
-   * 앱을 열 때처럼 401은 만료 안내 없이 게스트로 본다. 확인하지 못하면(연결 끊김) 그대로 둔다.
+   * 앱을 열 때처럼 401은 만료 안내 없이 게스트로 본다. 다만 이 회원의 결과가 보관돼 있으면 만료 안내를 연다(#104). 확인하지 못하면(연결 끊김) 그대로 둔다.
    */
   readonly refresh = (): void => {
     const { status, login } = this.state;
@@ -159,6 +159,12 @@ export class Session {
   private adopt(user: User | null, { signedOut = false } = {}): void {
     const { status, user: known, client } = this.state;
     if (user ? status === "member" && known?.user_id === user.user_id : status === "guest" || (status === "member" && !signedOut)) return;
+    // 숨긴 동안 만료됐는데 이 회원의 결과가 보관돼 있으면, 다시 로그인해야 저장된다는 것을 만료 안내로 알린다(#104).
+    // 다른 탭에서 로그아웃하는 중(표시가 남음)이면 안내하지 않는다. 안내를 닫으면 로그아웃과 같은 길로 게스트가 된다.
+    if (!user && status === "member" && known && !this.isLoggedOut() && this.hasPendingFor(known.user_id)) {
+      if (!this.state.login) this.update({ login: { expired: true } });
+      return;
+    }
     const switched = status === "guest" || status === "member";
     this.update({ status: user ? "member" : "guest", user, client: switched ? { ...client } : client });
     void this.resend({ again: true });
@@ -285,6 +291,10 @@ export class Session {
     const current = await this.identify();
     if (current === userId) return;
     throw current === null ? sessionExpired() : new OtherOwnerError();
+  }
+
+  private hasPendingFor(userId: string): boolean {
+    return this.pending.list().some((entry) => entry.owner === "member" && entry.user_id === userId);
   }
 
   private isLoggedOut(): boolean {

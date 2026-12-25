@@ -766,6 +766,44 @@ describe("탭 두 개", () => {
     await vi.waitFor(() => expect(tab3.session.getState()).toMatchObject({ status: "guest", user: null, login: null }));
   });
 
+  it("숨긴 동안 만료됐고 이 회원의 결과가 보관돼 있으면, 다시 보일 때 만료 안내를 연다(#104)", async () => {
+    const submitMatchResult = vi.fn<ApiClient["submitMatchResult"]>().mockRejectedValue(new NetworkError());
+    const tab = setup({ submitMatchResult });
+    await tab.session.check();
+    await tab.session.saveResult(result("m1", "member"));
+    expect(pending()).toEqual(["m1"]);
+
+    cookie = null;
+    tab.session.refresh();
+    await vi.waitFor(() => expect(tab.session.getState().login).toEqual({ expired: true }));
+    expect(tab.session.getState()).toMatchObject({ status: "member", user: A });
+    expect(pending()).toEqual(["m1"]);
+
+    // 안내를 닫으면 게스트가 되고, 결과는 다음 로그인 때까지 둔다.
+    tab.session.closeLogin();
+    expect(tab.session.getState()).toMatchObject({ status: "guest", user: null, login: null });
+    expect(pending()).toEqual(["m1"]);
+  });
+
+  it("보관한 결과가 다른 회원 것이거나 다른 탭에서 로그아웃하는 중이면 만료 안내 없이 게스트로 맞춘다", async () => {
+    new PendingResults(store).put({ ...result("b1", "member", B), game_id: "volleyball", saved_at: new Date().toISOString() });
+    const tab = setup();
+    await tab.session.check();
+    cookie = null;
+    tab.session.refresh();
+    await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "guest", login: null }));
+
+    cookie = A;
+    keep("m1", "member");
+    const tab2 = setup({ submitMatchResult: () => Promise.reject(new NetworkError()) });
+    await tab2.session.check();
+    await vi.waitFor(() => expect(tab2.session.saveState("m1")).toMatchObject({ status: "failed", failure: "retry" }));
+    setup({ logout: () => new Promise<void>(() => {}) }).session.logout();
+    tab2.session.refresh();
+    await vi.waitFor(() => expect(tab2.session.getState()).toMatchObject({ status: "guest", login: null }));
+    expect(pending()).toEqual(["b1", "m1"]);
+  });
+
   it("탭을 빠르게 오가도 확인이 끝나기 전에는 GET /me를 한 번만 보낸다", async () => {
     let answer: (user: User) => void = () => undefined;
     const getMe = vi
