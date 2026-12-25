@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { PENDING_RESULTS_KEY } from "@/lib/pending-results";
+import { PENDING_RESULTS_KEY, type PendingResult } from "@/lib/pending-results";
 import { LOGGED_OUT_KEY } from "@/lib/session";
 
 import { findPreviousScreen } from "./previous-screen";
@@ -86,6 +86,23 @@ describe("P-01 개인정보 처리방침", () => {
     expect(keys).toEqual(["gc.last_opponent", PENDING_RESULTS_KEY, LOGGED_OUT_KEY]);
     expect(text(html)).toContain("보관 기간은 24시간");
     expect(text(html)).toContain("보낼 계정을 확인하려고 회원 ID도 함께 저장합니다");
+  });
+
+  it("보관한 경기 결과에 들어 있는 값을 빠짐없이 적는다", () => {
+    // 보관 값에 칸을 더하면 여기서 타입 오류가 나, 처리방침 문구도 함께 고치게 한다.
+    const described: Record<Exclude<keyof PendingResult, "body"> | keyof PendingResult["body"], string> = {
+      game_id: "게임 종류",
+      match_id: "경기 번호",
+      owner: "회원·게스트 구분",
+      user_id: "회원 ID",
+      replay: "조작 입력",
+      rules_version: "경기 조건",
+      end_reason: "끝난 이유",
+      saved_at: "보관한 시각",
+      retry_at: "다시 보낼 시각",
+    };
+    const paragraph = text(html.match(/<p[^>]*>(?:(?!<\/p>).)*gc\.pending_results.*?<\/p>/)?.[0] ?? "");
+    for (const phrase of Object.values(described)) expect(paragraph).toContain(phrase);
   });
 
   it("게스트 정보는 계정으로 옮기면 바로 지운다고 적고, 남지 않는 옮긴 기록은 적지 않는다", () => {
