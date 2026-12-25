@@ -248,7 +248,7 @@
 | LB01-2 | 필터 전체·유저·AI(순위 번호는 전체 순위 유지) | `GET /games/{game_id}/leaderboard?filter=user\|ai` | 선택 | 같음 |
 | LB01-3 | "더 보기" | `GET /games/{game_id}/leaderboard?filter=..&limit=20&cursor={next_cursor}` | 선택 | S01-4와 같음 |
 | LB01-4 | 내 행 노란 바탕·"나" 배지 | LB01-1 행의 `is_me` | 선택 | 게스트면 모두 `false` |
-| LB01-5 | 내 순위 카드: "5위", "Elo 1196 · 바로 위 베테랑 고양이까지 Elo 62", 5경기 미만이면 "5경기를 하면 순위에 올라요 (지금 N경기)" | `GET /games/{game_id}/leaderboard/me` | 회원 | 불러오는 중, 불러오기 실패, 로그인 만료. 순위 없음(`rank: null`)이면 `above`·`elo_gap`이 `null`이라 Elo 차이 문구를 숨긴다. 1위도 같다. 닉네임 없음은 [6절](#6-요청별-상세) 참고 |
+| LB01-5 | 내 순위 카드: "4위", "Elo 1196 · 바로 위 베테랑 고양이까지 Elo 59", 5경기 미만이면 "5경기를 하면 순위에 올라요 (지금 N경기)" | `GET /games/{game_id}/leaderboard/me` | 회원 | 불러오는 중, 불러오기 실패, 로그인 만료. 순위 없음(`rank: null`)이면 `above`·`elo_gap`이 `null`이라 Elo 차이 문구를 숨긴다. 1위도 같다. 닉네임 없음은 [6절](#6-요청별-상세) 참고 |
 | LB01-6 | 내 순위 카드 "{바로 위 AI}와 대전" → G-01. 바로 위가 유저면 숨김 | LB01-5의 `above.kind`, `above.opponent_id` | - | 키보드 없는 기기면 비활성 |
 | LB01-7 | AI 행 "대전" → G-01(그 상대) | 없음(행의 `opponent_id`를 넘김) | - | 키보드 없는 기기면 비활성 |
 | LB01-8 | 유저 닉네임 누름: 아무것도 열지 않음(오너 확정) | 없음 | - | - |
@@ -484,14 +484,14 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
       "name": "베테랑 고양이",
       "difficulty": "hard",
       "algorithm": "dqn",
-      "tagline": "빈틈을 노려 스파이크를 꽂는 고양이",
+      "tagline": "빈틈을 놓치지 않고 스파이크를 꽂는다",
       "character_key": "veteran",
-      "elo": 1258,
+      "elo": 1255,
       "deployed_at": "2026-12-17T10:00:00+09:00",
       "model": {
-        "url": "/models/volley-hard.bin",
+        "url": "/models/volley-hard-1f670123.bin",
         "layers": [[20, 256], [256, 256], [256, 9]],
-        "rules_version": 2,
+        "rules_version": 3,
         "obs_size": 20,
         "num_actions": 9,
         "frame_skip": 4,
@@ -548,11 +548,11 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 ```json
 {
   "end_reason": "completed",
-  "rules_version": 2,
+  "rules_version": 3,
   "replay": {
     "game_id": "volleyball",
     "version": 1,
-    "rules_version": 2,
+    "rules_version": 3,
     "seed": 424242,
     "inputs": "AAECAwQFBgcICQ=="
   }
@@ -677,7 +677,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "rank": 1,
       "kind": "ai",
-      "elo": 1746,
+      "elo": 2119,
       "ai": {
         "opponent_id": "volley-champion",
         "name": "챔피언 고양이",
@@ -706,7 +706,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "rank": 3,
       "kind": "ai",
-      "elo": 1258,
+      "elo": 1255,
       "ai": {
         "opponent_id": "volley-hard",
         "name": "베테랑 고양이",
@@ -739,12 +739,12 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
 ```json
 {
   "game_id": "volleyball",
-  "rank": 5,
+  "rank": 4,
   "elo": 1196,
   "rated_match_count": 12,
   "required_matches": 5,
   "has_won_vs_ai": true,
-  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "베테랑 고양이", "elo": 1258, "elo_gap": 62 }
+  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "베테랑 고양이", "elo": 1255, "elo_gap": 59 }
 }
 ```
 
