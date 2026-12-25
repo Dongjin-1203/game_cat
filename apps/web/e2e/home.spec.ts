@@ -189,6 +189,8 @@ function gapToBall(pill: Box, ball: Box) {
 // 2자(가장 짧음)와 12자(가장 긺). 글자 폭이 가장 넓은 한글로 잰다
 for (const nickname of ["냥냥", "가나다라마바사아자차카타"]) {
   test(`너비 320~375에서 이름표가 잘리거나 공과 겹치지 않는다(닉네임 ${nickname.length}자)`, async ({ page, context }) => {
+    // 상대 4명 × 너비 56개를 재서 한 번에 8~18초 걸린다. 동시에 많이 돌리면 기본 제한(20초)을 넘으므로 이 검사만 3배로 늘린다.
+    test.slow();
     await withNickname(context, nickname);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openHome(page, "?as=member");
