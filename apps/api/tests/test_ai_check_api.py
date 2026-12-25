@@ -8,9 +8,11 @@ import pytest
 from sqlalchemy import text
 
 from game_cat_api.ai_check import CheckBusy, CheckUnavailable, ProcessAiChecker
+from game_cat_api.config import get_settings
 from game_cat_api.models import AiModel, Match, UserGameRating
 from game_cat_api.opponents_import import register
 from game_cat_api.replay_check import CoreSimulator, ReplayMismatch
+from game_cat_api.security import utcnow
 from tests.ai_matches import MODELS_DIR, OPPONENT, SEED, flip_ai_input, manifest, model_frames
 from tests.support import (
     BASE,
@@ -238,3 +240,99 @@ def test_owner_logged_out_meanwhile_is_not_saved(client, db, ai_checker, tmp_pat
     _during_once(ai_checker, log_out)
     assert submit(client, db, started).status_code == 401
     assert_nothing_saved(db, started, tmp_path)
+
+
+# --- 경기별 AI 대조 횟수(SEC-33-13) ---------------------------------------------------------
+
+RATE_LIMITED_BODY = {"code": "RATE_LIMITED", "message": "too many requests"}
+
+
+@pytest.fixture
+def ai_check_limit():
+    """경기별 AI 대조 한도를 2로 줄인다(합성 값)."""
+    settings = get_settings()
+    saved = settings.rate_ai_check_match
+    settings.rate_ai_check_match = 2
+    yield 2
+    settings.rate_ai_check_match = saved
+
+
+def test_repeated_mismatches_stop_before_computing(
+    client, db, ai_checker, tmp_path, ai_check_limit
+):
+    """한도 안에서는 매번 대조하고, 넘으면 계산하지 않고 429와 남은 기한을 준다."""
+    add_opponent(db)
+    login(client)
+    started = start(client)
+    ai_checker.during = _raising(ReplayMismatch("AI input at tick 7"))
+    # 마지막 틱만 바꾼 리플레이처럼 본문을 매번 다르게 보낸다.
+    for frames in range(10_812, 10_812 + ai_check_limit):
+        response = submit(client, db, started, frames=frames)
+        assert response.status_code == 422 and response.json() == MISMATCH_BODY
+    assert len(ai_checker.calls) == ai_check_limit
+    assert row(db, started).ai_check_count == ai_check_limit
+
+    ai_checker.during = lambda: None
+    response = submit(client, db, started, frames=10_900)
+    assert response.status_code == 429 and response.json() == RATE_LIMITED_BODY
+    match = row(db, started)
+    remaining = (match.submit_deadline - utcnow()).total_seconds()
+    assert 0 < int(response.headers["retry-after"]) <= remaining + 1
+    assert len(ai_checker.calls) == ai_check_limit
+    assert match.ai_check_count == ai_check_limit
+    assert_nothing_saved(db, started, tmp_path)
+
+
+def test_a_new_match_starts_with_a_fresh_count(client, db, ai_checker, ai_check_limit):
+    """횟수는 경기마다 따로다. 막힌 경기가 있어도 새 경기는 저장된다."""
+    add_opponent(db)
+    login(client)
+    blocked = start(client)
+    ai_checker.during = _raising(ReplayMismatch("synthetic"))
+    for frames in range(10_812, 10_812 + ai_check_limit):
+        assert submit(client, db, blocked, frames=frames).status_code == 422
+    ai_checker.during = lambda: None
+    assert submit(client, db, blocked, frames=10_900).status_code == 429
+
+    fresh = start(client)
+    response = submit(client, db, fresh)
+    assert response.status_code == 200, response.text
+    assert row(db, fresh).ai_check_count == 1
+
+
+@pytest.mark.parametrize(
+    ("exc", "status"),
+    [(CheckBusy(20), 429), (CheckUnavailable("weights file cannot be read"), 500)],
+)
+def test_checks_the_server_could_not_run_are_not_counted(
+    client, db, ai_checker, ai_check_limit, exc, status
+):
+    """차례가 오지 않거나 서버가 대조하지 못하면 횟수를 되돌려 다시 보낼 수 있다."""
+    add_opponent(db)
+    login(client)
+    started = start(client)
+    ai_checker.during = _raising(exc)
+    for _ in range(ai_check_limit + 1):
+        assert submit(client, db, started).status_code == status
+    assert row(db, started).ai_check_count == 0
+
+    ai_checker.during = lambda: None
+    assert submit(client, db, started).status_code == 200
+    assert row(db, started).ai_check_count == 1
+
+
+def test_resending_a_saved_result_needs_no_check(client, db, ai_checker, ai_check_limit):
+    """저장된 경기의 같은 본문 재전송은 한도와 관계없이 처음 결과를 준다(계산하지 않는다)."""
+    add_opponent(db)
+    login(client)
+    started = start(client)
+    ai_checker.during = _raising(ReplayMismatch("synthetic"))
+    assert submit(client, db, started, frames=10_813).status_code == 422
+    ai_checker.during = lambda: None
+    first = submit(client, db, started)
+    assert first.status_code == 200
+    assert row(db, started).ai_check_count == ai_check_limit
+    for _ in range(3):
+        again = submit(client, db, started)
+        assert again.status_code == 200 and again.json() == first.json()
+    assert len(ai_checker.calls) == ai_check_limit
