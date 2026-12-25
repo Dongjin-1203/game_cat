@@ -121,6 +121,20 @@ def test_member_completed_win_updates_elo_and_best(client, db, simulator, ai_che
     assert check.seed == started["seed"] and check.model["reaction_delay"] == 4
 
 
+def test_issue_101_win_against_weaker_ai_can_lower_elo(client, db, simulator):
+    """#101: 아기 고양이(936)에게 15:13으로 이기면 결과는 승리, Elo는 1000 → 988 (−12)."""
+    add_opponent(db, "volley-easy", name="아기 고양이", difficulty="easy", elo=936)
+    login(client)
+    started = start(client, "volley-easy")
+    simulator.result = finished(15, 13, 10_812)
+
+    body = submit(client, db, started).json()
+
+    assert body["status"] == "completed" and body["result"] == "win"
+    assert body["record"]["user_score"] == 15 and body["record"]["ai_score"] == 13
+    assert body["elo"] == {"before": 1000, "after": 988, "delta": -12}
+
+
 def test_same_body_is_idempotent_and_other_body_conflicts(client, db, simulator):
     add_opponent(db)
     login(client)

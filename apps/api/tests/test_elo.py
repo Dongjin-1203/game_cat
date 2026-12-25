@@ -45,3 +45,31 @@ def test_history_uses_k8_for_first_five_rated_matches_and_skips_unrated():
 def test_display_rounds_half_up():
     assert display(1195.5) == 1196
     assert display(1195.49) == 1195
+
+
+def test_issue_101_feel_test_sequence_matches_screens():
+    """#101: #59 체감 시험 화면 4판(시작 1000, 배포 Elo 936·1093·1255·2119)을 그대로 재현한다.
+
+    첫 판 15:13 승리에서 −12가 나오는 것은 부호 오류가 아니라 랠리 단위 Elo의 성질이다
+    (ai-plan.md 2-4 예시 A): 약한 상대(936)에게 기대 득점률은 0.59인데 실제 15/28=0.54만 땄다.
+    """
+    matches = [
+        RatedMatch(ai_elo=936, user_score=15, ai_score=13, forfeit=False),  # 아기 고양이, 승
+        RatedMatch(ai_elo=1093, user_score=6, ai_score=15, forfeit=False),  # 훈련생 고양이
+        RatedMatch(ai_elo=1255, user_score=2, ai_score=15, forfeit=False),  # 베테랑 고양이
+        RatedMatch(ai_elo=2119, user_score=2, ai_score=15, forfeit=False),  # 챔피언 고양이
+    ]
+    steps, _, _ = replay_history(matches)
+
+    shown = [(display(s.before), display(s.after)) for s in steps]
+    assert shown == [(1000, 988), (988, 976), (976, 970), (970, 985)]
+
+
+@pytest.mark.parametrize(("user_score", "ai_score"), [(15, 13), (6, 15), (15, 0)])
+def test_elo_sign_direction(user_score, ai_score):
+    """같은 점수면 강한 상대일수록 더 오르고, 같은 Elo 상대에게 이기면 오른다."""
+    won, lost = rally_counts(user_score, ai_score, forfeit=False)
+    deltas = [updated_elo(1000, ai, won, lost, 8) - 1000 for ai in (800, 936, 1000, 1093, 2119)]
+    assert deltas == sorted(deltas)
+    if user_score > ai_score:
+        assert updated_elo(1000, 1000, won, lost, 8) > 1000
