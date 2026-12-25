@@ -11,7 +11,9 @@ volley-match (--start-jitter 0 plays the usual serve, as volley-calibrate does):
 
 The adjacent tiers also play each other. Besides wins and the score margin it
 counts what the opponent does per point (spikes, jumps, dives, frames spent
-moving) so the taglines can be compared with the behaviour.
+moving) so the taglines can be compared with the behaviour. These counts
+depend on the stand-in (in #59 the tier order of dives and spikes flips between
+them), so read them per stand-in, never from one alone.
 Nothing is trained or written: models and settings are read only.
 
     uv run --project ml python ml/scripts/feel_test.py --games 40 --out feel.json
