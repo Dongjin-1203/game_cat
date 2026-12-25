@@ -481,15 +481,15 @@ paths:
                           obs_size: 20
                           num_actions: 9
                           frame_skip: 4
-                          temperature: 0.3
-                          reaction_delay: 8
+                          temperature: 0.0
+                          reaction_delay: 7
                       - opponent_id: volley-hard
                         name: 베테랑 고양이
                         difficulty: hard
                         algorithm: dqn
                         tagline: 빈틈을 놓치지 않고 스파이크를 꽂는다
                         character_key: veteran
-                        elo: 1258
+                        elo: 1255
                         deployed_at: '2026-12-17T01:00:00Z'
                         model:
                           url: /models/volley-hard-1f670123.bin

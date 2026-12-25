@@ -489,7 +489,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
       "elo": 1258,
       "deployed_at": "2026-12-17T10:00:00+09:00",
       "model": {
-        "url": "/models/volley-hard.bin",
+        "url": "/models/volley-hard-1f670123.bin",
         "layers": [[20, 256], [256, 256], [256, 9]],
         "rules_version": 2,
         "obs_size": 20,
