@@ -9,6 +9,12 @@ Stage 1 (vs rule bots):
     uv run volley-train --opponent mix --steps 1000000 --init-from runs:/<id>/sb3/best.zip
 Stage 2 (opponent pool: rule bots + frozen past versions of itself):
     uv run volley-train --opponent pool --steps 2000000 --init-from runs:/<id>/sb3/best.zip
+With play data (issue #47): --rallies <file> first fills the replay buffer with
+the rallies of a rally copy file (rallies.py). That file is the only play data
+training reads: it comes from the anonymous copy `training_rallies`, never from
+the original replays.
+    uv run volley-rallies export --database-url URL --out rallies.jsonl
+    uv run volley-train --opponent mix --steps 400000 --rallies rallies.jsonl
 
 Each run logs params, training curves, periodic evaluation against the rule-bot
 anchors (point share, per-point Elo), the best SB3 checkpoint and its ONNX export.
@@ -52,6 +58,7 @@ from .env import FRAME_SKIP, VolleyEnv
 from .evaluate import evaluate_policy
 from .opponents import OpponentPool, make_bots
 from .policies import ALGOS, check_relu, check_temperature, load_model, make_policy, score_net, temperature_label
+from .rallies import Transitions, load_rallies, prefill, transitions
 from .tracking import REGISTERED_MODEL, experiment_name, setup_mlflow
 
 # Logger values copied to MLflow when the learner records them.
@@ -380,6 +387,7 @@ def parse_temperatures(text: str) -> tuple[float, ...]:
 RESERVED_TAGS = {
     "algo", "algo_variant", "opponent", "rules_version", "seed", "steps", "n_envs",
     "touch_reward", "anneal_frac", "eval_points", "init_from", "snapshot_temperature",
+    "train_data",
 }  # fmt: skip
 
 
@@ -411,6 +419,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--experiment", help="MLflow experiment (default: volley-dqn)")
     parser.add_argument("--register", action="store_true", help=f"register the best ONNX as {REGISTERED_MODEL}")
     parser.add_argument("--tag", action="append", metavar="KEY=VALUE", help="extra MLflow run tag (repeatable)")
+    parser.add_argument(
+        "--rallies",
+        help="rally copy file (volley-rallies export/synth) whose transitions fill the replay buffer first",
+    )
     # Shared hyperparameters
     parser.add_argument("--lr", type=float, default=2.5e-4)
     parser.add_argument("--gamma", type=float, default=0.99)
@@ -471,6 +483,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         extra_tags = parse_tags(args.tag)
     except ValueError as e:
         parser.error(str(e))
+    play_data = None
+    if args.rallies:
+        try:
+            play_data = load_play_data(args.rallies)
+        except (OSError, ValueError) as e:
+            parser.error(f"--rallies: {e}")
 
     import mlflow
     import torch
@@ -486,6 +504,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     ]
     venv: VecEnv = SubprocVecEnv(env_fns) if args.n_envs > 1 else DummyVecEnv(env_fns)
     model = build_model(args, venv)
+    added = 0 if play_data is None else prefill(model.replay_buffer, play_data.transitions)
+    if added > model.buffer_size:
+        print(f"WARNING: {added} rally transitions do not fit --buffer-size {model.buffer_size}; "
+              "the first ones were overwritten", flush=True)
 
     with mlflow.start_run(run_name=args.run_name) as run, tempfile.TemporaryDirectory() as tmp:
         out_dir = Path(tmp)
@@ -501,6 +523,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             "anneal_frac": args.anneal_frac,
             "eval_points": args.eval_points,
             "init_from": args.init_from or "none",
+            "train_data": "training_rallies" if play_data else "none",
         }
         if args.opponent == "pool":
             tags["snapshot_temperature"] = args.snapshot_temperature
@@ -508,6 +531,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             tags["algo_variant"] = "double-dqn"
         mlflow.set_tags({**extra_tags, **tags})  # parse_tags keeps the two apart; ours win regardless
         mlflow.log_params({**vars(args), "frame_skip": FRAME_SKIP})
+        if play_data is not None:
+            # Counts and the file hash only, no rally content.
+            mlflow.log_params({"rallies_sha256": play_data.sha256, "rallies_count": play_data.rallies})
+            mlflow.log_metrics({"rallies/transitions": len(play_data.transitions), "rallies/prefilled": added})
+            print(f"rallies: {play_data.rallies} rallies, {added} of {len(play_data.transitions)} "
+                  "transitions in the replay buffer", flush=True)
 
         callback = MlflowCallback(
             out_dir,
@@ -531,6 +560,22 @@ def main(argv: Sequence[str] | None = None) -> None:
                       f"at step {best.metrics[f'{best.name}/step']:.0f}")
             else:
                 print(f"run {run.info.run_id}: {best.name} (T={t:g}): no valid evaluation")
+
+
+@dataclass(frozen=True)
+class PlayData:
+    rallies: int
+    sha256: str
+    transitions: Transitions
+
+
+def load_play_data(path: str | Path) -> PlayData:
+    """The rally copy file as transitions (rallies.py). Only this file is read."""
+    import hashlib
+
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    rallies = load_rallies(path)
+    return PlayData(len(rallies), digest, transitions(rallies))
 
 
 def finish_run(model: Any, callback: MlflowCallback, out_dir: Path, algo: str, register: bool, obs_size: int) -> None:

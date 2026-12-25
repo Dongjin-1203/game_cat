@@ -27,6 +27,7 @@ volley-score-blind = "volley_ml.score_blind:main"
 volley-web-texts = "volley_ml.calibrate:texts_main"
 volley-verify = "volley_ml.compare:verify_main"
 volley-match = "volley_ml.compare:match_main"
+volley-rallies = "volley_ml.rallies:main"
 
 [tool.uv.sources]
 volley-core = { path = "../game_core_py", editable = true }
