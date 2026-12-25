@@ -551,7 +551,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "rules_version": 3,
   "replay": {
     "game_id": "volleyball",
-    "version": 1,
+    "version": 2,
     "rules_version": 3,
     "seed": 424242,
     "inputs": "AAECAwQFBgcICQ=="
@@ -698,7 +698,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
         "nickname": "테스트냥02",
         "rated_match_count": 18,
         "win_rate": 0.611,
-        "best_survived_ms": 241800,
+        "best_survived_ms": 252000,
         "has_won_vs_ai": true
       },
       "is_me": false
@@ -712,7 +712,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
         "name": "베테랑 고양이",
         "difficulty": "hard",
         "algorithm": "dqn",
-        "user_win_rate": null,
+        "user_win_rate": 0.21,
         "deployed_at": "2026-12-17T10:00:00+09:00"
       },
       "user": null,
