@@ -677,7 +677,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "rank": 1,
       "kind": "ai",
-      "elo": 1746,
+      "elo": 2119,
       "ai": {
         "opponent_id": "volley-champion",
         "name": "챔피언 고양이",
@@ -706,7 +706,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
     {
       "rank": 3,
       "kind": "ai",
-      "elo": 1258,
+      "elo": 1255,
       "ai": {
         "opponent_id": "volley-hard",
         "name": "베테랑 고양이",
@@ -744,7 +744,7 @@ PM 결정(2026-12-23)이다. `HttpOnly` 쿠키는 화면 스크립트가 지울 
   "rated_match_count": 12,
   "required_matches": 5,
   "has_won_vs_ai": true,
-  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "베테랑 고양이", "elo": 1258, "elo_gap": 62 }
+  "above": { "kind": "ai", "opponent_id": "volley-hard", "name": "베테랑 고양이", "elo": 1255, "elo_gap": 59 }
 }
 ```
 

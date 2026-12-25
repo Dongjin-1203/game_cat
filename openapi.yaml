@@ -1265,7 +1265,7 @@ paths:
                     items:
                       - rank: 1
                         kind: ai
-                        elo: 1746
+                        elo: 2119
                         is_me: false
                         ai:
                           opponent_id: volley-champion
@@ -1286,7 +1286,7 @@ paths:
                           has_won_vs_ai: true
                       - rank: 3
                         kind: ai
-                        elo: 1258
+                        elo: 1255
                         is_me: false
                         ai:
                           opponent_id: volley-hard
@@ -1322,7 +1322,7 @@ paths:
                     items:
                       - rank: 1
                         kind: ai
-                        elo: 1746
+                        elo: 2119
                         is_me: false
                         ai:
                           opponent_id: volley-champion
@@ -1343,7 +1343,7 @@ paths:
                           has_won_vs_ai: true
                       - rank: 3
                         kind: ai
-                        elo: 1258
+                        elo: 1255
                         is_me: false
                         ai:
                           opponent_id: volley-hard
@@ -1414,7 +1414,7 @@ paths:
                     items:
                       - rank: 1
                         kind: ai
-                        elo: 1746
+                        elo: 2119
                         is_me: false
                         ai:
                           opponent_id: volley-champion
@@ -1425,7 +1425,7 @@ paths:
                           deployed_at: '2026-12-17T01:00:00Z'
                       - rank: 3
                         kind: ai
-                        elo: 1258
+                        elo: 1255
                         is_me: false
                         ai:
                           opponent_id: volley-hard
@@ -1481,8 +1481,8 @@ paths:
                       kind: ai
                       opponent_id: volley-hard
                       name: 베테랑 고양이
-                      elo: 1258
-                      elo_gap: 62
+                      elo: 1255
+                      elo_gap: 59
                 ranked_below_user:
                   summary: 바로 위가 유저(대전 버튼 숨김). 같은 정수 Elo면 elo_gap 0
                   value:
