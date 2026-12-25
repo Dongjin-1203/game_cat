@@ -65,6 +65,8 @@ export class Session {
   private failuresInRow = 0;
   private timer: { id: ReturnType<typeof setTimeout>; at: number } | null = null;
   private checking: Promise<void> | null = null;
+  /** 탭이 다시 보일 때의 확인. 끝나기 전에 또 보이면 새로 묻지 않는다(#106). */
+  private refreshing: Promise<void> | null = null;
 
   constructor(
     readonly client: ApiClient,
@@ -142,8 +144,15 @@ export class Session {
   readonly refresh = (): void => {
     const { status, login } = this.state;
     // 로그인 창이 열려 있으면(로그인 중, 만료 안내) 그 흐름이 계정을 정한다.
-    if (this.checking || login || (status !== "guest" && status !== "member")) return;
-    void this.identify({ signedOut: true }).catch(() => undefined);
+    if (this.checking || this.refreshing || login || (status !== "guest" && status !== "member")) return;
+    this.refreshing = this.identify({ signedOut: true })
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        this.refreshing = null;
+      });
   };
 
   /** 확인한 계정이 이 탭이 기억하는 것과 다르면 맞춘다. 회원 화면의 401은 만료 안내가 맡으므로 바꾸지 않는다(signedOut이면 게스트로 바꾼다). */

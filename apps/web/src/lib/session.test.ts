@@ -732,6 +732,28 @@ describe("탭 두 개", () => {
     await vi.waitFor(() => expect(tab3.session.getState()).toMatchObject({ status: "guest", user: null, login: null }));
   });
 
+  it("탭을 빠르게 오가도 확인이 끝나기 전에는 GET /me를 한 번만 보낸다", async () => {
+    let answer: (user: User) => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockResolvedValueOnce(A)
+      .mockImplementationOnce(() => new Promise<User>((resolve) => (answer = resolve)))
+      .mockResolvedValue(B);
+    const tab = setup({ getMe });
+    await tab.session.check();
+    for (let i = 0; i < 3; i += 1) tab.session.refresh();
+    expect(getMe).toHaveBeenCalledTimes(2);
+
+    // 앞선 확인이 끝나면 다음에 보일 때 다시 묻는다.
+    answer(A);
+    await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: A }));
+    await vi.waitFor(() => {
+      tab.session.refresh();
+      expect(getMe).toHaveBeenCalledTimes(3);
+    });
+    await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: B }));
+  });
+
   it("탭이 다시 보일 때 확인하지 못하거나 로그인 창이 열려 있으면 그대로 둔다", async () => {
     const getMe = vi.fn<ApiClient["getMe"]>().mockResolvedValueOnce(A).mockRejectedValue(new NetworkError());
     const tab = setup({ getMe });
