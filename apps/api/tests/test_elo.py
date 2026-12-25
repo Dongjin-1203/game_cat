@@ -7,19 +7,22 @@ import pytest
 from game_cat_api.elo import RatedMatch, display, rally_counts, replay_history, updated_elo
 
 
+# ai-plan.md 2-4 표의 상대 Elo(#45 교체 전 배포 값 918/1076/1261/2201)와 ΔR, 화면 증감을 그대로 옮긴다.
 @pytest.mark.parametrize(
-    ("start", "ai", "user_score", "ai_score", "k", "forfeit", "delta"),
+    ("start", "ai", "user_score", "ai_score", "k", "forfeit", "delta", "shown"),
     [
-        (1000, 919, 15, 12, 8, False, -12.73),  # A: 이겨도 내려간다
-        (1000, 919, 15, 6, 8, False, 16.76),  # A2
-        (1000, 1085, 9, 15, 8, False, -0.97),  # B
-        (1100, 1258, 7, 5, 4, True, 2.74),  # C: 7:5에서 포기 → 7:15로 센다
-        (1100, 1746, 2, 15, 4, False, 6.39),  # D
+        (1000, 918, 15, 12, 8, False, -13.03, -13),  # A: 이겨도 내려간다
+        (1000, 918, 15, 6, 8, False, 16.53, 17),  # A2
+        (1000, 1076, 9, 15, 8, False, -3.33, -3),  # B
+        (1100, 1261, 7, 5, 4, True, 3.05, 3),  # C: 7:5에서 포기 → 7:15로 센다
+        (1100, 2201, 2, 15, 4, False, 7.88, 8),  # D
     ],
 )
-def test_examples_from_ai_plan(start, ai, user_score, ai_score, k, forfeit, delta):
+def test_examples_from_ai_plan(start, ai, user_score, ai_score, k, forfeit, delta, shown):
     won, lost = rally_counts(user_score, ai_score, forfeit=forfeit)
-    assert round(updated_elo(start, ai, won, lost, k) - start, 2) == delta
+    after = updated_elo(start, ai, won, lost, k)
+    assert round(after - start, 2) == delta
+    assert display(after) - display(start) == shown
 
 
 def test_deadline_forfeit_counts_fifteen_ai_rallies():
