@@ -4,6 +4,7 @@ back-model.md 표에 없는 칸(내부용):
 - `matches.request_sha256`, `matches.result_response`: 결과 저장 멱등(같은 본문이면 처음 응답 그대로).
 - `matches.is_best_survival`: 처음 응답의 최고 기록 여부.
 - `matches.migrated_from_guest`: 게스트에서 옮긴 경기 표시.
+- `matches.ai_check_count`: AI 입력 대조를 계산한 횟수(경기별 한도, SEC-33-13).
 - `training_rallies`: 학습용 익명 사본(training_copy.py).
 - `rate_limits`: 호출 제한 계수(DB 한 문장으로 확인·증가, 8절).
 """
@@ -178,6 +179,10 @@ class Match(Base):
     is_best_survival: Mapped[bool | None] = mapped_column(Boolean)
     request_sha256: Mapped[str | None] = mapped_column(String(64))
     result_response: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # AI 입력 대조를 계산한 횟수. 서버 사정으로 못 한 대조(429·500)는 되돌린다(SEC-33-13).
+    ai_check_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
 
     __table_args__ = (
         Index("ix_matches_user_game_started", "user_id", "game_id", "started_at"),

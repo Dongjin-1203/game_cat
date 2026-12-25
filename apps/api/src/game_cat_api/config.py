@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # 기록 삭제와 계정 삭제를 합쳐서 센다.
     # 0 이하면 아무도 지울 수 없으므로 서버를 시작하지 않는다.
     rate_delete_user: int = Field(default=5, ge=1)
+    # 경기 하나에서 AI 입력 대조를 계산하는 횟수(경기 수명 동안 센다, SEC-33-13).
+    # 0 이하면 아무 결과도 저장할 수 없으므로 서버를 시작하지 않는다.
+    rate_ai_check_match: int = Field(default=3, ge=1)
     rate_new_guest_ip: int = 30
     rate_guest_ip: int = 120
     rate_hour_window: int = 60 * 60

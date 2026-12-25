@@ -168,3 +168,37 @@ def test_0004_upgrade_and_downgrade(engine):
     command.upgrade(config, "head")
     with engine.begin() as conn:
         conn.execute(text("TRUNCATE ai_models CASCADE"))
+
+
+def test_0005_upgrade_and_downgrade(engine):
+    """0005: 경기별 AI 대조 횟수 칸. 있던 경기는 0으로 시작하고, 되돌리면 칸만 없어진다."""
+    config = alembic_config(TEST_DATABASE_URL)
+    command.downgrade(config, "base")
+    command.upgrade(config, "0004")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO ai_models (deployment_id, game_id, opponent_id, name, tagline,"
+                " character_key, difficulty, algorithm, model, deployed_at)"
+                " VALUES (gen_random_uuid(), 'volleyball', 'volley-synthetic', '합성', '',"
+                " 'volley-synthetic', 'easy', 'dqn', '{}', now())"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO matches (match_id, game_id, deployment_id, status, seed,"
+                " rules_version, started_at, submit_deadline, user_side)"
+                " SELECT gen_random_uuid(), 'volleyball', deployment_id, 'started', 7, 3,"
+                " now(), now(), 'left' FROM ai_models"
+            )
+        )
+    command.upgrade(config, "0005")
+    with engine.connect() as conn:
+        counts = conn.execute(text("SELECT ai_check_count FROM matches")).scalars().all()
+    assert counts == [0]
+
+    command.downgrade(config, "0004")
+    assert "ai_check_count" not in {c["name"] for c in inspect(engine).get_columns("matches")}
+    command.upgrade(config, "head")
+    with engine.begin() as conn:
+        conn.execute(text("TRUNCATE ai_models CASCADE"))

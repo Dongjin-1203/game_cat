@@ -6,11 +6,11 @@ import hashlib
 import logging
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Request, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from game_cat_api import elo as elo_math
@@ -265,7 +265,34 @@ def _recorded_result(db: Session, match: Match, digest: str) -> dict[str, Any] |
     return None
 
 
-def _check_ai_inputs(checker: AiChecker, match_id: uuid.UUID, data: AiCheckInput) -> None:
+def _count_ai_check(match: Match, limit: int, now: datetime) -> None:
+    """SEC-33-13: 경기마다 AI 대조 계산을 `limit`번까지만 한다. 잠근 행에서 세고 올린다.
+
+    마지막 틱만 바꾼 리플레이를 다시 보내도 매번 전체 계산을 하게 되므로, 계산을 다시 쓰는 대신
+    경기 수명(기한 24시간) 동안의 횟수를 막는다. 정상 경기는 한 번이면 저장되고, 저장된 뒤의
+    같은 본문 재전송은 계산 전에 처음 결과로 돌려준다.
+    """
+    if match.ai_check_count >= limit:
+        logger.info("ai check limit match_id=%s", match.match_id)
+        # 기한이 지나면 어차피 저장할 수 없다. 남은 기한을 알려 준다.
+        raise rate_limited(int((match.submit_deadline - now).total_seconds()))
+    match.ai_check_count += 1
+
+
+def _refund_ai_check(db: Session, match_id: uuid.UUID) -> None:
+    """계산하지 못한 대조(차례가 오지 않음, 서버 문제)는 횟수에서 뺀다. 다시 보낼 수 있어야 한다."""
+    db.rollback()
+    db.execute(
+        update(Match)
+        .where(Match.match_id == match_id, Match.ai_check_count > 0)
+        .values(ai_check_count=Match.ai_check_count - 1)
+    )
+    db.commit()
+
+
+def _check_ai_inputs(
+    checker: AiChecker, db: Session, match_id: uuid.UUID, data: AiCheckInput
+) -> None:
     """AI 입력이 다르면 422 MISMATCH, 차례가 안 오면 429, 서버가 대조하지 못하면 500."""
     try:
         checker.check(data)
@@ -275,9 +302,11 @@ def _check_ai_inputs(checker: AiChecker, match_id: uuid.UUID, data: AiCheckInput
         raise replay_rejected() from None
     except CheckBusy as exc:
         logger.warning("ai check busy match_id=%s", match_id)
+        _refund_ai_check(db, match_id)
         raise rate_limited(exc.retry_after) from None
     except CheckUnavailable as exc:
         logger.error("ai check unavailable match_id=%s reason=%s", match_id, exc)
+        _refund_ai_check(db, match_id)
         raise ApiError(500, "INTERNAL_ERROR", "internal error") from None
 
 
@@ -378,8 +407,9 @@ def submit_match_result(
         inputs=inputs,
         model=dict(model.model),
     )
+    _count_ai_check(match, settings.rate_ai_check_match, now)
     db.commit()
-    _check_ai_inputs(ai_checker, match_id, check_input)
+    _check_ai_inputs(ai_checker, db, match_id, check_input)
     # 기다리는 사이 같은 경기가 저장됐거나 기한이 지났거나 주인이 바뀌었을 수 있어 다시 잠그고 확인한다.
     match = _lock_match(db, match_id, game.game_id)
     _owner_check(request, db, match)
