@@ -1,7 +1,8 @@
 """Gymnasium environment: the agent plays one side of Volley Cat against an opponent.
 
 - Observation: volley_core.observe() from the agent's side (20 floats, mirrored
-  so the agent always sees itself on the left).
+  so the agent always sees itself on the left). With score_blind the two score
+  inputs are always 0, as in the rally copy (rallies.py, issue #47).
 - Action: 9 discrete actions {stay, left, right} x {none, jump, spike}, in the
   mirrored view; mapped back with mirror_input().
 - One decision every `frame_skip` frames (60 fps / 4 = 15 Hz).
@@ -35,6 +36,8 @@ from volley_core import (
 from .opponents import Opponent, OpponentPool
 
 FRAME_SKIP = 4
+# observe(): own score, opponent's score
+SCORE_INPUTS = (16, 17)
 
 
 class VolleyEnv(gym.Env):
@@ -48,6 +51,7 @@ class VolleyEnv(gym.Env):
         touch_reward: float = 0.0,
         agent_side: int | None = None,
         pool: OpponentPool | None = None,
+        score_blind: bool = False,
     ) -> None:
         """
         opponent_fn: called at every reset to pick this episode's opponent.
@@ -62,6 +66,7 @@ class VolleyEnv(gym.Env):
         self.touch_reward = touch_reward
         self.fixed_side = agent_side
         self.pool = pool
+        self.score_blind = score_blind
 
         self.state: GameState | None = None
         self.side = 0
@@ -78,7 +83,10 @@ class VolleyEnv(gym.Env):
 
     def _obs(self) -> np.ndarray:
         assert self.state is not None
-        return np.asarray(observe(self.state, self.side), dtype=np.float32)
+        obs = np.asarray(observe(self.state, self.side), dtype=np.float32)
+        if self.score_blind:
+            obs[list(SCORE_INPUTS)] = 0.0
+        return obs
 
     def _skip_pause(self) -> None:
         """Pauses between points need no decisions."""
