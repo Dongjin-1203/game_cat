@@ -92,6 +92,10 @@ def test_transitions_never_carry_a_score(game_rows):
     t = R.transitions([R._check(r, "row") for r in game_rows])
     assert t.obs.shape[1] == OBS_SIZE
     assert not t.obs[:, list(R.SCORE_INPUTS)].any() and not t.next_obs[:, list(R.SCORE_INPUTS)].any()
+    # The same two inputs the deployed weights ignore (#45).
+    from volley_ml.score_blind import SCORE_INPUTS
+
+    assert R.SCORE_INPUTS == SCORE_INPUTS
 
 
 def test_actions_are_the_inputs_seen_from_each_side():
@@ -208,6 +212,28 @@ def test_training_with_a_rally_copy(mlflow_tmp):
     assert run.data.tags["train_data"] == "training_rallies"
     assert run.data.params["rallies_count"] == "4"
     assert run.data.metrics["rallies/prefilled"] == run.data.metrics["rallies/transitions"] > 0
+    # Score-blind: the trained network has no weight on the score inputs, before export already.
+    assert run.data.tags["score_blind"] == "True"
+    from volley_ml.policies import load_model, score_net
+
+    last = mlflow.artifacts.download_artifacts(f"runs:/{run.info.run_id}/sb3/last.zip")
+    first = next(m for m in score_net(load_model(last, "dqn", device="cpu")).modules() if hasattr(m, "weight"))
+    assert not first.weight[:, list(R.SCORE_INPUTS)].any()
+    assert first.weight.abs().sum() > 0
+
+
+def test_score_blind_env_hides_the_score():
+    from volley_core import BOT_WEAK as WEAK
+
+    from volley_ml.env import VolleyEnv
+    from volley_ml.opponents import RuleBotOpponent
+
+    env = VolleyEnv(lambda _rng: RuleBotOpponent(WEAK), agent_side=0, score_blind=True)
+    env.reset(seed=0)
+    env.state.score = [3, 5]
+    assert not env._obs()[list(R.SCORE_INPUTS)].any()
+    env.score_blind = False
+    np.testing.assert_allclose(env._obs()[list(R.SCORE_INPUTS)], [3 / C.WIN_SCORE, 5 / C.WIN_SCORE], rtol=1e-6)
 
 
 def test_training_refuses_a_file_that_is_not_the_copy(tmp_path, capsys):

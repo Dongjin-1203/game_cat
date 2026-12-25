@@ -66,7 +66,7 @@ from volley_core import (
 )
 from volley_core.replay import GAME_ID
 
-from .env import FRAME_SKIP
+from .env import FRAME_SKIP, SCORE_INPUTS
 
 TABLE = "training_rallies"
 # The columns of the copy, in the table's order. Nothing else is read or accepted.
@@ -83,8 +83,6 @@ COLUMNS = (
     "period",
 )
 SIDES = ("user", "ai")  # user is P1 (side 0), ai is P2 (side 1)
-# observe(): own score, opponent's score
-SCORE_INPUTS = (16, 17)
 
 
 @dataclass(frozen=True)
@@ -313,6 +311,20 @@ def prefill(buffer: Any, data: Transitions) -> int:
             [{} for _ in range(n)],
         )
     return rows * n
+
+
+def blind_score_inputs(net: Any) -> None:
+    """Sets the first layer's weights for the two score inputs to 0.
+
+    Trained on observations whose score inputs are always 0 (score_blind env and
+    rally transitions), these weights get no gradient, so they stay 0 through
+    training and the exported network does not read the score (as #45 requires).
+    """
+    import torch
+
+    first = next(m for m in net.modules() if isinstance(m, torch.nn.Linear))
+    with torch.no_grad():
+        first.weight[:, list(SCORE_INPUTS)] = 0.0
 
 
 def _synthetic_rallies(seed: int) -> Iterator[tuple[int, int, bytes, int, bool]]:

@@ -3,3 +3,5 @@ mlflow.db
 mlartifacts/
 mlruns/
 *.log
+# Rally copy exports (volley-rallies): training data, never committed
+*.jsonl

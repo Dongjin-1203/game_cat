@@ -12,7 +12,9 @@ Stage 2 (opponent pool: rule bots + frozen past versions of itself):
 With play data (issue #47): --rallies <file> first fills the replay buffer with
 the rallies of a rally copy file (rallies.py). That file is the only play data
 training reads: it comes from the anonymous copy `training_rallies`, never from
-the original replays.
+the original replays. The copy has no score, so such a run is score-blind: the
+env's two score inputs are 0 too and the first layer's weights for them start
+at 0 and stay 0 (rallies.blind_score_inputs).
     uv run volley-rallies export --database-url URL --out rallies.jsonl
     uv run volley-train --opponent mix --steps 400000 --rallies rallies.jsonl
 
@@ -58,7 +60,7 @@ from .env import FRAME_SKIP, VolleyEnv
 from .evaluate import evaluate_policy
 from .opponents import OpponentPool, make_bots
 from .policies import ALGOS, check_relu, check_temperature, load_model, make_policy, score_net, temperature_label
-from .rallies import Transitions, load_rallies, prefill, transitions
+from .rallies import Transitions, blind_score_inputs, load_rallies, prefill, transitions
 from .tracking import REGISTERED_MODEL, experiment_name, setup_mlflow
 
 # Logger values copied to MLflow when the learner records them.
@@ -68,7 +70,7 @@ TRAIN_LOG_KEYS = (
 )
 
 
-def make_env_fn(opponent: str, max_decisions: int, touch_reward: float, seed: int):
+def make_env_fn(opponent: str, max_decisions: int, touch_reward: float, seed: int, score_blind: bool = False):
     def _init():
         if opponent == "pool":
             import torch
@@ -77,13 +79,16 @@ def make_env_fn(opponent: str, max_decisions: int, touch_reward: float, seed: in
             # process; torch's default thread pool per process only oversubscribes the CPU.
             torch.set_num_threads(1)
             pool = OpponentPool(make_bots("mix"), seed=seed)
-            env = VolleyEnv(pool.sample, max_decisions=max_decisions, touch_reward=touch_reward, pool=pool)
+            env = VolleyEnv(
+                pool.sample, max_decisions=max_decisions, touch_reward=touch_reward, pool=pool, score_blind=score_blind
+            )
         else:
             bots = make_bots(opponent)
             env = VolleyEnv(
                 lambda rng: bots[int(rng.integers(len(bots)))],
                 max_decisions=max_decisions,
                 touch_reward=touch_reward,
+                score_blind=score_blind,
             )
         env.reset(seed=seed)
         return Monitor(env)
@@ -387,7 +392,7 @@ def parse_temperatures(text: str) -> tuple[float, ...]:
 RESERVED_TAGS = {
     "algo", "algo_variant", "opponent", "rules_version", "seed", "steps", "n_envs",
     "touch_reward", "anneal_frac", "eval_points", "init_from", "snapshot_temperature",
-    "train_data",
+    "train_data", "score_blind",
 }  # fmt: skip
 
 
@@ -500,11 +505,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     # model then reseeds the envs with its own seed (build_model).
     env_seed = 0 if args.seed is None else args.seed
     env_fns = [
-        make_env_fn(args.opponent, args.max_decisions, args.touch_reward, env_seed + i) for i in range(args.n_envs)
+        make_env_fn(args.opponent, args.max_decisions, args.touch_reward, env_seed + i, score_blind=play_data is not None)
+        for i in range(args.n_envs)
     ]
     venv: VecEnv = SubprocVecEnv(env_fns) if args.n_envs > 1 else DummyVecEnv(env_fns)
     model = build_model(args, venv)
-    added = 0 if play_data is None else prefill(model.replay_buffer, play_data.transitions)
+    added = 0
+    if play_data is not None:
+        blind_score_inputs(model.q_net)
+        blind_score_inputs(model.q_net_target)
+        added = prefill(model.replay_buffer, play_data.transitions)
     if added > model.buffer_size:
         print(f"WARNING: {added} rally transitions do not fit --buffer-size {model.buffer_size}; "
               "the first ones were overwritten", flush=True)
@@ -524,6 +534,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             "eval_points": args.eval_points,
             "init_from": args.init_from or "none",
             "train_data": "training_rallies" if play_data else "none",
+            "score_blind": play_data is not None,
         }
         if args.opponent == "pool":
             tags["snapshot_temperature"] = args.snapshot_temperature
