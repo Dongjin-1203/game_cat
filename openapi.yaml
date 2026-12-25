@@ -475,7 +475,7 @@ paths:
                         elo: null
                         deployed_at: '2026-12-17T01:00:00Z'
                         model:
-                          url: /models/volley-easy.bin
+                          url: /models/volley-easy-1f670123.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
                           rules_version: 3
                           obs_size: 20
@@ -492,7 +492,7 @@ paths:
                         elo: 1258
                         deployed_at: '2026-12-17T01:00:00Z'
                         model:
-                          url: /models/volley-hard.bin
+                          url: /models/volley-hard-1f670123.bin
                           layers: [[20, 256], [256, 256], [256, 9]]
                           rules_version: 3
                           obs_size: 20
