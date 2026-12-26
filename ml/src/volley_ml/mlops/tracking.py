@@ -1,4 +1,4 @@
-# 출처: github.com/Dongjin-1203/code-snippet python/mlops/tracking.py @ 318b1d3d632ba5b456144f34c5279ad8d4e96325
+# 출처: github.com/Dongjin-1203/code-snippet python/mlops/tracking.py @ fa64edd630b6f143ec95ce27d95f22c70f7505ec
 #       (PR #6, 머지 전). 원본 그대로이고 `from __future__ import annotations` 한 줄만 더했다.
 #       고칠 때는 원본을 먼저 고치고 다시 복사한다.
 """

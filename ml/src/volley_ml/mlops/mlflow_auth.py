@@ -1,4 +1,4 @@
-# 출처: github.com/Dongjin-1203/code-snippet python/mlops/mlflow_auth.py @ 318b1d3d632ba5b456144f34c5279ad8d4e96325
+# 출처: github.com/Dongjin-1203/code-snippet python/mlops/mlflow_auth.py @ fa64edd630b6f143ec95ce27d95f22c70f7505ec
 #       (PR #6, 머지 전). 원본 그대로이고 `from __future__ import annotations` 한 줄만 더했다.
 #       고칠 때는 원본을 먼저 고치고 다시 복사한다.
 """
@@ -50,10 +50,16 @@ SIGN_JWT_URL = (
 
 TOKEN_ENV = "MLFLOW_TRACKING_TOKEN"
 
-# 갱신 스레드는 프로세스당 하나만 둔다. connect()를 다시 부르면 대상만 바꾼다.
+DISCONNECT_JOIN_SEC = 5  # disconnect()가 갱신 스레드 종료를 기다리는 최대 시간
+
+# 일하는 갱신 스레드는 프로세스당 하나만 둔다. connect()를 다시 부르면 대상만 바꾼다.
+# _generation은 connect()·disconnect()마다 1씩 오른다. 갱신 스레드는 발급을 시작할 때의
+# 세대 번호를 기억했다가, 쓰기 직전 _lock 안에서 세대가 그대로일 때만 토큰을 쓴다.
+# 그래서 발급 도중 끊기거나 대상이 바뀌면 늦게 도착한 토큰은 버려진다.
 _target: dict[str, str] = {}
+_generation = 0
 _refresher: threading.Thread | None = None
-_stop = threading.Event()
+_stop = threading.Event()  # 지금 _refresher의 정지 신호 (스레드마다 새로 만든다)
 _lock = threading.Lock()
 
 
@@ -122,20 +128,30 @@ def _clear_token() -> None:
     os.environ.pop(TOKEN_ENV, None)
 
 
-def _refresh_loop() -> None:
-    """주기적으로 토큰을 새로 받아 환경 변수를 바꾼다. disconnect()로 멈춘다."""
+def _refresh_loop(stop: threading.Event) -> None:
+    """주기적으로 토큰을 새로 받아 환경 변수를 바꾼다. stop이 set되면 멈춘다."""
     import mlflow
 
     delay = REFRESH_EVERY_SEC
-    while not _stop.wait(delay):
+    while not stop.wait(delay):
         with _lock:
-            sa, uri = _target.get("sa"), _target.get("uri")
+            sa, uri, gen = _target.get("sa"), _target.get("uri"), _generation
         try:
             if not sa or not uri or mlflow.get_tracking_uri() != uri:
                 # 추적 URI가 바뀌었으면 토큰을 다른 곳으로 보내지 않게 지우고 멈춘다.
-                _clear_token()
+                # 그 사이 connect()가 새 대상으로 바꿨으면(세대가 다름) 이 스레드가 계속
+                # 일해야 하므로 멈추지 않고 다음 주기에 새 대상을 읽는다.
+                with _lock:
+                    if gen != _generation:
+                        continue
+                    _clear_token()
                 return
-            os.environ[TOKEN_ENV] = _fetch_token(sa, uri)
+            token = _fetch_token(sa, uri)
+            with _lock:
+                # 발급 도중 disconnect()·connect()·URI 변경이 있었으면 쓰지 않는다.
+                if gen != _generation or mlflow.get_tracking_uri() != uri:
+                    continue
+                os.environ[TOKEN_ENV] = token
             delay = REFRESH_EVERY_SEC
         except Exception as e:
             # 어떤 예외에도 스레드를 살려 두고 다시 시도한다. 실패는 경고로 드러낸다.
@@ -171,7 +187,7 @@ def connect(
     """
     import mlflow
 
-    global _refresher
+    global _generation, _refresher, _stop
     uri = tracking_uri or os.environ.get("MLFLOW_TRACKING_URI")
     sa = client_sa or os.environ.get("MLFLOW_CLIENT_SA")
     if not uri or not sa:
@@ -179,30 +195,38 @@ def connect(
     if not uri.startswith("https://"):
         raise ValueError("MLFLOW_TRACKING_URI는 https:// 주소여야 한다")
 
-    os.environ[TOKEN_ENV] = _fetch_token(sa, uri)
-    os.environ["MLFLOW_TRACKING_URI"] = uri
-    mlflow.set_tracking_uri(uri)
-
+    token = _fetch_token(sa, uri)
     with _lock:
+        _generation += 1  # 진행 중인 갱신 결과(이전 대상)는 버려진다
+        os.environ[TOKEN_ENV] = token
+        os.environ["MLFLOW_TRACKING_URI"] = uri
+        mlflow.set_tracking_uri(uri)
         _target.update(sa=sa, uri=uri)
-        if keep_fresh and (_refresher is None or not _refresher.is_alive()):
-            _stop.clear()
+        # 일하는 스레드(살아 있고 정지 신호 없음)가 없으면 새로 띄운다. disconnect()의
+        # join이 시간 초과돼 끝나는 중인 옛 스레드는 세대가 달라 토큰을 쓰지 못한다.
+        working = _refresher is not None and _refresher.is_alive()
+        if keep_fresh and not (working and not _stop.is_set()):
+            _stop = threading.Event()
             _refresher = threading.Thread(
-                target=_refresh_loop, name="mlflow-token-refresh", daemon=True
+                target=_refresh_loop,
+                args=(_stop,),
+                name="mlflow-token-refresh",
+                daemon=True,
             )
             _refresher.start()
 
 
 def disconnect() -> None:
     """토큰 환경 변수를 지우고 갱신 스레드를 멈춘다. 추적 URI는 바꾸지 않는다."""
-    global _refresher
+    global _generation
     with _lock:
+        _generation += 1  # 진행 중인 갱신 결과는 버려진다
         _target.clear()
         _stop.set()
-        thread, _refresher = _refresher, None
-    _clear_token()
-    if thread is not None:
-        thread.join(timeout=5)
+        _clear_token()
+        thread = _refresher
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=DISCONNECT_JOIN_SEC)
 
 
 def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
