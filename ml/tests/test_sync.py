@@ -118,3 +118,103 @@ def test_worker_processes_do_not_inherit_the_token(monkeypatch):
     import os
 
     assert os.environ["MLFLOW_TRACKING_TOKEN"] == "synthetic-token"
+
+
+FAKE_SERVER = "https://mlflow.example.com"
+
+
+def _end_run_on_fake_server(monkeypatch):
+    """Ends a run through MLflow's real http(s) client path (TrackingServiceClient.set_terminated,
+    which prints the run URL) against a fake https store: no network, the store is stubbed."""
+    from types import SimpleNamespace
+
+    from mlflow.store.tracking.rest_store import RestStore
+    from mlflow.tracking._tracking_service.client import TrackingServiceClient
+
+    run = SimpleNamespace(info=SimpleNamespace(experiment_id="1", run_name="20261226-x"), data=SimpleNamespace(tags={}))
+    monkeypatch.setattr(RestStore, "get_run", lambda self, run_id: run)
+    monkeypatch.setattr(RestStore, "update_run_info", lambda self, *a, **k: None)
+    TrackingServiceClient(FAKE_SERVER).set_terminated("abc123")
+
+
+def test_no_server_address_on_stdout(monkeypatch, capsys):
+    monkeypatch.delenv(tracking.SUPPRESS_URL_ENV, raising=False)
+    _end_run_on_fake_server(monkeypatch)
+    assert FAKE_SERVER in capsys.readouterr().out  # what MLflow does on its own
+    tracking.prepare_process()
+    _end_run_on_fake_server(monkeypatch)
+    assert FAKE_SERVER not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("entry", ["sync", "register_web"])
+def test_entry_points_suppress_the_address_first(entry, tmp_path, monkeypatch):
+    from volley_ml import register_web
+
+    monkeypatch.delenv(tracking.SUPPRESS_URL_ENV, raising=False)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", FAKE_SERVER)
+    with pytest.raises(SystemExit):  # both stop before any network call
+        if entry == "sync":
+            sync.main(["--offline", str(tmp_path)])
+        else:
+            register_web.main([])
+    assert tracking.os.environ[tracking.SUPPRESS_URL_ENV] == "true"
+
+
+def test_cp949_pipe_no_longer_breaks_a_run(monkeypatch):
+    import io
+    import sys
+
+    monkeypatch.delenv(tracking.SUPPRESS_URL_ENV, raising=False)
+    pipe = io.TextIOWrapper(io.BytesIO(), encoding="cp949")  # a Windows pipe without PYTHONUTF8
+    monkeypatch.setattr(sys, "stdout", pipe)
+    with pytest.raises(UnicodeEncodeError):  # the review's failure: MLflow's emoji run line
+        _end_run_on_fake_server(monkeypatch)
+    tracking.prepare_process()
+    assert sys.stdout.encoding == "utf-8"
+    _end_run_on_fake_server(monkeypatch)
+    print("🏃 synced")  # any emoji line is safe now
+    sys.stdout.flush()
+    assert FAKE_SERVER.encode() not in pipe.buffer.getvalue()
+
+
+def test_failed_sync_is_resumed_without_leftover_runs(tmp_path, monkeypatch):
+    from mlflow.entities import ViewType
+
+    from volley_ml import train
+
+    offline, server = tmp_path / "offline", tmp_path / "server"
+    offline.mkdir()
+    server.mkdir()
+    server_uri = f"sqlite:///{(server / 'mlflow.db').as_posix()}"
+    offline_uri = f"sqlite:///{(offline / 'mlflow.db').as_posix()}"
+    _use(offline_uri, monkeypatch)
+    train.main([*TRAIN, "--run-name", "retry", "--register"])
+    src = mlflow.MlflowClient(tracking_uri=offline_uri)
+    src_run = mlflow.search_runs(experiment_names=["game_cat/dqn-volleyball"], output_format="list")[0]
+
+    real = mlflow.MlflowClient.log_artifacts
+    calls = {"n": 0}
+
+    def flaky(self, run_id, local_dir, artifact_path=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("synthetic upload failure")
+        return real(self, run_id, local_dir, artifact_path)
+
+    monkeypatch.setattr(mlflow.MlflowClient, "log_artifacts", flaky)
+    with pytest.raises(ConnectionError):
+        sync.sync(offline, server_uri)
+    dst = mlflow.MlflowClient(tracking_uri=server_uri, registry_uri=server_uri)
+    exp = dst.get_experiment_by_name("game_cat/dqn-volleyball").experiment_id
+    (failed,) = dst.search_runs([exp], run_view_type=ViewType.ALL)
+    assert failed.info.status == "FAILED" and failed.data.tags[sync.PENDING_RUN_TAG] == src_run.info.run_id
+
+    assert sync.sync(offline, server_uri)["runs"] == 1
+    assert sync.sync(offline, server_uri)["runs"] == 0
+    (copied,) = dst.search_runs([exp], run_view_type=ViewType.ALL)  # the same run, nothing deleted
+    assert copied.info.run_id == failed.info.run_id and copied.info.status == src_run.info.status
+    assert sync.PENDING_RUN_TAG not in copied.data.tags
+    for key in src_run.data.metrics:  # resumed without duplicate metric points
+        assert len(dst.get_metric_history(copied.info.run_id, key)) == len(
+            src.get_metric_history(src_run.info.run_id, key))
+    assert {a.path for a in dst.list_artifacts(copied.info.run_id, "sb3")} == {"sb3/best.zip", "sb3/last.zip"}

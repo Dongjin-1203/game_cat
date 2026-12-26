@@ -150,6 +150,10 @@ def check(web_dir: Path = WEB_MODELS_DIR) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> None:
     import os
 
+    from .tracking import prepare_process
+
+    prepare_process()
+
     parser = argparse.ArgumentParser(description="Register the web app's current weights as volley-agent versions")
     parser.add_argument("--web-dir", type=Path, default=WEB_MODELS_DIR)
     parser.add_argument("--check", action="store_true", help="only re-export the aliases and compare")

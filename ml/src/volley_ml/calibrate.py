@@ -585,6 +585,9 @@ def texts_main(argv: list[str] | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .tracking import prepare_process
+
+    prepare_process()
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
                         help="name=uri of an ONNX model, e.g. stage2=models:/volley-agent/3 (repeatable)")

@@ -1,5 +1,6 @@
 """Evaluations that cannot decide every requested rally."""
 
+import re
 import json
 import math
 from pathlib import Path
@@ -325,6 +326,10 @@ def test_training_without_valid_evaluation_skips_export(mlflow_tmp):
     run = mlflow.search_runs(experiment_names=["game_cat/dqn-volleyball"], output_format="list")[0]
     assert run.data.tags["best"] == "none"
     assert run.data.tags["algo"] == "dqn"
+    from volley_core import constants
+
+    assert run.data.tags["rulesVersion"] == str(constants.RULES_VERSION) and "rules_version" not in run.data.tags
+    assert re.fullmatch(r"\d{8}-all-invalid", run.info.run_name)
     files = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "sb3")}
     assert files == {"sb3/last.zip"}
     top = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id)}

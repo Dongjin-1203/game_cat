@@ -210,6 +210,7 @@ def test_training_with_a_rally_copy(mlflow_tmp):
     train.main(train_args("--rallies", str(path), "--buffer-size", "20000", "--run-name", "rallies"))
     run = mlflow.search_runs(experiment_names=["game_cat/dqn-volleyball"], output_format="list")[0]
     assert run.data.tags["train_data"] == "training_rallies"
+    assert run.data.tags["data_id"] == run.data.params["rallies_sha256"]  # hash only, server tag rule
     assert run.data.params["rallies_count"] == "4"
     assert run.data.metrics["rallies/prefilled"] == run.data.metrics["rallies/transitions"] > 0
     # Score-blind: the trained network has no weight on the score inputs, before export already.

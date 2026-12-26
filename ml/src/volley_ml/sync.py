@@ -6,18 +6,27 @@
     uv run volley-mlflow-sync --to sqlite:///C:/tmp/stand-in/mlflow.db
 
 What is copied, each step skipping what an earlier sync already copied:
-1. runs (params, metric history, tags, run artifacts such as sb3/*.zip):
-   mlops.tracking.sync_offline(). The copy carries the tag offline_source_run_id.
+1. runs (params, metric history, tags, run artifacts such as sb3/*.zip, status). The copy
+   carries the tag offline_source_run_id once complete. This is sync_runs(), not
+   mlops.tracking.sync_offline(): that one deletes a run it failed to finish, and every
+   failed attempt then leaves a soft-deleted run (rows and artifacts) on the server until
+   `mlflow gc`. Here a failed copy is closed as FAILED and keeps the tag
+   offline_sync_pending=<offline run id>; the next sync resumes that same run (params
+   and metric points already there are skipped, artifacts are overwritten), so retries
+   never pile up runs.
 2. logged models of those runs (MLflow 3 keeps mlflow.onnx.log_model outputs, the
    `onnx*` models, outside the run's artifacts, so step 1 does not move them):
    same name, params, tags and files, under the copied run. Tag offline_source_model_id.
+   A model whose upload failed stays PENDING (not deleted) and is resumed the same way.
 3. the registered model volley-agent: every version, pointing at the copied model
    (or run artifact), with its tags (knobs.<tier>, checkpoint, source with the run id
    rewritten) and tag offline_source_version; then its aliases (easy, normal, hard,
    champion, ...). Version numbers on the server can differ from the offline ones.
    An alias the server already points at another version is refused unless
    --move-aliases.
-Output is counts only: no server address, account or token is printed.
+Output is counts only: no server address, account or token is printed (main() calls
+tracking.prepare_process(): MLflow's "View run ... at <address>" line is suppressed and
+stdout is utf-8, so a cp949 pipe cannot break a run half-way).
 """
 
 from __future__ import annotations
@@ -30,6 +39,8 @@ from pathlib import Path
 SOURCE_RUN_TAG = "offline_source_run_id"  # mlops.tracking.SOURCE_RUN_TAG
 SOURCE_MODEL_TAG = "offline_source_model_id"
 SOURCE_VERSION_TAG = "offline_source_version"
+PENDING_RUN_TAG = "offline_sync_pending"  # on a copy until it is complete
+PENDING_MODEL_TAG = "offline_sync_pending_model"
 
 
 def _all_logged_models(client, experiment_id: str) -> list:
@@ -40,6 +51,88 @@ def _all_logged_models(client, experiment_id: str) -> list:
         token = page.token
         if not token:
             return models
+
+
+def _copy_run(src, dst, run, dst_run_id: str) -> None:
+    """Copies one run into dst_run_id, skipping params and metric points already there."""
+    from mlflow.entities import Metric, Param, RunStatus, RunTag
+
+    from .mlops.tracking import MAX_METRICS_PER_BATCH, MAX_PARAMS_TAGS_PER_BATCH, SKIP_TAGS, _chunks
+
+    info = run.info
+    have = dst.get_run(dst_run_id).data
+    tags = [RunTag(k, v) for k, v in run.data.tags.items() if k not in SKIP_TAGS]
+    for chunk in _chunks(tags, MAX_PARAMS_TAGS_PER_BATCH):
+        dst.log_batch(dst_run_id, tags=chunk)
+    params = [Param(k, v) for k, v in run.data.params.items() if k not in have.params]
+    for chunk in _chunks(params, MAX_PARAMS_TAGS_PER_BATCH):
+        dst.log_batch(dst_run_id, params=chunk)
+    metrics: list[Metric] = []
+    for key in run.data.metrics:
+        seen = {(m.step, m.timestamp, m.value) for m in dst.get_metric_history(dst_run_id, key)} \
+            if key in have.metrics else set()
+        metrics += [m for m in src.get_metric_history(info.run_id, key) if (m.step, m.timestamp, m.value) not in seen]
+    for chunk in _chunks(metrics, MAX_METRICS_PER_BATCH):
+        dst.log_batch(dst_run_id, metrics=chunk)
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(src.download_artifacts(info.run_id, "", tmp))
+        if any(local.iterdir()):
+            dst.log_artifacts(dst_run_id, str(local))  # same paths overwrite on a resume
+    if info.status != RunStatus.to_string(RunStatus.RUNNING):
+        dst.set_terminated(dst_run_id, status=info.status, end_time=info.end_time)
+
+
+def _fail_quietly(dst, run_id: str) -> None:
+    """Closes a half-copied run as FAILED (MLflow's own output dropped)."""
+    import contextlib
+    import io
+
+    from mlflow.entities import RunStatus
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        dst.set_terminated(run_id, status=RunStatus.to_string(RunStatus.FAILED))
+
+
+def sync_runs(src, dst, src_exp, dst_uri: str) -> list[str]:
+    """Copies the active runs of experiment `src_exp` (resuming half-copied ones).
+    Returns the destination run ids completed by this call."""
+    from mlflow.entities import RunTag
+
+    from .mlops.tracking import _all_runs, _local_artifact_location
+
+    runs = _all_runs(src, src_exp.experiment_id)
+    if not runs:
+        return []
+    dst_exp = dst.get_experiment_by_name(src_exp.name)
+    if dst_exp is None:
+        dst_exp_id = dst.create_experiment(src_exp.name,
+                                           artifact_location=_local_artifact_location(dst_uri, src_exp.name))
+    elif dst_exp.lifecycle_stage != "active":
+        raise ValueError(f"the destination experiment is deleted: {src_exp.name}")
+    else:
+        dst_exp_id = dst_exp.experiment_id
+    existing = _all_runs(dst, dst_exp_id)
+    done = {r.data.tags[SOURCE_RUN_TAG] for r in existing if SOURCE_RUN_TAG in r.data.tags}
+    pending = {r.data.tags[PENDING_RUN_TAG]: r.info.run_id for r in existing
+               if PENDING_RUN_TAG in r.data.tags and SOURCE_RUN_TAG not in r.data.tags}
+    completed = []
+    for run in runs:
+        src_id = run.info.run_id
+        if src_id in done:
+            continue
+        dst_id = pending.get(src_id)
+        if dst_id is None:
+            dst_id = dst.create_run(dst_exp_id, start_time=run.info.start_time, run_name=run.info.run_name,
+                                    tags={PENDING_RUN_TAG: src_id}).info.run_id
+        try:
+            _copy_run(src, dst, run, dst_id)
+            dst.log_batch(dst_id, tags=[RunTag(SOURCE_RUN_TAG, src_id)])  # marked complete last
+            dst.delete_tag(dst_id, PENDING_RUN_TAG)
+        except BaseException:
+            _fail_quietly(dst, dst_id)  # kept, not deleted: the next sync resumes it
+            raise
+        completed.append(dst_id)
+    return completed
 
 
 def run_map(dst, experiment_id: str) -> dict[str, str]:
@@ -55,25 +148,29 @@ def sync_logged_models(src, dst, src_exp_id: str, dst_exp_id: str, runs: dict[st
     import mlflow
     from mlflow.entities import LoggedModelStatus
 
-    done = {m.tags[SOURCE_MODEL_TAG]: m.model_id for m in _all_logged_models(dst, dst_exp_id)
+    dst_models = _all_logged_models(dst, dst_exp_id)
+    done = {m.tags[SOURCE_MODEL_TAG]: m.model_id for m in dst_models
             if SOURCE_MODEL_TAG in m.tags and m.status == LoggedModelStatus.READY}
+    pending = {m.tags[PENDING_MODEL_TAG]: m.model_id for m in dst_models
+               if PENDING_MODEL_TAG in m.tags and SOURCE_MODEL_TAG not in m.tags}
     models, created = dict(done), 0
     for lm in _all_logged_models(src, src_exp_id):
         if lm.model_id in done or lm.status != LoggedModelStatus.READY or lm.source_run_id not in runs:
             continue
-        new = dst.create_logged_model(dst_exp_id, name=lm.name, source_run_id=runs[lm.source_run_id],
-                                      tags=dict(lm.tags), params=dict(lm.params), model_type=lm.model_type)
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                local = mlflow.artifacts.download_artifacts(artifact_uri=lm.artifact_location, dst_path=tmp)
-                dst.log_model_artifacts(new.model_id, local)
-            dst.finalize_logged_model(new.model_id, LoggedModelStatus.READY)
-            # Marked last: a model that failed half-way is copied again next time.
-            dst.set_logged_model_tags(new.model_id, {SOURCE_MODEL_TAG: lm.model_id})
-        except Exception:
-            dst.delete_logged_model(new.model_id)
-            raise
-        models[lm.model_id] = new.model_id
+        model_id = pending.get(lm.model_id)
+        if model_id is None:
+            model_id = dst.create_logged_model(
+                dst_exp_id, name=lm.name, source_run_id=runs[lm.source_run_id],
+                tags={**lm.tags, PENDING_MODEL_TAG: lm.model_id}, params=dict(lm.params),
+                model_type=lm.model_type).model_id
+        # On failure the model stays PENDING with its pending tag: the next sync resumes it.
+        with tempfile.TemporaryDirectory() as tmp:
+            local = mlflow.artifacts.download_artifacts(artifact_uri=lm.artifact_location, dst_path=tmp)
+            dst.log_model_artifacts(model_id, local)
+        dst.finalize_logged_model(model_id, LoggedModelStatus.READY)
+        dst.set_logged_model_tags(model_id, {SOURCE_MODEL_TAG: lm.model_id})  # marked complete last
+        dst.delete_logged_model_tag(model_id, PENDING_MODEL_TAG)
+        models[lm.model_id] = model_id
         created += 1
     return models, created
 
@@ -148,18 +245,22 @@ def sync(offline_dir: Path, dst_uri: str, experiments: list[str] | None = None, 
     import mlflow
     from mlflow.entities import ViewType
 
-    from .mlops.tracking import OFFLINE_DB_NAME, sync_offline
+    from .mlops.tracking import OFFLINE_DB_NAME
     from .tracking import REGISTERED_MODEL
 
     registered_model = registered_model or REGISTERED_MODEL
     src_uri = f"sqlite:///{(offline_dir.resolve() / OFFLINE_DB_NAME).as_posix()}"
     if src_uri == dst_uri:
         raise ValueError("the destination is the offline store itself")
+    if not (offline_dir.resolve() / OFFLINE_DB_NAME).is_file():
+        raise FileNotFoundError(f"no {OFFLINE_DB_NAME} in {offline_dir}")
     mlflow.set_tracking_uri(dst_uri)
-    new_runs = sync_offline(offline_dir, experiments)
-
     src = mlflow.MlflowClient(tracking_uri=src_uri, registry_uri=src_uri)
     dst = mlflow.MlflowClient(tracking_uri=dst_uri, registry_uri=dst_uri)
+    new_runs: list[str] = []
+    for exp in src.search_experiments(view_type=ViewType.ACTIVE_ONLY):
+        if experiments is None or exp.name in experiments:
+            new_runs += sync_runs(src, dst, exp, dst_uri)
     runs: dict[str, str] = {}
     models: dict[str, str] = {}
     new_models = 0
@@ -167,7 +268,7 @@ def sync(offline_dir: Path, dst_uri: str, experiments: list[str] | None = None, 
         if experiments is not None and exp.name not in experiments:
             continue
         dst_exp = dst.get_experiment_by_name(exp.name)
-        if dst_exp is None:  # no runs, so sync_offline made nothing
+        if dst_exp is None:  # no runs, so sync_runs made nothing
             continue
         exp_runs = run_map(dst, dst_exp.experiment_id)
         runs.update(exp_runs)
@@ -179,7 +280,9 @@ def sync(offline_dir: Path, dst_uri: str, experiments: list[str] | None = None, 
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    from .tracking import OFFLINE_DIR, connect_tracking, is_server
+    from .tracking import OFFLINE_DIR, connect_tracking, is_server, prepare_process
+
+    prepare_process()  # before any MLflow call, for --to as well as the server
 
     parser = argparse.ArgumentParser(description="Copy the offline MLflow store to the shared MLflow server")
     parser.add_argument("--offline", type=Path, default=OFFLINE_DIR,

@@ -29,6 +29,7 @@ entry, knobs included):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -54,7 +55,7 @@ from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP
 from .export import WEB_MODELS_DIR, champion_identity, layers_sha256, onnx_to_mlp, read_web_model, resolve_model_source
 from .policies import ALGOS, check_algo, check_temperature, temperature_label
-from .tracking import without_token
+from .tracking import prepare_process, without_token
 
 # The temperatures a model is measured at when none are given (DQN acts by argmax).
 DEFAULT_TEMPERATURES = {"dqn": (0.0,)}
@@ -248,18 +249,21 @@ def _parse_temperatures(text: str) -> tuple[float, ...]:
     return tuple(float(x) for x in text.split(","))
 
 
-def _start_run(experiment: str, run_name: str | None, tags: list[str] | None):
-    import mlflow
+@contextlib.contextmanager
+def _start_run(experiment: str, run_name: str, tags: list[str] | None):
+    from .tracking import STANDARD_TAGS, setup_mlflow, start_run
 
-    from .tracking import setup_mlflow, start_run
-
+    extra = parse_named(tags, "--tag")
+    reserved = sorted(k for k in extra if k in STANDARD_TAGS or k.startswith("mlflow."))
+    if reserved:
+        raise SystemExit(f"--tag {', '.join(reserved)}: reserved, recorded from the run itself")
     setup_mlflow(experiment)
-    run = start_run(run_name)
-    mlflow.set_tags(parse_named(tags, "--tag"))
-    return run
+    with start_run(run_name, extra) as run:
+        yield run
 
 
 def verify_main(argv: list[str] | None = None) -> None:
+    prepare_process()
     parser = argparse.ArgumentParser(description="verify_elo() for several models, each at its temperatures")
     parser.add_argument("--model", action="append", required=True, metavar="NAME=URI",
                         help="runs:/..., models:/..., a local .onnx path or web:<id> (repeatable)")
@@ -309,6 +313,7 @@ def verify_main(argv: list[str] | None = None) -> None:
 
 
 def match_main(argv: list[str] | None = None) -> None:
+    prepare_process()
     parser = argparse.ArgumentParser(description="Champion replacement match (docs/design.md 4-2)")
     parser.add_argument("--challenger", required=True, help="runs:/..., models:/..., a local .onnx path or web:<id>")
     parser.add_argument("--challenger-name", default="challenger")
