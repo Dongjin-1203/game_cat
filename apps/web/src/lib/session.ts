@@ -329,6 +329,9 @@ export class Session {
 
   /** L-02에서 닉네임을 정했다. 나란히 띄운 다른 창도 닉네임을 맞추게 알린다. */
   readonly setUser = (user: User): void => {
+    // 닉네임을 저장하는 사이 이 탭에서 로그아웃하거나 다른 계정으로 바꿨으면, 늦게 온 앞 계정 응답으로 지금 사용자를 덮어쓰지 않는다(#144).
+    const { status, user: known } = this.state;
+    if (status !== "member" || known?.user_id !== user.user_id) return;
     this.update({ user });
     this.announce();
   };
