@@ -69,6 +69,8 @@ export class Session {
   private refreshing: Promise<void> | null = null;
   /** 확인하는 사이 다른 창에서 계정을 바꿨다. 그 확인은 바뀌기 전 쿠키로 물었을 수 있어 끝나면 한 번 더 묻는다(#99). */
   private refreshAgain = false;
+  /** 응답을 기다리는 로그아웃 요청. 그 응답은 세션 쿠키를 이름으로 지우므로 새 로그인보다 늦게 오면 새 쿠키를 지운다(#129). */
+  private readonly loggingOut = new Set<Promise<unknown>>();
   private readonly accountListeners = new Set<() => void>();
 
   constructor(
@@ -226,6 +228,8 @@ export class Session {
     // 이전 뒤에는 게스트 쿠키가 없어지므로 보관한 게스트 결과를 먼저 올린다.
     // 앞선 이전이 실패한 뒤 회원 화면이라 멈춘 게스트 결과도 여기서 보내야 지워지지 않는다.
     await this.resend({ again: true });
+    // 늦게 온 로그아웃 응답이 새 세션 쿠키를 지우지 않게, 보낸 로그아웃이 끝난 뒤에 로그인한다(실패해도 기다리기만 한다).
+    await Promise.allSettled([...this.loggingOut]);
     const { user } = await this.client.loginWithGoogle(idToken);
     this.store.remove(LOGGED_OUT_KEY);
     const outcome = await this.claimGuestMatches();
@@ -332,7 +336,13 @@ export class Session {
 
   private async sendLogout(): Promise<void> {
     const { client } = this.state;
-    await client.logout();
+    const sent = client.logout();
+    this.loggingOut.add(sent);
+    try {
+      await sent;
+    } finally {
+      this.loggingOut.delete(sent);
+    }
     // 그 사이 새로 로그인·로그아웃했으면 그쪽이 표시를 관리한다.
     if (client === this.state.client) this.store.remove(LOGGED_OUT_KEY);
   }

@@ -211,13 +211,52 @@ describe("로그아웃", () => {
     await vi.waitFor(() => expect(session.saveState("g1")).toMatchObject({ status: "failed", failure: "held" }));
 
     session.logout();
-    await expect(session.login("synthetic")).resolves.toEqual({ migrationExpired: false, lostGuestResults: 0 });
+    const loggingIn = session.login("synthetic");
     // 로그아웃이 아직 닿지 않아 회원 쿠키가 남은 채로 보냈다.
+    await vi.waitFor(() => expect(session.saveState("g1")).toMatchObject({ status: "saved" }));
     expect(memberCookieAtSubmit).toEqual([A]);
-    expect(calls.indexOf("submit:g1")).toBeLessThan(calls.indexOf("loginWithGoogle"));
-    expect(session.saveState("g1")).toMatchObject({ status: "saved" });
-    expect(pending()).toEqual([]);
     release();
+    await expect(loggingIn).resolves.toEqual({ migrationExpired: false, lostGuestResults: 0 });
+    expect(calls.indexOf("submit:g1")).toBeLessThan(calls.indexOf("loginWithGoogle"));
+    expect(pending()).toEqual([]);
+  });
+
+  // #129: 로그아웃 204의 Set-Cookie는 값과 상관없이 세션 쿠키를 지운다. 새 로그인보다 늦게 오면 새 쿠키가 지워진다.
+  it("로그아웃 응답이 오기 전에는 로그인 요청을 보내지 않아 새 세션 쿠키가 남는다", async () => {
+    let release = () => {};
+    const { session, calls } = setup({
+      logout: () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            cookie = null; // 응답이 도착한 순간 브라우저가 그때의 세션 쿠키를 지운다.
+            resolve();
+          };
+        }),
+    });
+    await session.check();
+
+    session.logout();
+    const loggingIn = session.login("B");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).not.toContain("loginWithGoogle");
+
+    release();
+    await loggingIn;
+    expect(calls.indexOf("logout")).toBeLessThan(calls.indexOf("loginWithGoogle"));
+    expect(cookie).toEqual(B);
+    expect(session.getState()).toMatchObject({ status: "member", user: B });
+  });
+
+  it("보낸 로그아웃이 실패해도 로그인은 이어 간다", async () => {
+    let reject: (reason: unknown) => void = () => {};
+    const { session } = setup({ logout: () => new Promise<void>((_, no) => (reject = no)) });
+    await session.check();
+
+    session.logout();
+    const loggingIn = session.login("B");
+    reject(new NetworkError());
+    await expect(loggingIn).resolves.toEqual({ migrationExpired: false, lostGuestResults: 0 });
+    expect(cookie).toEqual(B);
   });
 
   it("로그아웃을 끝내지 못했으면 경기를 시작하지 않는다", async () => {
