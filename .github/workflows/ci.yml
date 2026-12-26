@@ -1,5 +1,5 @@
 # PR과 main push마다 도는 검사. GitHub 무료 플랜의 표준 러너(ubuntu)만 쓴다(공개 레포는 무료).
-# job 이름(name)은 main 보호 규칙의 필수 검사 이름이 되므로 바꾸면 보호 규칙도 같이 고친다.
+# main 보호 규칙에서 job을 필수 검사로 두면, job 이름(name)을 바꿀 때 그 필수 검사 이름도 같이 고친다.
 # GitGuardian 비밀값 검사는 레포에 설치된 GitGuardian 앱이 "GitGuardian Security Checks"로 따로 올린다.
 name: ci
 
@@ -110,7 +110,9 @@ jobs:
       # 브라우저는 Playwright 버전이 같으면 다시 받지 않는다. 시스템 라이브러리는 매번 apt로 맞춘다.
       - name: Playwright 버전
         id: playwright
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
