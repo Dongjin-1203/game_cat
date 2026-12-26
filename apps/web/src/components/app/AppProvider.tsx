@@ -22,6 +22,9 @@ interface AppContextValue extends SessionState {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+/** 같은 브라우저의 창 사이에 계정이 바뀌었음을 알리는 통로 이름. */
+const ACCOUNT_CHANNEL = "gc.account";
+
 /** 키보드가 없는 기기: `(any-pointer: fine)`이 없고 `(pointer: coarse)`인 경우(화면 폭으로 판정하지 않는다). */
 const FINE_ANY_QUERY = "(any-pointer: fine)";
 const COARSE_QUERY = "(pointer: coarse)";
@@ -66,6 +69,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [mock, session]);
+
+  // 나란히 띄운 창은 계속 보이므로, 이 탭에서 로그인·로그아웃하면 다른 창에 알려 바로 계정을 맞추게 한다(#99).
+  // 알림에는 "바뀌었다"만 담고 저장하지 않는다. 받은 창은 GET /me로 직접 확인한다.
+  useEffect(() => {
+    if (mock || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    channel.onmessage = () => session.accountChanged();
+    const stop = session.onAccountChange(() => channel.postMessage("changed"));
+    return () => {
+      stop();
+      channel.close();
+    };
   }, [mock, session]);
 
   const value = useMemo<AppContextValue>(

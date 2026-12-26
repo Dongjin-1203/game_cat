@@ -804,6 +804,40 @@ describe("탭 두 개", () => {
     expect(pending()).toEqual(["b1", "m1"]);
   });
 
+  it("나란히 띄운 창: 한쪽에서 로그인·로그아웃하면 알림을 받은 다른 창이 바로 맞춘다(#99)", async () => {
+    cookie = null;
+    const tab1 = setup();
+    const tab2 = setup();
+    tab1.session.onAccountChange(tab2.session.accountChanged);
+    await tab1.session.check();
+    await tab2.session.check();
+    expect(tab2.session.getState().status).toBe("guest");
+
+    await tab1.session.login("B");
+    await vi.waitFor(() => expect(tab2.session.getState()).toMatchObject({ status: "member", user: B }));
+
+    tab1.session.logout();
+    await vi.waitFor(() => expect(tab2.session.getState()).toMatchObject({ status: "guest", user: null, login: null }));
+  });
+
+  it("확인하는 사이에 알림이 오면 끝난 뒤 한 번 더 묻는다(#99)", async () => {
+    let answer: (user: User) => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockResolvedValueOnce(A)
+      .mockImplementationOnce(() => new Promise<User>((resolve) => (answer = resolve)))
+      .mockResolvedValue(B);
+    const tab = setup({ getMe });
+    await tab.session.check();
+    tab.session.refresh();
+    tab.session.accountChanged();
+    expect(getMe).toHaveBeenCalledTimes(2);
+    // 바뀌기 전 쿠키로 물은 답이 와도, 다시 물어 바뀐 계정으로 맞춘다.
+    answer(A);
+    await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: B }));
+    expect(getMe).toHaveBeenCalledTimes(3);
+  });
+
   it("탭을 빠르게 오가도 확인이 끝나기 전에는 GET /me를 한 번만 보낸다", async () => {
     let answer: (user: User) => void = () => undefined;
     const getMe = vi
