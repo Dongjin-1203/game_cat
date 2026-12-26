@@ -1,4 +1,4 @@
-"""게스트·세션 쿠키 규칙과 늦게 도착한 로그아웃 응답(#129, S110-01). 합성 계정·경기만 쓴다.
+"""게스트·세션 쿠키 규칙과 늦게 도착한 로그아웃 응답(#129, S110-01, #137 S134-01). 합성 계정·경기만 쓴다.
 
 기준은 openapi.yaml의 `SetGuestCookie`·`ClearGuestCookie`·`ClearSessionCookie` 헤더와
 `startMatch`·`logout`·`claimGuestMatches` 설명, 그리고 security.py 머리말의 쿠키 속성이다.
@@ -13,7 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from game_cat_api.models import Guest, LoginSession, Match
+from game_cat_api.models import Guest, LoginSession, Match, User
 from game_cat_api.security import GUEST_COOKIE, SESSION_COOKIE, hash_token, utcnow
 from tests.support import BASE, add_opponent, login, start, submit
 
@@ -87,6 +87,44 @@ def test_unknown_guest_cookie_gets_a_new_guest(client, db):
     token, options = _set_cookies(response)[GUEST_COOKIE]
     assert token != "not-a-real-guest" and options == GUEST_ISSUED
     assert db.scalar(select(Guest)).token_hash == hash_token(token)
+
+
+def test_guest_cookie_linked_to_other_account_gets_a_new_guest(client, db, make_client):
+    """S134-01: 다른 계정에 연결된(기록을 옮긴) 게스트 쿠키로 시작하면 그 게스트를 쓰지 않고 새로 발급한다."""
+    add_opponent(db)
+    start(client)
+    old_token = client.cookies[GUEST_COOKIE]
+    # 아직 연결 전이면 같은 게스트를 그대로 쓰고 쿠키를 다시 주지 않는다.
+    reused = _start_raw(client)
+    assert reused.status_code == 201 and "set-cookie" not in reused.headers
+
+    # 다른 브라우저의 회원이 이 게스트 기록을 옮긴 상태로 만든다(쿠키 사본이 이 브라우저에 남음).
+    login(make_client(), "other-member")
+    db.expire_all()
+    old_guest = db.scalar(select(Guest))
+    other = db.scalar(select(User).where(User.google_sub == "other-member"))
+    old_guest.linked_user_id = other.user_id
+    old_guest.linked_at = utcnow()
+    db.commit()
+
+    response = _start_raw(client)
+
+    assert response.status_code == 201
+    token, options = _set_cookies(response)[GUEST_COOKIE]
+    assert token != old_token and options == GUEST_ISSUED
+    db.expire_all()
+    new_guest = db.scalar(select(Guest).where(Guest.token_hash == hash_token(token)))
+    assert new_guest is not None and new_guest.guest_id != old_guest.guest_id
+    assert new_guest.linked_user_id is None
+    # 새 경기는 새 게스트 것이고, 연결된 게스트의 경기는 늘지 않는다.
+    row = db.get(Match, uuid.UUID(response.json()["match_id"]))
+    assert row.guest_id == new_guest.guest_id and row.user_id is None
+    old_matches = (
+        select(func.count()).select_from(Match).where(Match.guest_id == old_guest.guest_id)
+    )
+    assert db.scalar(old_matches) == 2
+    # 브라우저는 새 쿠키로 바꿔 든다.
+    assert client.cookies[GUEST_COOKIE] == token
 
 
 # --- 게스트 쿠키: 유지 ---------------------------------------------------------------------
