@@ -46,3 +46,28 @@ test("이겨서 Elo가 오르면 이유를 보이지 않는다", async ({ page }
   await expect(result(page)).toContainText("내 Elo 1180 → 1196 (+16)");
   await expect(result(page)).not.toContainText(REASON);
 });
+
+// #111: 진 판에서 Elo가 오른 경우(docs/api/ai-plan.md 2-4 예시 D: 2201 상대에게 2:15 패, 1100 → 1108)를 서버 응답으로 준다. 값은 합성이다.
+const LOSS_WITH_RISE = {
+  ...apiExamples.submitMatchResult["200"].member_win,
+  result: "loss",
+  record: { ...apiExamples.submitMatchResult["200"].member_win.record, won: false, user_score: 2, ai_score: 15 },
+  elo: { before: 1100, after: 1108, delta: 8 },
+};
+const LOSS_REASON = "Elo는 랠리마다 매겨요. 져도 내 Elo로 기대한 점수보다 많이 따면 올라요";
+
+for (const [name, width, height] of [
+  ["wide", 1280, 822],
+  ["narrow", 375, 739],
+] as const) {
+  test(`${name}: 진 판에서 Elo가 오르면 결과 카드에 이유를 보인다(#111)`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await fakeApi(page, "member", { "POST /result": ok(LOSS_WITH_RISE) });
+    await finishMatch(page);
+    await expect(result(page)).toContainText("패배");
+    await expect(result(page)).toContainText("내 Elo 1100 → 1108 (+8)");
+    await expect(result(page)).toContainText(LOSS_REASON);
+    await expect(result(page)).not.toContainText(REASON);
+    await shot(page, `web-111-r01-loss-elo-rise-${name}`);
+  });
+}
