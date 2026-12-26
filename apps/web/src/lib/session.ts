@@ -277,6 +277,9 @@ export class Session {
   };
 
   async login(idToken: string): Promise<LoginOutcome> {
+    // 만료 안내를 닫고 확인하는 중이면 먼저 끝까지 기다린다(S133-01). 확인이 401이면 그때 로그아웃을 보내고(loggingOut에 바로 들어간다),
+    // 아래 #134의 기다림이 그 로그아웃도 기다리므로 늦은 응답이 새 세션 쿠키를 지우지 않는다(#129).
+    if (this.closing) await this.closing;
     // 이전 뒤에는 게스트 쿠키가 없어지므로 보관한 게스트 결과를 먼저 올린다.
     // 앞선 이전이 실패한 뒤 회원 화면이라 멈춘 게스트 결과도 여기서 보내야 지워지지 않는다.
     await this.resend({ again: true });

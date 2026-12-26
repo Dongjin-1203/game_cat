@@ -173,6 +173,116 @@ describe("로그인 만료", () => {
     expect(cookie).toEqual(B);
   });
 
+  it("안내를 닫고 확인하는 동안 로그인해도, 그 뒤 나간 로그아웃의 늦은 응답이 새 쿠키를 지우지 않는다(S115-01, #129)", async () => {
+    let expire: () => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockResolvedValueOnce(A)
+      .mockImplementationOnce(() => new Promise<User>((_, reject) => (expire = () => reject(fail(401, "UNAUTHORIZED")))))
+      .mockImplementation(async () => {
+        if (!cookie) throw fail(401, "UNAUTHORIZED");
+        return cookie;
+      });
+    // 응답이 도착한 순간 브라우저가 쿠키를 바꾼다. 한 번만 답한다.
+    let answerLogin: (() => void) | null = null;
+    let answerLogout: (() => void) | null = null;
+    const { session, calls } = setup({
+      getMe,
+      loginWithGoogle: () =>
+        new Promise((resolve) => {
+          answerLogin = () => {
+            answerLogin = null;
+            cookie = B;
+            resolve({ user: B, is_new_user: false });
+          };
+        }),
+      logout: () =>
+        new Promise<void>((resolve) => {
+          answerLogout = () => {
+            answerLogout = null;
+            cookie = null;
+            resolve();
+          };
+        }),
+    });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await session.check();
+    cookie = null;
+    session.handleAuthError(fail(401, "UNAUTHORIZED"));
+    session.closeLogin();
+    const loggingIn = session.login("B");
+    await tick();
+    // 확인 결과(401)로 만료 쿠키를 지우는 로그아웃이 나간다.
+    expire();
+    await tick();
+    // 가장 나쁜 순서: 로그인 응답이 먼저, 로그아웃 응답이 나중에 온다.
+    (answerLogin as (() => void) | null)?.();
+    await tick();
+    (answerLogout as (() => void) | null)?.();
+    await vi.waitFor(() => expect(calls).toContain("loginWithGoogle"));
+    (answerLogin as (() => void) | null)?.();
+    await loggingIn;
+    expect(cookie).toEqual(B);
+    expect(calls.indexOf("logout")).toBeLessThan(calls.indexOf("loginWithGoogle"));
+    expect(session.getState()).toMatchObject({ status: "member", user: B });
+  });
+
+  describe("안내를 닫고 확인하는 사이 이 탭의 계정이 바뀌면 늦게 온 확인 결과를 쓰지 않는다(S133-02)", () => {
+    /** 안내를 닫을 때의 GET /me만 늦게 답한다. 그다음 확인은 다른 창이 로그인한 B를 돌려준다. */
+    async function closeWhileOtherWindowLogsIn() {
+      let late: { resolve: (user: User) => void; reject: (error: unknown) => void } = { resolve: () => {}, reject: () => {} };
+      const getMe = vi
+        .fn<ApiClient["getMe"]>()
+        .mockResolvedValueOnce(A)
+        .mockImplementationOnce(() => new Promise<User>((resolve, reject) => (late = { resolve, reject })))
+        .mockResolvedValue(B);
+      const tab = setup({ getMe });
+      await tab.session.check();
+      tab.session.handleAuthError(fail(401, "UNAUTHORIZED"));
+      tab.session.closeLogin();
+      // 확인이 끝나기 전에 탭이 다시 보여 B로 맞췄다.
+      tab.session.refresh();
+      await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: B }));
+      return { tab, late };
+    }
+
+    it("늦게 온 앞 계정 응답으로 되돌리지 않는다", async () => {
+      const { tab, late } = await closeWhileOtherWindowLogsIn();
+      const client = tab.session.getState().client;
+      late.resolve(A);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(tab.session.getState()).toMatchObject({ status: "member", user: B });
+      expect(tab.session.getState().client).toBe(client);
+    });
+
+    it("늦게 온 401로 B의 새 세션을 로그아웃하지 않는다", async () => {
+      const { tab, late } = await closeWhileOtherWindowLogsIn();
+      late.reject(fail(401, "UNAUTHORIZED"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(tab.calls).not.toContain("logout");
+      expect(tab.session.getState()).toMatchObject({ status: "member", user: B });
+    });
+  });
+
+  it("만료 안내가 열린 창의 알림 확인 중 이 탭에서 계정이 바뀌면, 늦게 온 응답으로 안내를 닫지 않는다(S133-02)", async () => {
+    let late: (user: User) => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockResolvedValueOnce(A)
+      .mockImplementationOnce(() => new Promise<User>((resolve) => (late = resolve)));
+    const { session } = setup({ getMe });
+    await session.check();
+    session.handleAuthError(fail(401, "UNAUTHORIZED"));
+    session.accountChanged();
+    expect(getMe).toHaveBeenCalledTimes(2);
+    // 확인하는 사이 이 탭에서 로그아웃했고, 그 뒤 요청이 다시 만료 안내를 열었다.
+    session.logout();
+    session.handleAuthError(fail(401, "UNAUTHORIZED"));
+    late(B);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getState()).toMatchObject({ status: "guest", user: null, login: { expired: true } });
+  });
+
   it("안내를 닫고 확인하는 동안 시작한 게스트 경기는 남은 만료 쿠키를 지운 뒤에 연다(S115-01)", async () => {
     let expire: () => void = () => undefined;
     const getMe = vi
