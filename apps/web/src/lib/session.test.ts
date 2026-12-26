@@ -1082,6 +1082,41 @@ describe("탭 두 개", () => {
     expect(tab2.session.getState().client).toBe(before);
   });
 
+  describe("닉네임을 저장하는 사이 이 탭에서 계정이 바뀌면 늦게 온 앞 계정 응답으로 덮어쓰지 않는다(#144)", () => {
+    /** A가 닉네임을 보내고 응답을 기다리는 동안 change를 한 뒤, 늦게 온 A 응답을 setUser에 넘긴다. */
+    async function lateNickname(change: (session: Session) => Promise<void> | void) {
+      cookie = { ...A, nickname: null };
+      let answer: (user: User) => void = () => {};
+      const tab1 = setup({ setNickname: () => new Promise<User>((resolve) => (answer = resolve)) });
+      await tab1.session.check();
+      const saving = tab1.session.client.setNickname(A.nickname ?? "");
+      await change(tab1.session);
+      const announced = vi.fn();
+      tab1.session.onAccountChange(announced);
+      const before = tab1.session.getState();
+      answer(A);
+      tab1.session.setUser(await saving);
+      return { tab1, before, announced };
+    }
+
+    it("다른 계정으로 로그인했으면 그 계정을 그대로 둔다", async () => {
+      const { tab1, before, announced } = await lateNickname(async (session) => {
+        await session.login("B");
+      });
+      expect(tab1.session.getState()).toBe(before);
+      expect(tab1.session.getState()).toMatchObject({ status: "member", user: B });
+      // 바뀐 것이 없으므로 다른 창에 알리지 않는다.
+      expect(announced).not.toHaveBeenCalled();
+    });
+
+    it("로그아웃했으면 게스트로 둔다", async () => {
+      const { tab1, before, announced } = await lateNickname((session) => session.logout());
+      expect(tab1.session.getState()).toBe(before);
+      expect(tab1.session.getState()).toMatchObject({ status: "guest", user: null });
+      expect(announced).not.toHaveBeenCalled();
+    });
+  });
+
   describe("확인하는 사이 이 탭에서 계정을 바꾸면 늦게 온 앞 계정 응답으로 되돌리지 않는다(S109-01)", () => {
     /** 탭이 다시 보일 때의 GET /me만 늦게 답한다. 나머지는 지금 쿠키로 답한다. */
     function lateRefresh() {
