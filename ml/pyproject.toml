@@ -31,6 +31,7 @@ volley-verify = "volley_ml.compare:verify_main"
 volley-match = "volley_ml.compare:match_main"
 volley-rallies = "volley_ml.rallies:main"
 volley-mlflow-sync = "volley_ml.sync:main"
+volley-register-web = "volley_ml.register_web:main"
 
 [tool.uv.sources]
 volley-core = { path = "../game_core_py", editable = true }
