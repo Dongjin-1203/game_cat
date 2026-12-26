@@ -22,6 +22,21 @@ export const TIME_LIMIT_TITLE = "30분이 지나 경기가 끝났어요";
 export const SAVE_FAILED_MESSAGE = "기록을 저장하지 못했어요";
 export const SAVE_LATER_MESSAGE = "다음 로그인 때 기록이 저장돼요";
 
+/** 이긴 판에서 Elo가 내려갔을 때의 이유(#111). 유저 Elo는 랠리 단위라 기대 득점보다 적게 따면 이겨도 내려간다(docs/api/ai-plan.md 2-4). */
+export const WIN_ELO_DROP_REASON = "Elo는 랠리마다 매겨요. 이겨도 내 Elo로 기대한 점수보다 적게 따면 내려가요";
+
+/** 회원 경기의 Elo 변화. 이겼는데 내려갔으면 버그처럼 보이지 않게 이유를 덧붙인다. */
+export function EloRecord({ result, elo }: { result: MatchResult["result"]; elo: NonNullable<MatchResult["elo"]> }) {
+  return (
+    <span className="flex flex-col items-center gap-1 text-center">
+      <span>
+        내 Elo {elo.before} → {elo.after} ({formatDelta(elo.delta)})
+      </span>
+      {result === "win" && elo.delta < 0 && <span className="text-caption-1 text-muted-foreground">{WIN_ELO_DROP_REASON}</span>}
+    </span>
+  );
+}
+
 /** 서버가 저장한 결과를 화면 결과와 같은 모양으로 바꾼다. */
 function savedOutcome({ record, result, status, duration_ms }: MatchResult): LocalOutcome {
   return {
@@ -94,11 +109,7 @@ export function ResultCard({ opponent, finished, onReplay }: { opponent: Opponen
     // 이 카드에서 로그인하면 이 경기도 계정으로 옮겨진다.
     record = <span>{isMember ? "옮긴 경기도 전적에 보이고, Elo는 옮긴 뒤 다시 계산합니다" : "게스트 경기는 전적과 Elo에 반영되지 않습니다"}</span>;
   } else if (saved?.elo) {
-    record = (
-      <span>
-        내 Elo {saved.elo.before} → {saved.elo.after} ({formatDelta(saved.elo.delta)})
-      </span>
-    );
+    record = <EloRecord result={saved.result} elo={saved.elo} />;
   } else {
     record = <span>Elo 측정 전 상대라 Elo가 바뀌지 않았어요</span>;
   }
