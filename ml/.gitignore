@@ -1,6 +1,8 @@
 .venv/
 mlflow.db
 mlartifacts/
+# Offline store artifacts (tracking.OFFLINE_DIR, next to mlflow.db)
+artifacts/
 mlruns/
 *.log
 # Rally copy exports (volley-rallies): training data, never committed

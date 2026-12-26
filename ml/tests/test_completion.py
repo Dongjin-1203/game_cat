@@ -1,5 +1,6 @@
 """Evaluations that cannot decide every requested rally."""
 
+import re
 import json
 import math
 from pathlib import Path
@@ -322,9 +323,13 @@ def test_training_without_valid_evaluation_skips_export(mlflow_tmp):
     from volley_ml import train
 
     train.main(train_args("--eval-max-decisions", "3", "--run-name", "all-invalid"))
-    run = mlflow.search_runs(experiment_names=["volley-dqn"], output_format="list")[0]
+    run = mlflow.search_runs(experiment_names=["game_cat/dqn-volleyball"], output_format="list")[0]
     assert run.data.tags["best"] == "none"
     assert run.data.tags["algo"] == "dqn"
+    from volley_core import constants
+
+    assert run.data.tags["rulesVersion"] == str(constants.RULES_VERSION) and "rules_version" not in run.data.tags
+    assert re.fullmatch(r"\d{8}-all-invalid", run.info.run_name)
     files = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "sb3")}
     assert files == {"sb3/last.zip"}
     top = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id)}
@@ -336,7 +341,7 @@ def test_training_with_valid_evaluation_exports(mlflow_tmp):
     from volley_ml import train
 
     train.main(train_args("--run-name", "valid"))
-    run = mlflow.search_runs(experiment_names=["volley-dqn"], output_format="list")[0]
+    run = mlflow.search_runs(experiment_names=["game_cat/dqn-volleyball"], output_format="list")[0]
     assert "best" not in run.data.tags
     files = {a.path for a in mlflow.MlflowClient().list_artifacts(run.info.run_id, "sb3")}
     assert files == {"sb3/best.zip", "sb3/last.zip"}

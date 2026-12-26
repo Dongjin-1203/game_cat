@@ -75,6 +75,7 @@ from .export import (
     web_lock,
 )
 from .policies import choose_action
+from .tracking import without_token
 
 # Targets on the per-point bot scale. One playtest put the developer near 1155
 # (1 point of 16 vs a 1625 model). Within a first-to-15 match a ~55 Elo
@@ -295,7 +296,7 @@ def verify_elo(layers: Layers, reaction_delay: int, temperature: float, n_points
         tasks = [(layers, temperature, reaction_delay, level, n_points, seed + shift + level, max_frames_per_game,
                   allowed)
                  for level in (BOT_WEAK, BOT_STRONG) for seed in seeds]
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with without_token(), ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_play_task, tasks))
         capped += sum(r.capped_games for r in results)
         counts, pooled = [], []
@@ -347,7 +348,7 @@ def measure_grid(models: dict[str, Layers], n_points: int, seed: int = 2024, wor
         grid = temperatures if temperatures is not None else TEMPERATURES_BY_ALGO[algo]
         tasks += [(name, layers, d, t, n_points, seed, max_frames_per_game, algo)
                   for d, t in itertools.product(delays, grid)]
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with without_token(), ProcessPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(_measure_task, tasks))
 
 
@@ -584,6 +585,9 @@ def texts_main(argv: list[str] | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .tracking import prepare_process
+
+    prepare_process()
     parser = argparse.ArgumentParser(description="Calibrate difficulty tiers with reaction delay and temperature")
     parser.add_argument("--model", action="append", required=True,
                         help="name=uri of an ONNX model, e.g. stage2=models:/volley-agent/3 (repeatable)")
@@ -598,7 +602,7 @@ def main(argv: list[str] | None = None) -> None:
                         "champion. Without it --deploy keeps the current champion")
     parser.add_argument("--first-champion", action="store_true",
                         help="with --deploy: the web app has no champion and this deploy writes the first one")
-    parser.add_argument("--experiment", help="MLflow experiment of the calibration run (default: volley-dqn)")
+    parser.add_argument("--experiment", help="MLflow experiment of the calibration run (default: game_cat/calibration-volleyball)")
     args = parser.parse_args(argv)
     if args.points <= 0:
         parser.error("--points must be positive")
@@ -627,9 +631,9 @@ def main(argv: list[str] | None = None) -> None:
 
     import mlflow
 
-    from .tracking import EXPERIMENT, REGISTERED_MODEL, setup_mlflow
+    from .tracking import CALIBRATION_EXPERIMENT, REGISTERED_MODEL, setup_mlflow, start_run
 
-    setup_mlflow(args.experiment or EXPERIMENT)
+    setup_mlflow(args.experiment or CALIBRATION_EXPERIMENT)
     resolved, onnx_files, models = {}, {}, {}
     for name, uri in sources.items():
         # The run's algo tag decides the grid and the base; --model-algo must agree with it.
@@ -646,7 +650,7 @@ def main(argv: list[str] | None = None) -> None:
         onnx_files[name], model = _load_onnx(resolved[name].download_uri)
         models[name] = onnx_to_mlp(model)
 
-    with mlflow.start_run(run_name="calibration"):
+    with start_run("calibration"):
         mlflow.log_params({"points": args.points, **{f"model.{k}": v for k, v in sources.items()},
                            **{f"algo.{k}": v for k, v in algos.items()},
                            **{f"target.{k}": v for k, v in TARGET_ELO.items()}})

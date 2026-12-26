@@ -210,7 +210,7 @@ def test_calibrate_writes_one_set_of_tiers(mlflow_tmp, monkeypatch):
     uri = log_onnx_run(mlflow_tmp, "dqn")
     fake_grid(monkeypatch, {"dqn": 0.0})
     cal.main(["--model", f"d={uri}", "--points", "2", "--experiment", "test"])
-    run = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'calibration'",
+    run = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` LIKE '%-calibration'",
                              output_format="list")[0]
     chosen = json.loads(mlflow.artifacts.load_text(f"runs:/{run.info.run_id}/calibration/chosen.json"))
     assert {t["algo"] for t in chosen.values()} == {"dqn"}
@@ -413,7 +413,7 @@ def test_match_cli_varies_serves_unless_turned_off(mlflow_tmp, monkeypatch, tmp_
     seen.clear()
     compare.match_main(base + ["--run-name", "off", "--start-jitter", "0"])
     assert set(seen) == {0}
-    runs = {r.info.run_name: r for r in mlflow.search_runs(experiment_names=["test"], output_format="list")}
+    runs = {r.info.run_name.split("-", 1)[1]: r for r in mlflow.search_runs(experiment_names=["test"], output_format="list")}
     assert runs["on"].data.params["start_jitter"] == str(START_JITTER)
     assert runs["off"].data.params["start_jitter"] == "0"
     with pytest.raises(SystemExit):
@@ -543,7 +543,7 @@ def play_match(monkeypatch, uri, web, outcome=lambda g: 1):
     monkeypatch.setattr(compare, "play_game", lambda a, b, seed, game, max_frames, start_jitter=0: outcome(game))
     compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
                         "--run-name", "match"])
-    return mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'match'",
+    return mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` LIKE '%-match'",
                               output_format="list")[0].info.run_id
 
 
@@ -597,7 +597,7 @@ def test_champion_stays_and_nothing_registers_unless_both_conditions_hold(mlflow
     if case == "too_few_games":
         compare.match_main(["--challenger", uri, "--web-dir", str(web), "--experiment", "test", "--workers", "2",
                             "--run-name", "short", "--games", "100"])
-        match = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` = 'short'",
+        match = mlflow.search_runs(experiment_names=["test"], filter_string="tags.`mlflow.runName` LIKE '%-short'",
                                    output_format="list")[0].info.run_id
     fake_gate(monkeypatch, web, 1600.0 if case == "lower_elo" else 1800.0)
     before = snapshot(web)

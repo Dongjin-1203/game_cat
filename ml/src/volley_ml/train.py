@@ -61,7 +61,15 @@ from .evaluate import evaluate_policy
 from .opponents import OpponentPool, make_bots
 from .policies import ALGOS, check_relu, check_temperature, load_model, make_policy, score_net, temperature_label
 from .rallies import Transitions, blind_score_inputs, load_rallies, prefill, transitions
-from .tracking import REGISTERED_MODEL, experiment_name, setup_mlflow
+from .tracking import (
+    REGISTERED_MODEL,
+    STANDARD_TAGS,
+    experiment_name,
+    prepare_process,
+    setup_mlflow,
+    start_run,
+    without_token,
+)
 
 # Logger values copied to MLflow when the learner records them.
 TRAIN_LOG_KEYS = (
@@ -390,7 +398,7 @@ def parse_temperatures(text: str) -> tuple[float, ...]:
 # Tags volley-train writes itself (the run's algorithm and comparison conditions,
 # and best/best_t<T> markers). --tag cannot set them.
 RESERVED_TAGS = {
-    "algo", "algo_variant", "opponent", "rules_version", "seed", "steps", "n_envs",
+    "algo", "algo_variant", "opponent", "rulesVersion", "seed", "steps", "n_envs",
     "touch_reward", "anneal_frac", "eval_points", "init_from", "snapshot_temperature",
     "train_data", "score_blind",
 }  # fmt: skip
@@ -402,13 +410,14 @@ def parse_tags(items: Sequence[str] | None) -> dict[str, str]:
         key, sep, value = item.partition("=")
         if not sep or not key:
             raise ValueError(f"--tag expects KEY=VALUE, got {item!r}")
-        if key in RESERVED_TAGS or key == "best" or key.startswith(("best_", "mlflow.")):
+        if key in RESERVED_TAGS or key in STANDARD_TAGS or key == "best" or key.startswith(("best_", "mlflow.")):
             raise ValueError(f"--tag {key}: reserved, volley-train records it from the run itself")
         tags[key] = value
     return tags
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    prepare_process()
     parser = argparse.ArgumentParser(description="Train a Volley Cat agent")
     parser.add_argument("--algo", default="dqn", choices=ALGOS)
     parser.add_argument("--opponent", default="weak", choices=["weak", "strong", "mix", "pool"])
@@ -420,8 +429,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="default: 0 for a new model; with --init-from, the checkpoint's own seed (the seed tag records it)",
     )
     parser.add_argument("--init-from", help="continue from a checkpoint (.zip path or runs:/... URI)")
-    parser.add_argument("--run-name")
-    parser.add_argument("--experiment", help="MLflow experiment (default: volley-dqn)")
+    parser.add_argument("--run-name", help="run name after YYYYMMDD- (default: <algo>-<opponent>)")
+    parser.add_argument("--experiment", help="MLflow experiment (default: game_cat/dqn-volleyball)")
     parser.add_argument("--register", action="store_true", help=f"register the best ONNX as {REGISTERED_MODEL}")
     parser.add_argument("--tag", action="append", metavar="KEY=VALUE", help="extra MLflow run tag (repeatable)")
     parser.add_argument(
@@ -508,7 +517,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         make_env_fn(args.opponent, args.max_decisions, args.touch_reward, env_seed + i, score_blind=play_data is not None)
         for i in range(args.n_envs)
     ]
-    venv: VecEnv = SubprocVecEnv(env_fns) if args.n_envs > 1 else DummyVecEnv(env_fns)
+    with without_token():  # env processes never talk to MLflow
+        venv: VecEnv = SubprocVecEnv(env_fns) if args.n_envs > 1 else DummyVecEnv(env_fns)
     model = build_model(args, venv)
     added = 0
     if play_data is not None:
@@ -519,13 +529,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"WARNING: {added} rally transitions do not fit --buffer-size {model.buffer_size}; "
               "the first ones were overwritten", flush=True)
 
-    with mlflow.start_run(run_name=args.run_name) as run, tempfile.TemporaryDirectory() as tmp:
+    run_tags = {"data_id": play_data.sha256} if play_data is not None else {}  # rally copy file hash only
+    with start_run(args.run_name or f"{args.algo}-{args.opponent}", run_tags) as run, \
+            tempfile.TemporaryDirectory() as tmp:
         out_dir = Path(tmp)
         # The conditions two runs must share to be compared, as tags so they can be filtered on.
         tags = {
             "algo": args.algo,
             "opponent": args.opponent,
-            "rules_version": _rules_version(),
+            "rulesVersion": _rules_version(),  # server tag rule
             "seed": args.seed,
             "steps": args.steps,
             "n_envs": args.n_envs,

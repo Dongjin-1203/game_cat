@@ -174,7 +174,8 @@ def test_choose_action_matches_softmax_rule():
 
 
 def test_experiment_names():
-    assert experiment_name("dqn") == "volley-dqn"
+    assert experiment_name("dqn") == "game_cat/dqn-volleyball"
+    assert experiment_name("ppo") == "game_cat/ppo-volleyball"
     assert experiment_name("dqn", "volley-compare") == "volley-compare"
     with pytest.raises(ValueError):
         experiment_name("a2c")
