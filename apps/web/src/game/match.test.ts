@@ -2,11 +2,12 @@ import { botInput, decodeInputs, hashState, IN_JUMP, IN_LEFT, IN_RIGHT, runRepla
 import { describe, expect, it } from "vitest";
 
 import { KeyboardInput } from "./keyboard";
-import { type InputSource, Match, MAX_TICKS, ticksToMs } from "./match";
+import { type InputSource, Match, MAX_TICKS, scored, ticksToMs } from "./match";
 import { isPlayable, ReplayTimeline } from "./replay-timeline";
 
 const idle: InputSource = { next: () => 0 };
 const bot: InputSource = { next: (state, side) => botInput(state, side, 2) };
+const weakBot: InputSource = { next: (state, side) => botInput(state, side, 0) };
 
 function play(user: InputSource, ai: InputSource, seed = 7): Match {
   const match = new Match(seed, user, ai);
@@ -55,18 +56,33 @@ describe("경기", () => {
 
 describe("리플레이 재생", () => {
   it("어느 프레임으로 옮겨도 처음부터 돌린 상태와 같다", () => {
-    const { replay } = play(bot, bot, 11).result("completed");
-    const timeline = new ReplayTimeline(replay);
-    const expected = (frame: number) => {
-      const fresh = new ReplayTimeline(replay);
-      let state = fresh.stateAt(0);
-      for (let i = 1; i <= frame; i += 1) state = fresh.stateAt(i);
-      return hashState(state);
-    };
-    for (const frame of [0, 1, 299, 300, 301, 950, 40, 700, timeline.total]) {
+    // 강한 봇끼리 두면 랠리가 끝나지 않아 30분 상한(108,000틱)까지 간다. 약한 봇을 상대로 두면
+    // 1만여 틱 안에 15점이 나고, 580틱에 첫 득점이 있어 아래 프레임들이 득점 전후에 걸친다.
+    const frames = [0, 1, 299, 300, 301, 950, 40, 700];
+    const match = new Match(11, bot, weakBot);
+    // 기대값은 실제 경기를 처음부터 한 틱씩 돌리며 그 프레임에서 잰 상태와 점수다.
+    const live = new Map<number, { hash: number; score: number[] }>();
+    const record = (frame: number) => live.set(frame, { hash: hashState(match.state), score: [...match.state.score] });
+    // 득점한 틱마다 그 직전과 직후 점수도 남겨, 점수가 정확히 그 프레임에 바뀌는지 본다.
+    const points: { frame: number; before: number[]; after: number[] }[] = [];
+    record(0);
+    for (let tick = 1; !match.finished; tick += 1) {
+      const before = [...match.state.score];
+      if (scored(match.tick())) points.push({ frame: tick, before, after: [...match.state.score] });
+      if (frames.includes(tick) || match.finished) record(tick);
+    }
+    const timeline = new ReplayTimeline(match.result("completed").replay);
+    expect(live.has(timeline.total)).toBe(true);
+    expect(live.get(950)?.score).not.toEqual([0, 0]);
+    for (const frame of [...frames, timeline.total]) {
       const state = timeline.stateAt(frame);
-      expect(hashState(state), `${frame}`).toBe(expected(frame));
-      expect(timeline.scoreAt(frame), `${frame}`).toEqual(state.score);
+      expect(hashState(state), `${frame}`).toBe(live.get(frame)?.hash);
+      expect(timeline.scoreAt(frame), `${frame}`).toEqual(live.get(frame)?.score);
+    }
+    expect(points.length).toBeGreaterThan(1);
+    for (const { frame, before, after } of points) {
+      expect(timeline.scoreAt(frame - 1), `${frame - 1}`).toEqual(before);
+      expect(timeline.scoreAt(frame), `${frame}`).toEqual(after);
     }
     expect(timeline.stateAt(-5).frame).toBe(0);
     expect(timeline.stateAt(timeline.total + 5).frame).toBe(timeline.total);
