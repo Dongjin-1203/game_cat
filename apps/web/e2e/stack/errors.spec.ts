@@ -120,6 +120,46 @@ test.describe("로그인", () => {
     await expect(login(page)).toHaveCount(0);
   });
 
+  test("숨긴 동안 만료되면, 보관한 회원 결과가 있을 때 다시 보일 때 만료 안내를 연다(#104)", async ({ page }) => {
+    let expired = false;
+    const member = apiExamples.getMe["200"].with_nickname;
+    await fakeApi(page, "member", { "GET /me": () => (expired ? error(401, "UNAUTHORIZED") : ok(member)) });
+    // 저장하지 못한 이 회원의 결과 하나(합성). 다시 보낼 때가 아직 안 돼 열 때 보내지 않는다.
+    const entry = {
+      game_id: "volleyball",
+      match_id: "c7a4e210-0000-4000-8000-0000000104e2",
+      owner: "member",
+      user_id: member.user_id,
+      body: { end_reason: "completed", rules_version: RULES_VERSION, replay: { game_id: "volleyball", version: 2, rules_version: RULES_VERSION, seed: 7, inputs: "AA==" } },
+      saved_at: new Date().toISOString(),
+      retry_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+    };
+    await page.addInitScript((value) => localStorage.setItem("gc.pending_results", value), JSON.stringify([entry]));
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "구글로 로그인" })).toHaveCount(0);
+
+    expired = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(login(page)).toContainText(EXPIRED);
+    await shot(page, "web-104-l01-hidden-expired");
+    expect(await pending(page)).toBe(1);
+
+    await login(page).getByRole("button", { name: "취소" }).click();
+    await expect(page.getByRole("button", { name: "구글로 로그인" })).toBeVisible();
+    expect(await pending(page)).toBe(1);
+  });
+
+  test("숨긴 동안 만료돼도 보관한 결과가 없으면 앱을 열 때처럼 안내 없이 게스트다", async ({ page }) => {
+    let expired = false;
+    await fakeApi(page, "member", { "GET /me": () => (expired ? error(401, "UNAUTHORIZED") : ok(apiExamples.getMe["200"].with_nickname)) });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "구글로 로그인" })).toHaveCount(0);
+    expired = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("button", { name: "구글로 로그인" })).toBeVisible();
+    await expect(login(page)).toHaveCount(0);
+  });
+
   test("로그인에 실패하거나 너무 잦으면 창에 알린다", async ({ page, context }) => {
     await useSyntheticGoogle(context, "e2e");
     await fakeApi(page, "guest", {
