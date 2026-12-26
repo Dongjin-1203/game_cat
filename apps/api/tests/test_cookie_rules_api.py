@@ -127,6 +127,52 @@ def test_guest_cookie_linked_to_other_account_gets_a_new_guest(client, db, make_
     assert client.cookies[GUEST_COOKIE] == token
 
 
+@pytest.mark.parametrize("linked_to", ["other-member", "same-member"])
+def test_guest_cookie_linked_to_an_account_cannot_submit_result(
+    client, db, make_client, simulator, linked_to
+):
+    """#145: 계정에 연결된(기록을 옮긴) 게스트 쿠키로는 어느 계정이든 게스트 경기 결과를 저장하지 못한다.
+
+    지금 흐름에서는 닿지 않는 경로다(옮길 때 경기의 guest_id를 비우고 끝나지 않은 경기는 지운다).
+    방어 심층으로 고정하려고 연결 상태를 DB에 직접 만든다.
+    """
+    add_opponent(db)
+    started = start(client)
+    guest_token = client.cookies[GUEST_COOKIE]
+    if linked_to == "same-member":
+        login(client, linked_to)  # 이 브라우저의 회원 세션 쿠키가 같이 가도 결과는 같다.
+    else:
+        login(make_client(), linked_to)
+    db.expire_all()
+    guest = db.scalar(select(Guest))
+    member = db.scalar(select(User).where(User.google_sub == linked_to))
+    guest.linked_user_id = member.user_id
+    guest.linked_at = utcnow()
+    db.commit()
+
+    rejected = submit(client, db, started)
+
+    assert rejected.status_code == 409
+    assert rejected.json() == {
+        "code": "MATCH_OWNER_MISMATCH",
+        "message": "match was started by another owner",
+    }
+    # 쿠키 삭제나 새 쿠키를 주지 않고, 경기 행도 그대로다.
+    assert "set-cookie" not in rejected.headers
+    assert client.cookies[GUEST_COOKIE] == guest_token
+    db.expire_all()
+    row = db.get(Match, uuid.UUID(started["match_id"]))
+    assert row.submitted_at is None and row.result is None
+    assert row.guest_id == guest.guest_id and row.user_id is None
+
+    # 연결만 풀면 같은 쿠키·같은 경기가 저장된다. 거부 이유가 연결 상태뿐임을 확인한다.
+    guest = db.get(Guest, guest.guest_id)
+    guest.linked_user_id = None
+    guest.linked_at = None
+    db.commit()
+    assert submit(client, db, started).status_code == 200
+
+
 # --- 게스트 쿠키: 유지 ---------------------------------------------------------------------
 
 

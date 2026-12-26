@@ -224,7 +224,8 @@ def _owner_check(request: Request, db: Session, match: Match) -> str:
             raise ApiError(409, "MATCH_OWNER_MISMATCH", "match was started by another owner")
         return f"user:{match.user_id}"
     guest = load_guest(request, db)
-    if guest is None or guest.guest_id != match.guest_id:
+    # 계정에 연결된(기록을 옮긴) 게스트 쿠키는 어느 계정이든 게스트 경기의 주인으로 보지 않는다(#145).
+    if guest is None or guest.linked_user_id is not None or guest.guest_id != match.guest_id:
         raise ApiError(409, "MATCH_OWNER_MISMATCH", "match was started by another owner")
     return f"guest:{match.guest_id}"
 
