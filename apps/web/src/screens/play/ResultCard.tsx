@@ -24,15 +24,27 @@ export const SAVE_LATER_MESSAGE = "다음 로그인 때 기록이 저장돼요";
 
 /** 이긴 판에서 Elo가 내려갔을 때의 이유(#111). 유저 Elo는 랠리 단위라 기대 득점보다 적게 따면 이겨도 내려간다(docs/api/ai-plan.md 2-4). */
 export const WIN_ELO_DROP_REASON = "Elo는 랠리마다 매겨요. 이겨도 내 Elo로 기대한 점수보다 적게 따면 내려가요";
+/** 진 판(포기 포함)에서 Elo가 올랐을 때의 이유(#111). 기대 득점보다 많이 따면 져도 오른다(docs/api/ai-plan.md 2-4 예시 C·D). */
+export const LOSS_ELO_RISE_REASON = "Elo는 랠리마다 매겨요. 져도 내 Elo로 기대한 점수보다 많이 따면 올라요";
 
-/** 회원 경기의 Elo 변화. 이겼는데 내려갔으면 버그처럼 보이지 않게 이유를 덧붙인다. */
-export function EloRecord({ result, elo }: { result: MatchResult["result"]; elo: NonNullable<MatchResult["elo"]> }) {
+function eloReason(result: MatchResult["result"], delta: number): string | null {
+  if (result === "win" && delta < 0) return WIN_ELO_DROP_REASON;
+  if (result === "loss" && delta > 0) return LOSS_ELO_RISE_REASON;
+  return null;
+}
+
+/**
+ * 회원 경기의 Elo 변화. 이겼는데 내려갔거나 졌는데 올랐으면 버그처럼 보이지 않게 이유를 덧붙인다.
+ * 서버 응답을 그대로 받는다. 포기한 판도 서버가 result를 loss로 주므로 status와 상관없이 같은 문구다(#111).
+ */
+export function EloRecord({ match, elo }: { match: MatchResult; elo: NonNullable<MatchResult["elo"]> }) {
+  const reason = eloReason(match.result, elo.delta);
   return (
     <span className="flex flex-col items-center gap-1 text-center">
       <span>
         내 Elo {elo.before} → {elo.after} ({formatDelta(elo.delta)})
       </span>
-      {result === "win" && elo.delta < 0 && <span className="text-caption-1 text-muted-foreground">{WIN_ELO_DROP_REASON}</span>}
+      {reason && <span className="text-caption-1 break-keep text-muted-foreground">{reason}</span>}
     </span>
   );
 }
@@ -109,7 +121,7 @@ export function ResultCard({ opponent, finished, onReplay }: { opponent: Opponen
     // 이 카드에서 로그인하면 이 경기도 계정으로 옮겨진다.
     record = <span>{isMember ? "옮긴 경기도 전적에 보이고, Elo는 옮긴 뒤 다시 계산합니다" : "게스트 경기는 전적과 Elo에 반영되지 않습니다"}</span>;
   } else if (saved?.elo) {
-    record = <EloRecord result={saved.result} elo={saved.elo} />;
+    record = <EloRecord match={saved} elo={saved.elo} />;
   } else {
     record = <span>Elo 측정 전 상대라 Elo가 바뀌지 않았어요</span>;
   }
