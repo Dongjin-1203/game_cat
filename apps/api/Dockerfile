@@ -3,7 +3,7 @@
 # (compose.yaml의 additional_contexts, 직접 빌드는 `--build-context core=game_core_py`).
 # AI 가중치(apps/web/public/models/)도 추가 빌드 위치 `models`로 받는다
 # (직접 빌드는 `--build-context models=apps/web/public/models`).
-# server 단계는 운영 이미지의 기준이다. 배포 대상은 8단계에서 오너 승인을 받아 정한다.
+# server 단계는 운영 이미지의 기준이다. 배포 대상은 8단계에서 승인을 받아 정한다.
 FROM python:3.12.16-slim-bookworm AS base
 COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /bin/
 

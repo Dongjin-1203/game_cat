@@ -160,7 +160,7 @@ def claim_guest_matches(request: Request, db: DbSession):
                 best_survived_ms=ticks_to_ms(rating.best_survived_ticks),
             )
         )
-    # 게스트 정보는 옮기는 그 자리에서 지운다(오너 결정 2026-12-24). 다른 세션의 claim_guest_id는
+    # 게스트 정보는 옮기는 그 자리에서 지운다(결정 2026-12-24). 다른 세션의 claim_guest_id는
     # 외래 키가 비운다. 호출 제한 행은 다른 연결이 쓰므로 필요한 잠금을 모두 얻은 뒤 마지막에 지운다.
     guest_id = locked.guest_id
     db.execute(delete(Guest).where(Guest.guest_id == guest_id))

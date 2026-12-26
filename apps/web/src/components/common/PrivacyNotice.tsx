@@ -1,4 +1,4 @@
-// 개인정보 안내 문구(H-01, L-01)와 처리방침(P-01) 링크. 문구는 오너 승인본이므로 임의로 바꾸지 않는다.
+// 개인정보 안내 문구(H-01, L-01)와 처리방침(P-01) 링크. 문구는 승인본이므로 임의로 바꾸지 않는다.
 import Link from "next/link";
 
 export const PRIVACY_PATH = "/privacy";
