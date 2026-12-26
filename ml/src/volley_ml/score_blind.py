@@ -19,8 +19,8 @@ in every deploy (export.py).
     uv run volley-score-blind            # measure the new set, write nothing
     uv run volley-score-blind --deploy   # also publish it to the web app
 
-The champion is replaced without the 55% match of docs/design.md 4-2: the owner
-decided this replacement (issue #45, 2026-12-24).
+The champion is replaced without the 55% match of docs/design.md 4-2: this
+replacement was decided (issue #45, 2026-12-24).
 """
 
 from __future__ import annotations
