@@ -31,8 +31,15 @@ test("홈에는 시작 단추가 하나뿐이고 팝업은 저절로 열리지 �
 
 test("시작하면 무대의 상대와 경기한다", async ({ page }) => {
   await openHome(page);
+  // 주소는 경기 화면 코드를 내려받아 그린 뒤에야 바뀐다. 검사를 여럿 함께 돌리면 이게 5초를 넘겨 실패했다(#143).
+  // 그래서 단추가 어느 화면을 여는지는 누르자마자 나가는 경기 화면 요청으로 본다(홈은 경기 화면을 미리 받지 않는다).
+  const play = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    url.searchParams.delete("_rsc"); // Next가 붙이는 요청 구분값
+    return url.pathname === "/play" && url.search === "?opponent=volley-easy";
+  });
   await start(page).click();
-  await expect(page).toHaveURL(/\/play\?opponent=volley-easy$/);
+  await play;
 });
 
 test("이름표로도 팝업이 열리고, 고르면 닫히고 무대 상대만 바뀌며 초점은 시작 단추로 간다", async ({ page }) => {
