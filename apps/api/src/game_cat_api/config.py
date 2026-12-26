@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     model_weights_dir: str = "../web/public/models"
 
     # 학습 사본 만들기(training_copy.py). 재식별 문제(#73 F01, 높음)가 열려 있어 꺼 둔다.
-    # 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고 Security 재검수를 통과한 뒤에만 켠다(오너 2026-12-24).
+    # 서브 속도를 서버 난수로 바꾸거나 묶음 기준을 올리고 Security 재검수를 통과한 뒤에만 켠다(결정 2026-12-24).
     training_copy_enabled: bool = False
 
     # 호출 제한(횟수/창 길이 초)

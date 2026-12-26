@@ -12,7 +12,7 @@ Two deterministic players can rally forever: a game that reaches
 MAX_FRAMES_PER_GAME is recorded as capped and left out of the win rate. If
 more than MAX_CAPPED_SHARE of the games are capped the match is invalid and
 is played again with a shifted seed, at most MAX_EVAL_RETRIES times. Every serve of the match starts
-from a varied state (vary_serve, owner decision 2026-12-18): the players and
+from a varied state (vary_serve, decision 2026-12-18): the players and
 the ball are moved within START_JITTER of their usual serve positions, drawn
 from the match seed. The rules and the players' behaviour stay as they are;
 only the states the match samples change. The web game and the training

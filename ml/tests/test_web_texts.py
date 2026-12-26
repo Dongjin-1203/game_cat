@@ -40,7 +40,7 @@ def entries(web):
 
 def test_every_tier_has_a_short_one_line_tagline():
     assert set(cal.TIER_TAGLINE) == set(cal.TIER_WEB) == set(TIERS)
-    # Cat names; the difficulty name is shown separately as a badge or subtitle (owner 2026-12-24).
+    # Cat names; the difficulty name is shown separately as a badge or subtitle (decision 2026-12-24).
     assert {t: name for t, (_, name) in cal.TIER_WEB.items()} == {
         "easy": "아기 고양이",
         "normal": "훈련생 고양이",
