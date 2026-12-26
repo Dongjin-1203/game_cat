@@ -67,6 +67,9 @@ export class Session {
   private checking: Promise<void> | null = null;
   /** 탭이 다시 보일 때의 확인. 끝나기 전에 또 보이면 새로 묻지 않는다(#106). */
   private refreshing: Promise<void> | null = null;
+  /** 확인하는 사이 다른 창에서 계정을 바꿨다. 그 확인은 바뀌기 전 쿠키로 물었을 수 있어 끝나면 한 번 더 묻는다(#99). */
+  private refreshAgain = false;
+  private readonly accountListeners = new Set<() => void>();
 
   constructor(
     readonly client: ApiClient,
@@ -94,6 +97,7 @@ export class Session {
   readonly check = (): Promise<void> => {
     this.checking ??= this.runCheck().finally(() => {
       this.checking = null;
+      this.refreshIfChanged();
     });
     return this.checking;
   };
@@ -152,8 +156,31 @@ export class Session {
       )
       .finally(() => {
         this.refreshing = null;
+        this.refreshIfChanged();
       });
   };
+
+  /** 다른 창이 이 브라우저의 계정을 바꿨다고 알렸다(#99). 탭이 다시 보일 때와 같이 계정을 맞춘다. */
+  readonly accountChanged = (): void => {
+    if (this.checking || this.refreshing) this.refreshAgain = true;
+    else this.refresh();
+  };
+
+  private refreshIfChanged(): void {
+    if (!this.refreshAgain) return;
+    this.refreshAgain = false;
+    this.refresh();
+  }
+
+  /** 이 탭에서 로그인·로그아웃하면 부른다. AppProvider가 다른 창에 알린다(#99). */
+  readonly onAccountChange = (listener: () => void): (() => void) => {
+    this.accountListeners.add(listener);
+    return () => this.accountListeners.delete(listener);
+  };
+
+  private announce(): void {
+    for (const listener of this.accountListeners) listener();
+  }
 
   /** 확인한 계정이 이 탭이 기억하는 것과 다르면 맞춘다. 회원 화면의 401은 만료 안내가 맡으므로 바꾸지 않는다(signedOut이면 게스트로 바꾼다). */
   private adopt(user: User | null, { signedOut = false } = {}): void {
@@ -208,6 +235,7 @@ export class Session {
       client: { ...this.client },
       login: outcome.migrationExpired || outcome.lostGuestResults > 0 ? { expired: false } : null,
     });
+    this.announce();
     // 로그인이 만료됐거나 다른 계정이라 멈춘 결과도 다시 본다.
     void this.resend({ again: true });
     return outcome;
@@ -246,6 +274,7 @@ export class Session {
   readonly logout = (): void => {
     this.store.set(LOGGED_OUT_KEY, "1");
     this.update({ status: "guest", user: null, login: null, client: { ...this.client } });
+    this.announce();
     void this.sendLogout().catch(() => undefined);
   };
 
