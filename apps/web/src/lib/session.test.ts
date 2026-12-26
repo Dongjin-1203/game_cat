@@ -762,9 +762,20 @@ describe("탭 두 개", () => {
     await vi.waitFor(() => expect(getMe).toHaveBeenCalledTimes(2));
     expect(tab.session.getState()).toMatchObject({ status: "member", user: A });
 
+    // 확인이 실패해도 진행 중 표시는 풀려, 다음에 보일 때 다시 묻는다(#106).
+    await vi.waitFor(() => {
+      tab.session.refresh();
+      expect(getMe).toHaveBeenCalledTimes(3);
+    });
+    await vi.waitFor(() => {
+      tab.session.refresh();
+      expect(getMe).toHaveBeenCalledTimes(4);
+    });
+    expect(tab.session.getState()).toMatchObject({ status: "member", user: A });
+
     tab.session.openLogin();
     tab.session.refresh();
-    expect(getMe).toHaveBeenCalledTimes(2);
+    expect(getMe).toHaveBeenCalledTimes(4);
   });
 
   it("게스트 결과는 다른 탭에서 로그인한 동안 보내지 않고, 로그아웃한 뒤 다시 열면 보낸다", async () => {
