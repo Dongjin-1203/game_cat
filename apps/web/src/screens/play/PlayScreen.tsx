@@ -56,18 +56,22 @@ export function PlayScreen() {
 
   return (
     <div className={screenClass}>
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-6 py-3">
+      {/* 좁은 창(640 미만)에서는 점수판을 둘째 줄 가운데로 내리고, 오른쪽 묶음은 줄을 넘겨 쌓는다(#116). 글자는 꺾지 않는다. */}
+      <header className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-3 whitespace-nowrap sm:grid-cols-[1fr_auto_1fr] sm:px-6">
         <div className="flex items-center gap-2 text-label-1">
           <MeBadge />
           <span>왼쪽 진영</span>
         </div>
-        <div className={scoreboardClass} aria-label={`점수 ${score.user} 대 ${score.ai}`}>
+        <div
+          className={`${scoreboardClass} order-last col-span-2 justify-self-center sm:order-none sm:col-span-1`}
+          aria-label={`점수 ${score.user} 대 ${score.ai}`}
+        >
           <strong>
             {score.user} : {score.ai}
           </strong>
           <span>15점 선승</span>
         </div>
-        <div className="flex items-center justify-end gap-2 text-label-1">
+        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-label-1">
           {opponent && (
             <>
               <span>{opponent.name}</span>
