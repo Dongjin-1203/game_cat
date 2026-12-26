@@ -54,6 +54,7 @@ from .env import FRAME_SKIP
 from .evaluate import MAX_EVAL_RETRIES, RETRY_SEED_STEP
 from .export import WEB_MODELS_DIR, champion_identity, layers_sha256, onnx_to_mlp, read_web_model, resolve_model_source
 from .policies import ALGOS, check_algo, check_temperature, temperature_label
+from .tracking import without_token
 
 # The temperatures a model is measured at when none are given (DQN acts by argmax).
 DEFAULT_TEMPERATURES = {"dqn": (0.0,)}
@@ -216,7 +217,7 @@ def head_to_head(challenger: Player, champion: Player, n_games: int = CHAMPION_G
         s = seed + attempt * RETRY_SEED_STEP
         tasks = [(challenger, champion, s, range(i, n_games, chunks), max_frames, start_jitter)
                  for i in range(chunks)]
-        with ProcessPoolExecutor(max_workers=workers) as pool:
+        with without_token(), ProcessPoolExecutor(max_workers=workers) as pool:
             outcomes = [o for part in pool.map(_play_games, tasks) for o in part]
         if len(outcomes) != n_games:
             raise RuntimeError(f"played {len(outcomes)} of {n_games} games")
@@ -250,10 +251,10 @@ def _parse_temperatures(text: str) -> tuple[float, ...]:
 def _start_run(experiment: str, run_name: str | None, tags: list[str] | None):
     import mlflow
 
-    from .tracking import setup_mlflow
+    from .tracking import setup_mlflow, start_run
 
     setup_mlflow(experiment)
-    run = mlflow.start_run(run_name=run_name)
+    run = start_run(run_name)
     mlflow.set_tags(parse_named(tags, "--tag"))
     return run
 

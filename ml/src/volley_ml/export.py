@@ -907,9 +907,9 @@ def main(argv: list[str] | None = None) -> None:
 
     import mlflow
 
-    from .tracking import setup_mlflow
+    from .tracking import connect_tracking
 
-    setup_mlflow()
+    connect_tracking()  # reads the registry; creates no experiment
     try:
         source = resolve_model_source(args.model_uri, args.algo)
         algo = source.algo
