@@ -71,6 +71,8 @@ export class Session {
   private refreshAgain = false;
   /** 응답을 기다리는 로그아웃 요청. 그 응답은 세션 쿠키를 이름으로 지우므로 새 로그인보다 늦게 오면 새 쿠키를 지운다(#129). */
   private readonly loggingOut = new Set<Promise<unknown>>();
+  /** 만료 안내를 닫은 뒤 로그아웃할지 확인하는 중. 끝나기 전에는 새 경기를 시작하지 않는다(S115-01). */
+  private closing: Promise<void> | null = null;
   private readonly accountListeners = new Set<() => void>();
 
   constructor(
@@ -165,13 +167,37 @@ export class Session {
   /** 다른 창이 이 브라우저의 계정을 바꿨다고 알렸다(#99). 탭이 다시 보일 때와 같이 계정을 맞춘다. */
   readonly accountChanged = (): void => {
     if (this.checking || this.refreshing) this.refreshAgain = true;
+    else if (this.state.login?.expired) this.followOtherWindow();
     else this.refresh();
   };
+
+  /**
+   * 만료 안내가 열린 채 다른 창에서 로그인했다는 알림을 받았다. 다시 로그인됐으면 안내를 닫고 그 회원으로 맞춘다(S124-01).
+   * 안내를 연 채 두면, 닫을 때 로그아웃이 같은 쿠키를 쓰는 다른 창의 새 로그인까지 끝낸다.
+   */
+  private followOtherWindow(): void {
+    const { client } = this.state;
+    this.refreshing = client
+      .getMe()
+      .then(
+        (user) => {
+          if (client !== this.state.client || !this.state.login?.expired) return;
+          this.update({ status: "member", user, login: null, client: { ...client } });
+          void this.resend({ again: true });
+        },
+        // 아직 로그인되지 않았거나(401) 확인하지 못하면 안내를 그대로 둔다.
+        () => undefined,
+      )
+      .finally(() => {
+        this.refreshing = null;
+        this.refreshIfChanged();
+      });
+  }
 
   private refreshIfChanged(): void {
     if (!this.refreshAgain) return;
     this.refreshAgain = false;
-    this.refresh();
+    this.accountChanged();
   }
 
   /** 이 탭에서 로그인·로그아웃하면 부른다. AppProvider가 다른 창에 알린다(#99). */
@@ -187,7 +213,12 @@ export class Session {
   /** 확인한 계정이 이 탭이 기억하는 것과 다르면 맞춘다. 회원 화면의 401은 만료 안내가 맡으므로 바꾸지 않는다(signedOut이면 게스트로 바꾼다). */
   private adopt(user: User | null, { signedOut = false } = {}): void {
     const { status, user: known, client } = this.state;
-    if (user ? status === "member" && known?.user_id === user.user_id : status === "guest" || (status === "member" && !signedOut)) return;
+    if (user && status === "member" && known?.user_id === user.user_id) {
+      // 같은 회원이 다른 창에서 닉네임을 정했으면 이 창의 닉네임도 맞춘다.
+      if (known.nickname !== user.nickname) this.update({ user });
+      return;
+    }
+    if (!user && (status === "guest" || (status === "member" && !signedOut))) return;
     // 숨긴 동안 만료됐는데 이 회원의 결과가 보관돼 있으면, 다시 로그인해야 저장된다는 것을 만료 안내로 알린다(#104).
     // 다른 탭에서 로그아웃하는 중(표시가 남음)이면 안내하지 않는다. 안내를 닫으면 로그아웃과 같은 길로 게스트가 된다.
     if (!user && status === "member" && known && !this.isLoggedOut() && this.hasPendingFor(known.user_id)) {
@@ -201,6 +232,7 @@ export class Session {
 
   /** 경기 시작 전에 이 경기의 주인을 정한다. 정할 수 없으면 실패한다(회원 경기가 게스트 화면에서 열리지 않게). */
   async ownerForNewMatch(): Promise<MatchOwnerRef> {
+    if (this.closing) await this.closing;
     if (this.isLoggedOut()) await this.sendLogout();
     if (this.checking) await this.checking;
     const user_id = await this.identify();
@@ -218,10 +250,30 @@ export class Session {
     return true;
   };
 
-  /** L-01을 닫는다. 만료로 연 창을 취소하면 게스트로 본다. 남은 만료 쿠키는 로그아웃으로 지워야 게스트 경기를 할 수 있다. */
+  /**
+   * L-01을 닫는다. 만료로 연 창을 취소하면 바로 게스트 화면으로 바꾸고, 남은 만료 쿠키는 로그아웃으로 지운다(그래야 게스트 경기를 할 수 있다).
+   * 다만 안내를 연 사이 다른 창에서 다시 로그인했으면 쿠키는 그 회원 것이다. 로그아웃하면 그 세션까지 끝나므로 먼저 확인해 그 회원으로 맞춘다(S115-01).
+   */
   readonly closeLogin = (): void => {
-    if (this.state.login?.expired) this.logout();
-    else this.update({ login: null });
+    if (!this.state.login?.expired) {
+      this.update({ login: null });
+      return;
+    }
+    this.update({ status: "guest", user: null, login: null, client: { ...this.client } });
+    const { client } = this.state;
+    this.closing = client
+      .getMe()
+      .then(
+        (user) => {
+          if (client === this.state.client) this.adopt(user);
+        },
+        () => {
+          if (client === this.state.client) this.logout();
+        },
+      )
+      .finally(() => {
+        this.closing = null;
+      });
   };
 
   async login(idToken: string): Promise<LoginOutcome> {
@@ -272,7 +324,11 @@ export class Session {
     return lost.length;
   }
 
-  readonly setUser = (user: User): void => this.update({ user });
+  /** L-02에서 닉네임을 정했다. 나란히 띄운 다른 창도 닉네임을 맞추게 알린다. */
+  readonly setUser = (user: User): void => {
+    this.update({ user });
+    this.announce();
+  };
 
   /** 응답을 기다리지 않고 바로 게스트 화면으로 바꾼다. 표시는 서버가 204를 줄 때까지 남는다. */
   readonly logout = (): void => {

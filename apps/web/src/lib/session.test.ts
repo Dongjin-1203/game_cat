@@ -148,10 +148,52 @@ describe("로그인 만료", () => {
   it("401이면 만료 안내로 L-01을 열고, 취소하면 게스트가 되고 남은 쿠키를 지운다", async () => {
     const { session, calls } = setup();
     await session.check();
+    cookie = null;
     expect(session.handleAuthError(fail(401, "UNAUTHORIZED"))).toBe(true);
     expect(session.getState().login).toEqual({ expired: true });
     session.closeLogin();
     expect(session.getState()).toMatchObject({ status: "guest", login: null });
+    await vi.waitFor(() => expect(calls).toContain("logout"));
+    expect(session.getState()).toMatchObject({ status: "guest", user: null, login: null });
+  });
+
+  it("안내를 연 사이 다른 창에서 다시 로그인했으면, 닫아도 로그아웃하지 않고 그 회원으로 맞춘다(S115-01)", async () => {
+    const tab1 = setup();
+    const tab2 = setup();
+    await tab1.session.check();
+    cookie = null;
+    expect(tab1.session.handleAuthError(fail(401, "UNAUTHORIZED"))).toBe(true);
+    // 알림을 받지 못한 채(다른 브라우저 창 등) 다른 창이 B로 로그인했다.
+    await tab2.session.login("B");
+    tab1.session.closeLogin();
+    // 닫는 즉시 이전 회원 화면은 지운다.
+    expect(tab1.session.getState()).toMatchObject({ status: "guest", user: null, login: null });
+    await vi.waitFor(() => expect(tab1.session.getState()).toMatchObject({ status: "member", user: B, login: null }));
+    expect(tab1.calls).not.toContain("logout");
+    expect(cookie).toEqual(B);
+  });
+
+  it("안내를 닫고 확인하는 동안 시작한 게스트 경기는 남은 만료 쿠키를 지운 뒤에 연다(S115-01)", async () => {
+    let expire: () => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockResolvedValueOnce(A)
+      .mockImplementationOnce(() => new Promise<User>((_, reject) => (expire = () => reject(fail(401, "UNAUTHORIZED")))))
+      .mockRejectedValue(fail(401, "UNAUTHORIZED"));
+    const { session, calls } = setup({ getMe });
+    await session.check();
+    session.handleAuthError(fail(401, "UNAUTHORIZED"));
+    session.closeLogin();
+    let started = false;
+    const owner = session.ownerForNewMatch().then((ref) => {
+      started = true;
+      return ref;
+    });
+    // 확인이 끝나기 전에는 경기를 열지 않는다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toBe(false);
+    expire();
+    await expect(owner).resolves.toEqual({ owner: "guest", user_id: null });
     expect(calls).toContain("logout");
   });
 
@@ -875,6 +917,98 @@ describe("탭 두 개", () => {
     answer(A);
     await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: B }));
     expect(getMe).toHaveBeenCalledTimes(3);
+  });
+
+  it("앱을 여는 확인 중에 알림이 오면 끝난 뒤 한 번 더 묻는다(S124-02)", async () => {
+    let answer: (user: User) => void = () => undefined;
+    const getMe = vi
+      .fn<ApiClient["getMe"]>()
+      .mockImplementationOnce(() => new Promise<User>((resolve) => (answer = resolve)))
+      .mockResolvedValue(B);
+    const tab = setup({ getMe });
+    const opening = tab.session.check();
+    tab.session.accountChanged();
+    expect(getMe).toHaveBeenCalledTimes(1);
+    answer(A);
+    await opening;
+    await vi.waitFor(() => expect(tab.session.getState()).toMatchObject({ status: "member", user: B }));
+    expect(getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("만료 안내가 열린 창도 다른 창의 로그인 알림을 받으면 안내를 닫고 그 회원으로 맞춘다(S124-01)", async () => {
+    const tab1 = setup();
+    const tab2 = setup();
+    tab2.session.onAccountChange(tab1.session.accountChanged);
+    await tab1.session.check();
+    cookie = null;
+    tab1.session.handleAuthError(fail(401, "UNAUTHORIZED"));
+    const before = tab1.session.getState().client;
+
+    // 아직 아무도 로그인하지 않았으면 안내를 그대로 둔다.
+    tab1.session.accountChanged();
+    await vi.waitFor(() => expect(tab1.calls.filter((c) => c === "getMe")).toHaveLength(2));
+    expect(tab1.session.getState()).toMatchObject({ status: "member", user: A, login: { expired: true } });
+
+    await tab2.session.login("B");
+    await vi.waitFor(() => expect(tab1.session.getState()).toMatchObject({ status: "member", user: B, login: null }));
+    expect(tab1.session.getState().client).not.toBe(before);
+    expect(tab1.calls).not.toContain("logout");
+  });
+
+  it("다른 창에서 닉네임을 정하면 알림을 받은 창도 닉네임을 맞춘다", async () => {
+    const fresh: User = { ...A, nickname: null };
+    cookie = fresh;
+    const tab1 = setup({ setNickname: async () => (cookie = A) });
+    const tab2 = setup();
+    tab1.session.onAccountChange(tab2.session.accountChanged);
+    await tab1.session.check();
+    await tab2.session.check();
+    expect(tab2.session.getState().user).toEqual(fresh);
+    const before = tab2.session.getState().client;
+
+    tab1.session.setUser(await tab1.session.client.setNickname(A.nickname ?? ""));
+    await vi.waitFor(() => expect(tab2.session.getState().user).toEqual(A));
+    // 계정은 같아 계정별 화면을 다시 불러오지 않는다.
+    expect(tab2.session.getState().client).toBe(before);
+  });
+
+  describe("확인하는 사이 이 탭에서 계정을 바꾸면 늦게 온 앞 계정 응답으로 되돌리지 않는다(S109-01)", () => {
+    /** 탭이 다시 보일 때의 GET /me만 늦게 답한다. 나머지는 지금 쿠키로 답한다. */
+    function lateRefresh() {
+      let late: (user: User) => void = () => undefined;
+      const getMe = vi
+        .fn<ApiClient["getMe"]>()
+        .mockResolvedValueOnce(A)
+        .mockImplementationOnce(() => new Promise<User>((resolve) => (late = resolve)))
+        .mockImplementation(async () => {
+          if (!cookie) throw fail(401, "UNAUTHORIZED");
+          return cookie;
+        });
+      const tab = setup({ getMe });
+      return { tab, getMe, answer: (user: User) => late(user) };
+    }
+
+    it("로그아웃 뒤", async () => {
+      const { tab, getMe, answer } = lateRefresh();
+      await tab.session.check();
+      tab.session.refresh();
+      tab.session.logout();
+      await vi.waitFor(() => expect(cookie).toBeNull());
+      answer(A);
+      await vi.waitFor(() => expect(getMe).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(store.get(LOGGED_OUT_KEY)).toBeNull());
+      expect(tab.session.getState()).toMatchObject({ status: "guest", user: null });
+    });
+
+    it("다른 계정으로 로그인한 뒤", async () => {
+      const { tab, getMe, answer } = lateRefresh();
+      await tab.session.check();
+      tab.session.refresh();
+      await tab.session.login("B");
+      answer(A);
+      await vi.waitFor(() => expect(getMe).toHaveBeenCalledTimes(3));
+      expect(tab.session.getState()).toMatchObject({ status: "member", user: B });
+    });
   });
 
   it("탭을 빠르게 오가도 확인이 끝나기 전에는 GET /me를 한 번만 보낸다", async () => {

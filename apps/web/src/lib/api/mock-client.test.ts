@@ -32,6 +32,9 @@ describe("가데이터 클라이언트", () => {
   it("로그인 만료(expired)는 회원 API를 401로 만든다", async () => {
     const error = await client("as=member&state=expired").submitMatchResult("mock", BODY).catch((e: unknown) => e);
     expect(isApiError(error, "UNAUTHORIZED")).toBe(true);
+    // 만료 안내를 닫을 때 다시 확인하는 GET /me도 실제 서버처럼 401이다(S115-01).
+    const me = await client("as=member&state=expired").getMe().catch((e: unknown) => e);
+    expect(isApiError(me, "UNAUTHORIZED")).toBe(true);
   });
 
   it("전적 필터: loss는 포기를 포함한다", async () => {
