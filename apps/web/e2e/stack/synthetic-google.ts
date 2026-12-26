@@ -23,8 +23,11 @@ export async function useSyntheticGoogle(context: BrowserContext, account: strin
   );
 }
 
-/** 실행할 때마다 새 합성 계정과 닉네임. 같은 DB로 여러 번 돌려도 겹치지 않는다. */
+// 모음을 뺀 글자만 쓴다. 영문 닉네임 예약어(ai, admin, gamecat)는 모두 모음이 있어서 섞여 나올 수 없다.
+const ID_CHARS = "0123456789bcdfghjkmnpqrstvwxz";
+
+/** 실행할 때마다 새 합성 계정과 닉네임. 같은 DB로 여러 번 돌려도 겹치지 않고, 예약어가 들어가지 않는다. */
 export function newAccount() {
-  const id = Math.random().toString(36).slice(2, 10);
+  const id = Array.from({ length: 8 }, () => ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)]).join("");
   return { account: `e2e-${id}`, nickname: `냥${id}` };
 }
