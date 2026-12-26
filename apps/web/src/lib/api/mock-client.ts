@@ -93,7 +93,8 @@ export function createMockClient(scenario: Scenario, options: MockClientOptions 
     getMe: () =>
       respond(
         () => {
-          if (!isMember()) throw unauthorized();
+          // 만료된 쿠키는 /me도 401이다. 만료 안내를 닫을 때 다시 확인하므로 실제 서버와 맞춘다(S115-01).
+          if (!isMember() || expired) throw unauthorized();
           return auth === "new_member"
             ? example("getMe", "200", "without_nickname")
             : example("getMe", "200", "with_nickname");
