@@ -6,7 +6,7 @@
 
 ## 0. 전제: shared infrastructure project 공용 구성을 그대로 따른다
 
-game_cat은 shared infrastructure plan document(비공개 저장소, 승인 (Orca 항목))의 공용 GCP 구성과 공유 Cloud SQL 인스턴스 위에 올린다. 아래 항목은 내용을 다시 적지 않고 그대로 따른다.
+game_cat은 shared infrastructure plan document(비공개 저장소, Orca 항목에서 승인)의 공용 GCP 구성과 공유 Cloud SQL 인스턴스 위에 올린다. 아래 항목은 내용을 다시 적지 않고 그대로 따른다.
 
 | 영역 | 따르는 내용 |
 |---|---|
