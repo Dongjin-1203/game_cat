@@ -33,9 +33,12 @@ function eloReason(result: MatchResult["result"], delta: number): string | null 
   return null;
 }
 
-/** 회원 경기의 Elo 변화. 이겼는데 내려갔거나 졌는데 올랐으면 버그처럼 보이지 않게 이유를 덧붙인다. */
-export function EloRecord({ result, elo }: { result: MatchResult["result"]; elo: NonNullable<MatchResult["elo"]> }) {
-  const reason = eloReason(result, elo.delta);
+/**
+ * 회원 경기의 Elo 변화. 이겼는데 내려갔거나 졌는데 올랐으면 버그처럼 보이지 않게 이유를 덧붙인다.
+ * 서버 응답을 그대로 받는다. 포기한 판도 서버가 result를 loss로 주므로 status와 상관없이 같은 문구다(#111).
+ */
+export function EloRecord({ match, elo }: { match: MatchResult; elo: NonNullable<MatchResult["elo"]> }) {
+  const reason = eloReason(match.result, elo.delta);
   return (
     <span className="flex flex-col items-center gap-1 text-center">
       <span>
@@ -118,7 +121,7 @@ export function ResultCard({ opponent, finished, onReplay }: { opponent: Opponen
     // 이 카드에서 로그인하면 이 경기도 계정으로 옮겨진다.
     record = <span>{isMember ? "옮긴 경기도 전적에 보이고, Elo는 옮긴 뒤 다시 계산합니다" : "게스트 경기는 전적과 Elo에 반영되지 않습니다"}</span>;
   } else if (saved?.elo) {
-    record = <EloRecord result={saved.result} elo={saved.elo} />;
+    record = <EloRecord match={saved} elo={saved.elo} />;
   } else {
     record = <span>Elo 측정 전 상대라 Elo가 바뀌지 않았어요</span>;
   }
