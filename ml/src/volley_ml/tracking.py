@@ -127,7 +127,7 @@ def run_tags(tags: dict | None = None) -> dict[str, str]:
 
 
 def dated_name(name: str) -> str:
-    """`YYYYMMDD-<name>`, the server's run name rule (meal-tracker infra/mlflow/README.md 3).
+    """`YYYYMMDD-<name>`, the server's run name rule (shared MLflow server setup document, section 3).
     A name that already starts with a date is kept."""
     from .mlops.tracking import RUN_NAME_DATE
 
