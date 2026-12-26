@@ -107,11 +107,14 @@ jobs:
         run: npm ci
       - name: 가데이터가 openapi.yaml과 같은지 확인
         run: npm run api:mock:check
-      # 브라우저는 Playwright 버전(package-lock.json)이 같으면 다시 받지 않는다. 시스템 라이브러리는 매번 apt로 맞춘다.
+      # 브라우저는 Playwright 버전이 같으면 다시 받지 않는다. 시스템 라이브러리는 매번 apt로 맞춘다.
+      - name: Playwright 버전
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('apps/web/package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: 브라우저 설치
         run: npx playwright install --with-deps --only-shell chromium
       # Next 빌드 캐시. 소스가 바뀌어도 앞 빌드의 캐시를 이어 쓴다.

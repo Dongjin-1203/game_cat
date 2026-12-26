@@ -60,7 +60,7 @@ game_cat은 사용자가 웹 게임에서 직접 학습시킨 AI와 대결하는
 3. API·웹: 위 "환경·실행·테스트·린트 명령"을 바꾼 영역에 맞춰 실행한다. 게임 코어·ml 검증 명령은 2단계에서 복원한다.
 
 ## CI
-`.github/workflows/ci.yml`: `api (lint, test)`, `web (lint, typecheck, test, build)`, `web e2e (mock)`, `openapi.yaml contract`, `dev environment (docker compose)`. 비밀값 검사는 GitGuardian 앱(`GitGuardian Security Checks`)이 따로 올린다. job 이름을 바꾸면 main 보호 규칙의 필수 검사 이름도 같이 고친다.
+`.github/workflows/ci.yml`: `api (lint, test)`, `web (lint, typecheck, test, build)`, `web e2e (mock)`, `openapi.yaml contract`, `dev environment (docker compose)`. 비밀값 검사는 GitGuardian 앱(`GitGuardian Security Checks`)이 따로 올린다. main 보호 규칙에서 job을 필수 검사로 두면, job 이름을 바꿀 때 그 필수 검사 이름도 같이 고친다.
 
 ## PR 규칙
 - `main`에 직접 push하지 않는다. 작업 브랜치를 만들고 PR로 합친다.
